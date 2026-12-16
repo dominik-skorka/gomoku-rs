@@ -4,10 +4,7 @@
 //! weights of `gomoku_brain/pattern_weights.py`. Python accumulates the
 //! same integer terms in a float; integers give identical comparisons.
 
-use gomoku_core::{BoardView, Stone};
-
-/// Scanning directions, in Python's order: horizontal, vertical, two diagonals.
-const DIRECTIONS: [(isize, isize); 4] = [(0, 1), (1, 0), (1, 1), (1, -1)];
+use gomoku_core::{BoardView, DIRECTIONS, Stone};
 
 /// Score of a run of five or more neighbours, never tuned.
 const FIVE: i64 = 100_000;

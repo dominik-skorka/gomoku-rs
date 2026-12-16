@@ -15,6 +15,9 @@
 //! - [`SearchOutcome`]: move, score and node count of one search,
 //! - [`SearchState`], [`zobrist`]: the make/unmake search board with its
 //!   Zobrist hash, and the transposition table (for `alphabeta`, ADR 0006),
+//! - [`alphabeta_ordering`], [`line_patterns`], [`priors`], [`opening`]: the
+//!   move ordering helpers of `alphabeta` (wins, threats, priors, board
+//!   symmetries, opening book), equal to Python's JIT kernels,
 //! - [`RandomBrain`]: a seeded random candidate,
 //! - [`resolve_brain`]: brains by name or `[brains.<alias>]` table.
 //!
@@ -23,11 +26,15 @@
 //! `docs/PARITY.md`).
 
 mod alphabeta_basic;
+pub mod alphabeta_ordering;
 pub mod candidates;
 mod error;
 pub mod evaluate;
+pub mod line_patterns;
 mod minimax;
 mod negamax;
+pub mod opening;
+pub mod priors;
 mod random;
 mod registry;
 pub mod rng;
