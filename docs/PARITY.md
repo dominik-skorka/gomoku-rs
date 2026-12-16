@@ -80,9 +80,10 @@ print(path.name, len(record.moves), 'moves, winner', record.result.winner)
 |---|---|---|
 | `Board.place_stone` on an occupied or off-board cell, or with `EMPTY` | Not checked (callers check) | Returns `MoveError` |
 | `check_winner` with an off-board last move | `IndexError` | `None` |
-| Lax coercion in `gomoku.toml` | All of pydantic's lax mode | Integers as `9`, `9.0`, `"9"`, `"9.0"`, `" 9 "`, `"1_0"`; booleans as `true`, `0`/`1`, `0.0`/`1.0` and pydantic's words (`yes`, `off`, ...); all pinned in `settings.json`. Other coercions (e.g. integers above 10^15 written as floats) are rejected |
+| Lax coercion in `gomoku.toml` | All of pydantic's lax mode | Integers as TOML integers, integral floats up to 10^15, or strings `[+-]?digits(_digits)*(.0+)?` after trimming (`"9"`, `"+9"`, `"1_0.0"`); booleans as `true`, `0`/`1`, `0.0`/`1.0` and pydantic's words (`yes`, `off`, ...); pinned in `settings.json`. Anything else is rejected, which may reject a rare value Python accepts |
 | Recording fields Python accepts but never writes | Naive or Unix-integer timestamps, string-typed numbers | Rejected (Rust reads everything Python writes) |
-| Integers above 2^64 in player settings | Exact | Read as float (no brain setting is that large) |
+| Integers above 2^64 in player settings | Exact | Read and written back as float, e.g. `1e+20` (no brain setting is that large) |
+| Wall clock stepping back between moves | Negative `think_time_ms` fails validation, `record_move` raises | `think_time_ms` written as 0 |
 | `[brains]`, `[evaluation]`, `[bitboard]`, `[diagnostics]`, `[api]` | Validated | Accepted without validation (brains come with #4) |
 | `GOMOKU_*` overrides of single settings | Supported | Only `GOMOKU_CONFIG` |
 

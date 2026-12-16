@@ -314,17 +314,15 @@ fn parse_recording(table: &Table) -> Result<RecordingSettings, SettingsError> {
 }
 
 /// A non-negative integer written as an integer, an integral float, or a
-/// string holding either (surrounding whitespace and single underscores
-/// between digits allowed, as Python's `int()`), following pydantic's lax
-/// mode; booleans are rejected.
+/// string matching pydantic's integer grammar after trimming whitespace:
+/// optional sign, digits with single underscores between them, and an
+/// optional fraction of zeros only (`"9"`, `"+9"`, `"1_0"`, `"9.0"`).
+/// Booleans are rejected.
 fn lax_usize(value: &Value) -> Option<usize> {
     match value {
         Value::Integer(i) => usize::try_from(*i).ok(),
         Value::Float(f) => integral_float(*f),
-        Value::String(s) => {
-            let s = s.trim();
-            parse_python_int(s).or_else(|| s.parse::<f64>().ok().and_then(integral_float))
-        }
+        Value::String(s) => parse_python_int(s.trim()),
         _ => None,
     }
 }
@@ -335,14 +333,25 @@ fn integral_float(f: f64) -> Option<usize> {
         .flatten()
 }
 
-/// Decimal digits with optional single underscores between them (`1_0`).
+/// `[+-]?digits(_digits)*(.0+)?` as a non-negative integer.
 fn parse_python_int(s: &str) -> Option<usize> {
-    let valid = !s.is_empty()
-        && !s.starts_with('_')
-        && !s.ends_with('_')
-        && !s.contains("__")
-        && s.chars().all(|c| c.is_ascii_digit() || c == '_');
-    valid.then(|| s.replace('_', "").parse().ok()).flatten()
+    let (negative, unsigned) = match s.as_bytes().first() {
+        Some(b'+') => (false, &s[1..]),
+        Some(b'-') => (true, &s[1..]),
+        _ => (false, s),
+    };
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    if unsigned.contains('.') && (fraction.is_empty() || fraction.chars().any(|c| c != '0')) {
+        return None;
+    }
+    let valid = whole
+        .split('_')
+        .all(|group| !group.is_empty() && group.chars().all(|c| c.is_ascii_digit()));
+    if !valid {
+        return None;
+    }
+    let value: usize = whole.replace('_', "").parse().ok()?;
+    (!negative || value == 0).then_some(value)
 }
 
 /// A boolean written as a boolean, `0`/`1`, or one of pydantic's boolean words.
@@ -440,9 +449,14 @@ mod tests {
     #[test]
     fn python_int_strings() {
         assert_eq!(parse_python_int("1_0"), Some(10));
-        assert_eq!(parse_python_int("1__0"), None);
-        assert_eq!(parse_python_int("_1"), None);
-        assert_eq!(parse_python_int(""), None);
+        assert_eq!(parse_python_int("1_0.00"), Some(10));
+        assert_eq!(parse_python_int("+9"), Some(9));
+        assert_eq!(parse_python_int("-0"), Some(0));
+        for rejected in [
+            "1__0", "_1", "1_", "", "9.", ".9", "9e0", "9.5", "-9", "+", "9.0.0",
+        ] {
+            assert_eq!(parse_python_int(rejected), None, "{rejected:?}");
+        }
     }
 
     #[test]
