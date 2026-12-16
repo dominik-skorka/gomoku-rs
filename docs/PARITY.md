@@ -93,6 +93,41 @@ print(path.name, len(record.moves), 'moves, winner', record.result.winner)
 "
 ```
 
+### Through the CLI
+
+The same check for a game played by `gomoku play`. The moves equal the first
+game of `brain_games.json`, which `crates/gomoku-cli/tests/play.rs` also
+asserts:
+
+```bash
+rm -rf /tmp/gomoku-rs-cli-roundtrip
+cargo run --release -p gomoku-cli -- play --black minimax,depth=2 --white negamax,depth=2 \
+  --board-size 9 --record --record-dir /tmp/gomoku-rs-cli-roundtrip
+(cd /tmp/gomoku-rs-cli-roundtrip && md5sum -c ./*.md5sum)
+LOGFIRE_IGNORE_NO_CONFIG=1 uv run --no-sync --project ../gomoku python -I -c "
+import pathlib
+from gomoku.recorder import load_record
+path = next(pathlib.Path('/tmp/gomoku-rs-cli-roundtrip').glob('*.json'))
+record = load_record(path)
+print(path.name, len(record.moves), 'moves, winner', record.result.winner)
+print([(p.provider, p.settings) for p in record.players])
+"
+```
+
+Expected: `OK`, `17 moves, winner Black` and both players with
+`{'depth': 2, 'evaluator': 'pattern', 'move_generator': 'radius'}`. The
+terminal output of `play` equals Python's line for line, except for the
+Logfire span lines Python prints:
+
+```bash
+cargo run --release -p gomoku-cli -- play --black minimax,depth=2 --white negamax,depth=2 \
+  --board-size 9 --no-record > /tmp/rs-play.txt
+LOGFIRE_IGNORE_NO_CONFIG=1 uv run --no-sync --project ../gomoku gomoku play --black minimax,depth=2 \
+  --white negamax,depth=2 --board-size 9 --no-record 2>/dev/null \
+  | grep -Ev '^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} ' > /tmp/py-play.txt
+diff /tmp/py-play.txt /tmp/rs-play.txt && echo identical
+```
+
 ## Known, accepted differences
 
 | Area | Python | Rust |
@@ -109,6 +144,18 @@ print(path.name, len(record.moves), 'moves, winner', record.result.winner)
 | `random` brain | Unseeded `random.choice` | Seeded `SplitMix64`; not part of move-for-move parity (decision 2026-12-16) |
 | Brain on a full board or with `Stone.EMPTY` to move | `AssertionError` or undefined | `BrainError::NoMove` from `choose`; `Player::get_move` panics (outside its contract) |
 | `GOMOKU_*` overrides of single settings | Supported | Only `GOMOKU_CONFIG` |
+| CLI commands | `play`, `playback`, `analyze`, `match`, `review`, `bench`, `generate-book` | `play`, `playback` (phase 1) |
+| `play` options | Also `--diagnostics`, `--diagnostics-dir`, `--opening-book` | Not accepted (later phases); `--seed N` added to seed random players (decision 2026-12-16) |
+| Usage error format | click: `Usage:` line first, then `Error: Invalid value for '--black': ...` | clap: `error: invalid value for '--black': ...`, then the usage line; same exit code 2 and the same message after the option name |
+| Invalid setting value on the command line | pydantic's message, e.g. `depth: Input should be less than or equal to 10` | The `gomoku.toml` message of the Rust port, e.g. `depth: must be 1-10` |
+| Dotted keys (`fallback.depth=8`) | Reach nested settings tables | Rejected with Python's messages: no phase 1 brain has a nested table |
+| `--board-size` smaller than `[game] win_length` | Traceback (pydantic error), exit 1 | Usage error, exit 2 |
+| Config file errors, closed keyboard input | Traceback, exit 1 | `error: ...` on stderr, exit 1 |
+| `playback` with stdin not a terminal | Fails (`termios`) | Line commands `n`, `p`, `q`; end of input quits (decision 2026-12-16) |
+| `playback` of a recording with an illegal move | Fails when that move is reached | Rejected before anything is shown, exit 1 |
+| Ctrl+C in `playback` | Ignored in raw mode (shows the position again) | Quits |
+| Long lines | Rich wraps at the terminal width (80 columns when piped) | Not wrapped |
+| Colours | Rich styles | The same styles as ANSI codes, only when stdout is a terminal |
 
 ## Reporting a mismatch
 

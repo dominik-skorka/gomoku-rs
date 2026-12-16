@@ -23,7 +23,9 @@ REST API compatible with the existing web frontend come in later phases.
 recordings; `gomoku-brain` has the `random`, `minimax` and `negamax` brains
 with the `pattern` evaluation and the `radius` move generator. Both are
 checked against fixtures exported from Python (see
-[docs/PARITY.md](docs/PARITY.md)). No CLI commands yet.
+[docs/PARITY.md](docs/PARITY.md)). The `gomoku` binary plays and replays
+games in the terminal. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the
+crates and types onto the Python packages.
 
 ## Layout
 
@@ -36,13 +38,67 @@ checked against fixtures exported from Python (see
 See [ADR 0001](docs/adr/0001-workspace-layout.md) for why the workspace is
 split this way.
 
+## Usage
+
+Build and install the binary from a checkout (or run it with
+`cargo run --release -p gomoku-cli -- <command>`):
+
+```bash
+cargo install --path crates/gomoku-cli --locked
+gomoku --help
+```
+
+### Play
+
+```bash
+# You (Black, keyboard) against a random brain (White), 15x15.
+gomoku play
+
+# Two brains on 9x9, recorded to ./recordings.
+gomoku play --black minimax,depth=2 --white negamax,depth=2 --board-size 9 --record
+
+# Settings changed for one game; an alias from gomoku.toml works the same way.
+gomoku play --black keyboard --white negamax,depth=3,evaluator=pattern_open3
+
+# Random players repeat the same game with the same seed (Rust only).
+gomoku play --black random --white random --seed 42
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--black SPEC`, `--white SPEC` | `keyboard`, `random` | `NAME[,KEY=VALUE...]`: `keyboard`, a brain (`random`, `minimax`, `negamax`) or a `[brains.<alias>]` from `gomoku.toml`; values are TOML values or plain words |
+| `--board-size N` | `[game] board_size` (15) | 5-25 |
+| `--config PATH` | `gomoku.toml` found from the current directory, or `GOMOKU_CONFIG` | Settings file |
+| `--record` / `--no-record` | `[recording] enabled` (off) | Write a JSON recording and its `.md5sum` |
+| `--record-dir DIR` | `[recording] directory` (`recordings`) | Where recordings go |
+| `--seed N` | fresh randomness | Seeds random players (Black `N`, White `N + 1`) |
+
+Type moves as a column letter and a row number, e.g. `H8` or `h8`.
+Brain settings: `depth` (1-10, default 3), `evaluator` (`pattern`,
+`pattern_open3`), `move_generator` (`radius`).
+
+### Playback
+
+```bash
+gomoku playback recordings/gomoku_20261216_120000.json --from-move 10
+```
+
+In a terminal: right arrow next move, left arrow previous, `q` quits. With
+stdin from a pipe or file, lines `n`, `p` and `q` do the same:
+
+```bash
+printf 'n\nn\nq\n' | gomoku playback recordings/gomoku_20261216_120000.json
+```
+
+Python recordings play back as well; recordings written by this binary load
+in Python ([docs/PARITY.md](docs/PARITY.md)).
+
 ## Build and test
 
 Install Rust with [rustup](https://rustup.rs/). The toolchain version is
 pinned in `rust-toolchain.toml`; rustup installs it on the first `cargo` call.
 
 ```bash
-cargo run -p gomoku-cli
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
