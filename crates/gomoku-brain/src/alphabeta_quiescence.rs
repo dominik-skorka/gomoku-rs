@@ -113,7 +113,9 @@ fn take_back(state: &mut SearchState) {
 /// five scoring [`WIN`] at once, with Python's fail-hard window: a score
 /// `>= beta` is returned as is, and the end result is the raised `alpha`.
 ///
-/// Use [`INFINITY`] for an open window bound. `state` is restored before
+/// Use [`INFINITY`] for an open window bound; bounds below `-INFINITY`
+/// are read as `-INFINITY`, so negating them cannot overflow. `state` is
+/// restored before
 /// every return; `ctx` counts the call and caches evaluations. A `stone`
 /// that is not a player scores 0.
 ///
@@ -124,7 +126,7 @@ fn take_back(state: &mut SearchState) {
 #[must_use]
 pub fn quiesce<E: Evaluator + ?Sized>(
     state: &mut SearchState,
-    mut alpha: i64,
+    alpha: i64,
     beta: i64,
     stone: Stone,
     ctx: &mut QuiesceCtx<'_, E>,
@@ -132,6 +134,8 @@ pub fn quiesce<E: Evaluator + ?Sized>(
     forced_left: u32,
 ) -> i64 {
     ctx.nodes += 1;
+    let (mut alpha, beta) = (alpha.max(-INFINITY), beta.max(-INFINITY));
+    let child_depth = qs_depth.saturating_sub(1);
     let Some(opponent) = stone.opponent() else {
         return 0;
     };
@@ -153,7 +157,7 @@ pub fn quiesce<E: Evaluator + ?Sized>(
                 -alpha,
                 opponent,
                 ctx,
-                qs_depth - 1,
+                child_depth,
                 forced_left - 1,
             )
         };
@@ -193,7 +197,7 @@ pub fn quiesce<E: Evaluator + ?Sized>(
             -alpha,
             opponent,
             ctx,
-            qs_depth - 1,
+            child_depth,
             forced_left,
         );
         take_back(state);
@@ -211,7 +215,8 @@ mod tests {
 
     use super::*;
 
-    /// `value` for Black, `-value` for White, whatever the position.
+    /// `value` for Black, `-2 * value` for White, whatever the position:
+    /// not symmetric, so a score taken from the wrong side shows.
     struct Fixed(i64);
 
     impl Evaluator for Fixed {
@@ -219,7 +224,7 @@ mod tests {
             if stone == Stone::Black {
                 self.0
             } else {
-                -self.0
+                -2 * self.0
             }
         }
     }
@@ -296,11 +301,11 @@ mod tests {
         stones.push((9, 2, Stone::Black));
         let mut s = state(&stones, Stone::Black);
         // No forced plies left: the block is scored statically, for White
-        // to move (-7), negated.
-        assert_eq!(run(&mut s, Stone::Black, MAX_QS_DEPTH, 0, 7), (7, 1));
+        // to move (-14), negated.
+        assert_eq!(run(&mut s, Stone::Black, MAX_QS_DEPTH, 0, 7), (14, 1));
         // One forced ply: the block is searched; White has no win and no
-        // threat at depth 0, so it stands pat at -7.
-        assert_eq!(run(&mut s, Stone::Black, 1, 1, 7), (7, 2));
+        // threat at depth 0, so it stands pat at -14.
+        assert_eq!(run(&mut s, Stone::Black, 1, 1, 7), (14, 2));
     }
 
     #[test]
@@ -386,6 +391,32 @@ mod tests {
         assert_eq!(
             get_threat_moves(&state(&[], Stone::Black), Stone::Black),
             []
+        );
+    }
+
+    #[test]
+    fn extreme_bounds_and_depths_do_not_overflow() {
+        // The block branch negates the window and lowers the depth.
+        let mut stones = row(9, &[3, 4, 5, 6], Stone::White);
+        stones.push((9, 2, Stone::Black));
+        let mut s = state(&stones, Stone::Black);
+        let evaluator = Fixed(7);
+        let mut ctx = QuiesceCtx::new(&evaluator);
+        assert_eq!(
+            quiesce(
+                &mut s,
+                i64::MIN,
+                i64::MAX,
+                Stone::Black,
+                &mut ctx,
+                i32::MIN,
+                1
+            ),
+            14
+        );
+        assert_eq!(
+            quiesce(&mut s, i64::MIN, i64::MIN, Stone::Black, &mut ctx, 4, 1),
+            14
         );
     }
 
