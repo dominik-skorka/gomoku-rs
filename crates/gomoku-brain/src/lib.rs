@@ -13,6 +13,8 @@
 //! - [`AlphaBetaBasicBrain`] (`alphabeta_basic`, Rust only): negamax with
 //!   plain alpha-beta pruning, same moves as [`NegamaxBrain`],
 //! - [`SearchOutcome`]: move, score and node count of one search,
+//! - [`SearchState`], [`zobrist`]: the make/unmake search board with its
+//!   Zobrist hash, and the transposition table (for `alphabeta`, ADR 0006),
 //! - [`RandomBrain`]: a seeded random candidate,
 //! - [`resolve_brain`]: brains by name or `[brains.<alias>]` table.
 //!
@@ -30,7 +32,9 @@ mod random;
 mod registry;
 pub mod rng;
 mod search;
+mod search_state;
 mod strategies;
+pub mod zobrist;
 
 pub use alphabeta_basic::AlphaBetaBasicBrain;
 pub use error::BrainError;
@@ -39,6 +43,7 @@ pub use negamax::NegamaxBrain;
 pub use random::RandomBrain;
 pub use registry::{AVAILABLE_TYPES, BrainSpec, PLANNED_TYPES, resolve_brain, resolve_spec};
 pub use search::{SearchOutcome, SearchSettings};
+pub use search_state::SearchState;
 pub use strategies::{
     Evaluator, EvaluatorName, MoveGenerator, MoveGeneratorName, PatternEvaluator, RadiusGenerator,
 };
