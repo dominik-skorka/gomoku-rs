@@ -5,9 +5,10 @@
 //! like pydantic's lax mode for the cases covered by the parity fixtures
 //! (an integer may be written as `9`, `9.0` or `"9"`; a boolean as `true`
 //! or `1`). Unknown keys inside a table are ignored and unknown top-level
-//! keys are errors, as in Python. The other tables Python knows
-//! (`brains`, `evaluation`, `bitboard`, `diagnostics`, `api`) are accepted
-//! and not interpreted here.
+//! keys are errors, as in Python. The `[brains]` table is kept as raw TOML
+//! for `gomoku-brain`, which resolves brain aliases from it. The other
+//! tables Python knows (`evaluation`, `bitboard`, `diagnostics`, `api`) are
+//! accepted and not interpreted.
 
 use std::env;
 use std::fs;
@@ -28,7 +29,7 @@ pub const CONFIG_ENV: &str = "GOMOKU_CONFIG";
 const PROJECT_ROOT_MARKERS: [&str; 2] = ["pyproject.toml", ".git"];
 
 /// Top-level tables Python defines that this crate does not interpret (yet).
-const OTHER_PYTHON_TABLES: [&str; 5] = ["brains", "evaluation", "bitboard", "diagnostics", "api"];
+const OTHER_PYTHON_TABLES: [&str; 4] = ["evaluation", "bitboard", "diagnostics", "api"];
 
 /// `[game]`: board geometry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,12 +80,15 @@ impl Default for RecordingSettings {
 }
 
 /// Settings used by phase 1.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Settings {
     /// `[game]`.
     pub game: GameSettings,
     /// `[recording]`.
     pub recording: RecordingSettings,
+    /// `[brains]` as written: one `[brains.<alias>]` table per alias, not
+    /// validated here (Python validates an alias only when it is used).
+    pub brains: Table,
 }
 
 /// Invalid settings or an unreadable config file.
@@ -286,6 +290,7 @@ impl Settings {
                 "recording" => {
                     settings.recording = parse_recording(sub_table(value, "recording")?)?;
                 }
+                "brains" => settings.brains = sub_table(value, "brains")?.clone(),
                 other if OTHER_PYTHON_TABLES.contains(&other) => {}
                 other => return Err(invalid(other, "unknown setting")),
             }
@@ -347,7 +352,10 @@ fn parse_recording(table: &Table) -> Result<RecordingSettings, SettingsError> {
 /// optional sign, digits with single underscores between them, and an
 /// optional fraction of zeros only (`"9"`, `"+9"`, `"1_0"`, `"9.0"`).
 /// Booleans are rejected.
-fn lax_usize(value: &Value) -> Option<usize> {
+///
+/// Public so that `gomoku-brain` coerces brain settings with the same rules.
+#[must_use]
+pub fn lax_usize(value: &Value) -> Option<usize> {
     match value {
         Value::Integer(i) => usize::try_from(*i).ok(),
         Value::Float(f) => integral_float(*f),

@@ -28,9 +28,9 @@ from gomoku.board import Board
 from gomoku.game import Game
 from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
-from gomoku.rules import get_game_status
+from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 1
+GENERATOR_VERSION = 2
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -394,6 +394,327 @@ def recordings_fixture(out: Path) -> None:
     )
 
 
+# ── brains (#4) ─────────────────────────────────────────────────────────────
+
+BRAIN_WALKS = [(11, 5, 2), (12, 7, 3), (13, 9, 4), (14, 15, 6), (15, 19, 3), (16, 25, 2)]
+"""Seeded local walks: (seed, board_size, walks).  Each walk places stones on
+radius-2 candidates (like the random brain) and is sampled at several move counts."""
+
+WALK_SAMPLES = [1, 2, 3, 5, 8, 12, 17, 23, 30]
+DENSE_PLAYOUTS = [(1, 15, 5), (3, 9, 3), (6, 7, 7), (5, 25, 6)]
+"""Rules playouts reused as dense, unstructured positions (first 3 games, 60 % of the moves)."""
+
+
+def board_of(size: int, moves: list[list[int]]) -> Board:
+    board = Board(size=size)
+    for stone, row, col in moves:
+        board = board.place_stone(Move(row=row, col=col), Stone(stone))
+    return board
+
+
+def to_move(moves: list[list[int]]) -> Stone:
+    return Stone.BLACK if len(moves) % 2 == 0 else Stone.WHITE
+
+
+def brain_positions() -> list[dict[str, Any]]:
+    """Positions for the candidate, evaluation and brain fixtures, in a fixed order."""
+    from gomoku_brain.candidates import get_candidate_moves
+
+    positions: list[dict[str, Any]] = []
+    for size in (5, 9, 15, 19, 25):
+        positions.append({"id": f"empty s{size}", "board_size": size, "moves": []})
+    for seed, size, walks in BRAIN_WALKS:
+        rng = random.Random(seed)
+        for walk in range(walks):
+            board = Board(size=size)
+            stone = Stone.BLACK
+            moves: list[list[int]] = []
+            while len(moves) < max(WALK_SAMPLES) and not board.is_full():
+                move = rng.choice(get_candidate_moves(board))
+                board = board.place_stone(move, stone)
+                if check_winner(board, move) is not None:
+                    break
+                moves.append([int(stone), move.row, move.col])
+                if len(moves) in WALK_SAMPLES:
+                    positions.append(
+                        {
+                            "id": f"walk seed{seed} s{size} #{walk} n{len(moves)}",
+                            "board_size": size,
+                            "moves": list(moves),
+                        }
+                    )
+                stone = stone.opponent()
+    for seed, size, win_length in DENSE_PLAYOUTS:
+        for case in list(random_playouts(seed, size, win_length, 3)):
+            moves = case["moves"][: len(case["moves"]) * 3 // 5]
+            positions.append({"id": f"dense {case['name']}", "board_size": size, "moves": moves})
+    # Nearly full 5x5 boards: with 1 empty cell at depth 2 and 2 at depth 3
+    # the searches run out of candidates below the root.
+    full = draw_case()["moves"]
+    for left in (1, 2, 3, 4):
+        positions.append({"id": f"nearly full 5x5 left{left}", "board_size": 5, "moves": full[: 25 - left]})
+    positions.extend(overline_positions())
+    positions.extend(endgame_positions())
+    return positions
+
+
+OVERLINES = [
+    # (name, board_size, black run cells, white cells blocking the run)
+    ("open 6", 15, [(7, c) for c in range(4, 10)], []),
+    ("blocked 7", 15, [(7, c) for c in range(3, 10)], [(7, 10)]),
+    ("edge 8", 15, [(r, 0) for r in range(8)], []),
+    ("diagonal 6", 15, [(i, i) for i in range(4, 10)], [(10, 10)]),
+    ("anti-diagonal 9", 19, [(i, 17 - i) for i in range(9)], [(9, 8)]),
+    ("12 of 25", 25, [(12, c) for c in range(6, 18)], [(12, 5)]),
+]
+"""Runs longer than five: the evaluation scores more than 5 neighbours as 0."""
+
+
+def overline_positions() -> list[dict[str, Any]]:
+    """Black overlines built with White stones on the bottom two rows (which form long runs too)."""
+    positions = []
+    for name, size, run, blockers in OVERLINES:
+        far = [(size - 1, c) for c in range(size)] + [(size - 2, c) for c in range(size)]
+        white = blockers + [cell for cell in far if cell not in run and cell not in blockers]
+        moves: list[list[int]] = []
+        for i, (r, c) in enumerate(run):
+            moves.append([int(Stone.BLACK), r, c])
+            if i < len(run) - 1:
+                moves.append([int(Stone.WHITE), *white[i]])
+        # One more White stone gives Black the move again, or the blocker if not placed yet.
+        moves.append([int(Stone.WHITE), *white[len(run) - 1]])
+        for blocker in blockers:
+            if [int(Stone.WHITE), *blocker] not in moves:
+                msg = f"generator bug: blocker {blocker} of {name} not placed"
+                raise AssertionError(msg)
+        positions.append({"id": f"overline {name}", "board_size": size, "moves": moves})
+    return positions
+
+
+ENDGAME_DEPTH = 4
+ENDGAME_PROBE = 10**9
+"""Full-board value of the probe search; far beyond every real score."""
+
+
+def _probe_minimax(board: Board, depth: int, current: Stone, root: Stone, full: float) -> tuple[float, Move | None]:
+    """Python's minimax with the full-board value *full* instead of 0.
+
+    Used only to select positions: expected moves come from the real brains.
+    """
+    from gomoku.strategies import get_evaluator
+    from gomoku_brain.candidates import get_candidate_moves
+
+    candidates = get_candidate_moves(board) if not board.is_full() else []
+    if not candidates:
+        return full, None
+    maximizing = current is root
+    best = float("-inf") if maximizing else float("inf")
+    best_move = None
+    for move in candidates:
+        child = board.place_stone(move, current)
+        result = check_winner(child, move)
+        if result is not None:
+            return (100_000.0 + depth if result.winner is root else -(100_000.0 + depth)), move
+        if depth <= 1:
+            score = get_evaluator("pattern")(child, root)
+        else:
+            score, _ = _probe_minimax(child, depth - 1, current.opponent(), root, full)
+        if (maximizing and score > best) or (not maximizing and score < best):
+            best, best_move = score, move
+    return best, best_move
+
+
+def endgame_positions(per_direction: int = 3) -> list[dict[str, Any]]:
+    """Seeded 5x5 boards with 3 empty cells, searched at depth 4, whose move
+    depends on the value of a full board below the root (0 in Python).
+
+    For each direction, a probe search that scores a full board as a huge
+    loss (or win) for the root side must choose another move than Python's
+    minimax, so a Rust search scoring full boards too low or too high fails.
+    """
+    from gomoku_brain import get_brain
+
+    brain = get_brain("minimax", depth=ENDGAME_DEPTH)
+    found: dict[float, list[dict[str, Any]]] = {-ENDGAME_PROBE: [], ENDGAME_PROBE: []}
+    for seed in range(1_000, 11_000):
+        rng = random.Random(seed)
+        cells = [(r, c) for r in range(5) for c in range(5)]
+        rng.shuffle(cells)
+        board = Board(size=5)
+        stone = Stone.BLACK
+        moves: list[list[int]] = []
+        for r, c in cells[:22]:
+            move = Move(row=r, col=c)
+            board = board.place_stone(move, stone)
+            moves.append([int(stone), r, c])
+            if check_winner(board, move) is not None:
+                break
+            stone = stone.opponent()
+        else:
+            chosen = brain.get_move(board, stone)
+            for full, bucket in found.items():
+                _, probe = _probe_minimax(board, ENDGAME_DEPTH, stone, stone, full)
+                if len(bucket) < per_direction and probe != chosen:
+                    direction = "low" if full < 0 else "high"
+                    bucket.append({"id": f"endgame 5x5 seed{seed} {direction}", "board_size": 5, "moves": moves})
+                    break
+            if all(len(bucket) == per_direction for bucket in found.values()):
+                return found[-ENDGAME_PROBE] + found[ENDGAME_PROBE]
+    msg = "generator bug: not enough endgame positions"
+    raise RuntimeError(msg)
+
+
+def candidates_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from gomoku_brain.candidates import _get_candidates_python, get_candidate_moves
+
+    rows = []
+    for pos in positions:
+        board = board_of(pos["board_size"], pos["moves"])
+        cands = [[m.row, m.col] for m in get_candidate_moves(board)]
+        if pos["moves"] and cands != [[m.row, m.col] for m in _get_candidates_python(board, 2)]:
+            msg = f"generator check: JIT and Python candidates differ on {pos['id']}"
+            raise AssertionError(msg)
+        rows.append({"id": pos["id"], "candidates": cands})
+    return rows
+
+
+def evaluate_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    import gomoku_brain.evaluate as ev
+    from gomoku.strategies import get_evaluator
+
+    rows = []
+    for pos in positions:
+        board = board_of(pos["board_size"], pos["moves"])
+        scores: dict[str, list[int]] = {}
+        for name, open_three in (("pattern", 1_500), ("pattern_open3", 3_000)):
+            evaluate = get_evaluator(name)
+            pair = []
+            for stone in (Stone.BLACK, Stone.WHITE):
+                value = evaluate(board, stone)
+                saved = ev._OPEN_THREE_BONUS
+                ev._OPEN_THREE_BONUS = open_three
+                try:
+                    python = max(-ev._EVAL_CLAMP, min(ev._EVAL_CLAMP, ev._evaluate_board_python(board, stone)))
+                finally:
+                    ev._OPEN_THREE_BONUS = saved
+                if value != python or value != int(value):
+                    msg = f"generator check: {name} JIT {value} != Python {python} on {pos['id']}"
+                    raise AssertionError(msg)
+                pair.append(int(value))
+            scores[name] = pair
+        rows.append({"id": pos["id"], "scores": scores})
+    return rows
+
+
+def choose(brain_name: str, depth: int, evaluator: str, board: Board, stone: Stone) -> list[int]:
+    from gomoku_brain import get_brain
+
+    move = get_brain(brain_name, depth=depth, evaluator=evaluator).get_move(board, stone)
+    return [move.row, move.col]
+
+
+DEPTH3_IDS = [
+    "walk seed12 s7 #0 n5",
+    "walk seed13 s9 #0 n8",
+    "walk seed14 s15 #0 n3",
+    "walk seed14 s15 #1 n5",
+    "nearly full 5x5 left4",
+    "nearly full 5x5 left3",
+    "nearly full 5x5 left2",
+]
+"""Depth 3 costs about 20 s a position in Python, so only these few."""
+
+
+def brains_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows = []
+    for pos in positions:
+        board = board_of(pos["board_size"], pos["moves"])
+        if board.is_full():
+            continue
+        stone = to_move(pos["moves"])
+        plans = [(d, "pattern") for d in (1, 2)]
+        if len(pos["moves"]) % 3 == 0 or pos["id"].startswith("overline"):
+            plans += [(d, "pattern_open3") for d in (1, 2)]
+        if pos["id"] in DEPTH3_IDS:
+            plans.append((3, "pattern"))
+        if pos["id"].startswith("endgame"):
+            plans.append((ENDGAME_DEPTH, "pattern"))
+        for depth, evaluator in plans:
+            for brain_name in ("minimax", "negamax"):
+                rows.append(
+                    {
+                        "id": pos["id"],
+                        "brain": brain_name,
+                        "depth": depth,
+                        "evaluator": evaluator,
+                        "move": choose(brain_name, depth, evaluator, board, stone),
+                    }
+                )
+    missing = set(DEPTH3_IDS) - {r["id"] for r in rows if r["depth"] == 3}
+    if missing:
+        msg = f"generator bug: depth-3 positions not found: {sorted(missing)}"
+        raise AssertionError(msg)
+    return rows
+
+
+BRAIN_SETTINGS_CASES: list[dict[str, Any]] = [
+    *({"depth": v} for v in [1, 10, 0, 11, -1, True, False, "2", " 3 ", "+4", "1_0", "5.0", 5.0, 5.5, "x", "", [3]]),
+    *({"evaluator": v} for v in ["pattern", "pattern_open3", "patern", "", 1, True]),
+    *({"move_generator": v} for v in ["radius", "all", 2]),
+    {"depth": 2, "evaluator": "pattern_open3", "move_generator": "radius"},
+    {"deph": 3},
+]
+"""Brain settings as a ``[brains.<alias>]`` table would hold them (without ``type``)."""
+
+
+def brain_settings_fixture() -> list[dict[str, Any]]:
+    """Python's verdict on each settings case, for every phase 1 brain type."""
+    from gomoku_brain import BRAINS
+    from pydantic import ValidationError
+
+    rows = []
+    for brain_name in ("minimax", "negamax", "random"):
+        model = BRAINS[brain_name].settings_cls
+        for settings in [*BRAIN_SETTINGS_CASES, {}]:
+            try:
+                result: Any = model(**settings).model_dump()
+            except ValidationError:
+                result = None
+            rows.append({"brain": brain_name, "settings": settings, "valid": result})
+    return rows
+
+
+BRAIN_GAMES = [
+    (9, "minimax", "negamax"),
+    (9, "negamax", "minimax"),
+    (15, "minimax", "negamax"),
+    (15, "negamax", "minimax"),
+]
+
+
+def brain_games_fixture() -> list[dict[str, Any]]:
+    """Whole games at depth 2 through the Python Game loop (win length 5)."""
+    from gomoku_brain import get_brain
+
+    rows = []
+    for size, black_name, white_name in BRAIN_GAMES:
+        black = get_brain(black_name, depth=2)
+        white = get_brain(white_name, depth=2)
+        game = Game(GameConfig(board_size=size, win_length=5), black, white)
+        result = game.play()
+        rows.append(
+            {
+                "board_size": size,
+                "black": black_name,
+                "white": white_name,
+                "depth": 2,
+                "moves": [[m.row, m.col] for _, m in game.move_history],
+                "result": status_json(result),
+            }
+        )
+    return rows
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -437,6 +758,13 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         write_json_rows(out / "settings.json", "cases", settings_fixture(Path(tmp))["cases"])
     shutil.copyfile(python_checkout() / "gomoku.toml", settings_dir / "gomoku.toml")
+    positions = brain_positions()
+    write_json_rows(out / "positions.json", "positions", positions)
+    write_json_rows(out / "candidates.json", "positions", candidates_fixture(positions))
+    write_json_rows(out / "evaluate.json", "positions", evaluate_fixture(positions))
+    write_json_rows(out / "brain_settings.json", "cases", brain_settings_fixture())
+    write_json_rows(out / "brains.json", "cases", brains_fixture(positions))
+    write_json_rows(out / "brain_games.json", "games", brain_games_fixture())
     write_json(
         manifest_path,
         {

@@ -1,7 +1,31 @@
 //! Brains of the Gomoku engine: search, evaluation and move generation.
 //!
 //! Rust port of the `gomoku-brain` package of the Python reference
-//! implementation (<https://github.com/dominik-skorka/gomoku>).
+//! implementation (<https://github.com/dominik-skorka/gomoku>), phase 1:
+//!
+//! - [`candidates::radius`]: the `radius` move generator,
+//! - [`evaluate::evaluate`]: the `pattern` evaluation and its weights,
+//! - [`MinimaxBrain`], [`NegamaxBrain`]: full-width searches,
+//! - [`RandomBrain`]: a seeded random candidate,
+//! - [`resolve_brain`]: brains by name or `[brains.<alias>]` table.
+//!
+//! With the same settings, minimax and negamax choose the same moves as
+//! Python (see `docs/PARITY.md`).
+
+pub mod candidates;
+mod error;
+pub mod evaluate;
+mod random;
+mod registry;
+pub mod rng;
+mod search;
+mod strategies;
+
+pub use error::BrainError;
+pub use random::RandomBrain;
+pub use registry::{AVAILABLE_TYPES, BrainSpec, PLANNED_TYPES, resolve_brain, resolve_spec};
+pub use search::{MinimaxBrain, NegamaxBrain, SearchSettings};
+pub use strategies::{Evaluator, MoveGenerator};
 
 /// Returns the version of this crate.
 ///

@@ -56,4 +56,16 @@ fn python_repository_config_loads() {
             .board_size(),
         15
     );
+    let aliases: Vec<&str> = settings.brains.keys().map(String::as_str).collect();
+    assert_eq!(
+        aliases,
+        [
+            "alphabeta",
+            "alphabeta_depth_6",
+            "mcts",
+            "minimax",
+            "negamax",
+            "threat"
+        ]
+    );
 }

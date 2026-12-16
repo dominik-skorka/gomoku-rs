@@ -12,7 +12,7 @@ difference (AGENTS.md P2).
 |---|---|
 | Repository | <https://github.com/dominik-skorka/gomoku> |
 | Commit | `57bead3394ff23b77094419eebf1bc186292ae50` (2026-12-15) |
-| Generator | `tools/parity/export_fixtures.py`, `generator_version` 1 |
+| Generator | `tools/parity/export_fixtures.py`, `generator_version` 2 |
 
 The commit is also recorded in `tests/fixtures/parity/manifest.json`; the
 generator refuses to run against another commit unless given
@@ -31,12 +31,27 @@ All in `tests/fixtures/parity/`, never edited by hand.
 | `settings.json` | TOML snippets with the values `GomokuSettings` reads, or the first failing field | `parity_settings.rs` |
 | `settings/gomoku.toml` | The Python repository's own config file | `parity_settings.rs` |
 | `recordings/` | Games recorded by Python's `GameRecorder` with a fixed clock: a win, a draw (5x5), a partial game; player settings with keys in non-alphabetical order and a float; `.md5sum` files | `parity_recordings.rs` |
+| `positions.json` | Positions for the brain fixtures (id, board size, moves; side to move alternates from Black): empty boards, seeded local walks on radius-2 candidates sampled at 1-30 stones (5x5 to 25x25), dense prefixes of rules playouts, nearly full 5x5 boards (1-4 empty cells), crafted overlines of 6 to 12 stones (open, blocked, edge, both diagonals), seeded 5x5 endgames with 3 empty cells, selected so that scoring a full board as a huge loss (`low`) or win (`high`) for the root side would change Python's move | (input of the files below) |
+| `candidates.json` | `radius` (distance 2) candidates of every position, in order | `crates/gomoku-brain/tests/parity_candidates.rs` |
+| `evaluate.json` | `pattern` and `pattern_open3` scores of every position for Black and White | `parity_evaluate.rs` |
+| `brain_settings.json` | Python's verdict (validated values or invalid) on brain settings for minimax, negamax and random: lax integers, booleans, strings, unknown keys and names | `parity_brain_settings.rs` |
+| `brains.json` | Move chosen by minimax and negamax: depths 1-2 on every non-full position (`pattern`, plus `pattern_open3` on every third and on the overlines), depth 3 on seven positions, depth 4 on the endgames, whose moves depend on the 0 Python scores a full board below the root | `parity_brains.rs` |
+| `brain_games.json` | Whole games minimax vs negamax at depth 2 (9x9 and 15x15, both colour assignments) through Python's `Game` | `parity_games.rs` |
 | `manifest.json` | Reference commit, generator version, playout seeds | (generator) |
 
 Rust must also re-serialize every fixture recording byte for byte; that is
 stronger than the compatibility goal (either side loads the other's files)
 and catches format drift early. Player settings keep their key order
 (`serde_json` with `preserve_order`), as Python writes them in field order.
+
+Before writing `candidates.json` and `evaluate.json`, the generator checks
+that Python's default (Numba JIT) candidates and evaluation agree with its
+pure-Python fallback on every position; the Rust code ports the fallback.
+The brains use the default JIT path, as `gomoku play` does.
+
+Python's searches check wins with `check_winner`'s default length 5,
+whatever the game's `win_length`; Rust does the same (it is Python's
+behaviour, not a difference).
 
 The generator refuses to run if the Python checkout is not at the pinned
 commit or has uncommitted changes (both checks skipped only with
@@ -55,7 +70,11 @@ git diff --exit-code tests/fixtures/parity
 ```
 
 At the reference commit the last command prints nothing: the generator is
-deterministic.
+deterministic. It takes about 5 minutes, mostly the depth-3 searches.
+
+The brain parity tests search a few hundred positions; the workspace builds
+tests with `opt-level = 2` (`[profile.test]` in `Cargo.toml`) so that
+`cargo test` takes about a minute instead of more than ten.
 
 ## Rust-to-Python recording round trip
 
@@ -84,7 +103,11 @@ print(path.name, len(record.moves), 'moves, winner', record.result.winner)
 | Recording fields Python accepts but never writes | Naive or Unix-integer timestamps, string-typed numbers | Rejected (Rust reads everything Python writes) |
 | Integers above 2^64 in player settings | Exact | Read and written back as float, e.g. `1e+20` (no brain setting is that large) |
 | Wall clock stepping back between moves | Negative `think_time_ms` fails validation, `record_move` raises | `think_time_ms` written as 0 |
-| `[brains]`, `[evaluation]`, `[bitboard]`, `[diagnostics]`, `[api]` | Validated | Accepted without validation (brains come with #4) |
+| `[evaluation]`, `[bitboard]`, `[diagnostics]`, `[api]` | Validated | Accepted without validation (they switch between Python implementations with equal results, or configure later phases) |
+| `[brains.<alias>]` of type `alphabeta`, `threat`, `mcts` | Resolved | Error "not available in the Rust port yet" when used; the file still loads |
+| Evaluation scores | `float` (integer values) | `i64`; every term is an integer below 2^53, so comparisons and ties are identical |
+| `random` brain | Unseeded `random.choice` | Seeded `SplitMix64`; not part of move-for-move parity (decision 2026-12-16) |
+| Brain on a full board or with `Stone.EMPTY` to move | `AssertionError` or undefined | `BrainError::NoMove` from `choose`; `Player::get_move` panics (outside its contract) |
 | `GOMOKU_*` overrides of single settings | Supported | Only `GOMOKU_CONFIG` |
 
 ## Reporting a mismatch
