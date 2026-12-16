@@ -30,6 +30,8 @@ pub mod evaluate;
 pub mod line_patterns;
 mod minimax;
 mod negamax;
+pub mod opening;
+pub mod priors;
 mod random;
 mod registry;
 pub mod rng;
