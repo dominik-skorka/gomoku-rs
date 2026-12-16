@@ -191,9 +191,31 @@ impl Settings {
     ///
     /// [`SettingsError`] when the file cannot be read or holds invalid settings.
     pub fn load() -> Result<Self, SettingsError> {
-        match find_config_file(None) {
-            Some(path) => Self::from_file(&path),
-            None => Ok(Self::default()),
+        let config_env = env::var(CONFIG_ENV).ok();
+        let cwd = env::current_dir().map_err(|source| SettingsError::Io {
+            path: PathBuf::from("."),
+            source,
+        })?;
+        Self::load_from(config_env.as_deref(), &cwd)
+    }
+
+    /// [`Settings::load`] with the value of `GOMOKU_CONFIG` and the current
+    /// directory passed in.
+    ///
+    /// As in Python, when [`find_config_file_with`] finds nothing (including
+    /// a `GOMOKU_CONFIG` that names a missing file), `gomoku.toml` in `cwd`
+    /// is still read if it exists; otherwise defaults apply.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError`] when the file cannot be read or holds invalid settings.
+    pub fn load_from(config_env: Option<&str>, cwd: &Path) -> Result<Self, SettingsError> {
+        let path = find_config_file_with(config_env, Some(cwd))
+            .unwrap_or_else(|| cwd.join(CONFIG_FILENAME));
+        if path.is_file() {
+            Self::from_file(&path)
+        } else {
+            Ok(Self::default())
         }
     }
 
@@ -291,17 +313,36 @@ fn parse_recording(table: &Table) -> Result<RecordingSettings, SettingsError> {
     Ok(recording)
 }
 
-/// A non-negative integer written as an integer, an integral float or a
-/// decimal string (pydantic lax mode); booleans are rejected.
+/// A non-negative integer written as an integer, an integral float, or a
+/// string holding either (surrounding whitespace and single underscores
+/// between digits allowed, as Python's `int()`), following pydantic's lax
+/// mode; booleans are rejected.
 fn lax_usize(value: &Value) -> Option<usize> {
     match value {
         Value::Integer(i) => usize::try_from(*i).ok(),
-        Value::Float(f) if f.fract() == 0.0 && *f >= 0.0 && *f <= 1e15 => {
-            format!("{f:.0}").parse().ok()
+        Value::Float(f) => integral_float(*f),
+        Value::String(s) => {
+            let s = s.trim();
+            parse_python_int(s).or_else(|| s.parse::<f64>().ok().and_then(integral_float))
         }
-        Value::String(s) => s.trim().parse().ok(),
         _ => None,
     }
+}
+
+fn integral_float(f: f64) -> Option<usize> {
+    (f.fract() == 0.0 && (0.0..=1e15).contains(&f))
+        .then(|| format!("{f:.0}").parse().ok())
+        .flatten()
+}
+
+/// Decimal digits with optional single underscores between them (`1_0`).
+fn parse_python_int(s: &str) -> Option<usize> {
+    let valid = !s.is_empty()
+        && !s.starts_with('_')
+        && !s.ends_with('_')
+        && !s.contains("__")
+        && s.chars().all(|c| c.is_ascii_digit() || c == '_');
+    valid.then(|| s.replace('_', "").parse().ok()).flatten()
 }
 
 /// A boolean written as a boolean, `0`/`1`, or one of pydantic's boolean words.
@@ -310,6 +351,8 @@ fn lax_bool(value: &Value) -> Option<bool> {
         Value::Boolean(b) => Some(*b),
         Value::Integer(0) => Some(false),
         Value::Integer(1) => Some(true),
+        Value::Float(f) if f.abs() < f64::EPSILON => Some(false),
+        Value::Float(f) if (f - 1.0).abs() < f64::EPSILON => Some(true),
         Value::String(s) => match s.to_ascii_lowercase().as_str() {
             "1" | "on" | "t" | "true" | "y" | "yes" => Some(true),
             "0" | "off" | "f" | "false" | "n" | "no" => Some(false),
@@ -378,6 +421,28 @@ mod tests {
                 "marker {marker}"
             );
         }
+    }
+
+    #[test]
+    fn missing_explicit_config_falls_back_to_cwd_file_like_python() {
+        let dir = scratch_dir("fallback");
+        fs::write(dir.join(CONFIG_FILENAME), "[game]\nboard_size = 9\n").unwrap();
+        let missing = dir.join("missing.toml");
+        let settings = Settings::load_from(Some(missing.to_str().unwrap()), &dir).unwrap();
+        assert_eq!(settings.game.board_size, 9);
+        let empty = scratch_dir("fallback-empty");
+        assert_eq!(
+            Settings::load_from(Some(missing.to_str().unwrap()), &empty).unwrap(),
+            Settings::default()
+        );
+    }
+
+    #[test]
+    fn python_int_strings() {
+        assert_eq!(parse_python_int("1_0"), Some(10));
+        assert_eq!(parse_python_int("1__0"), None);
+        assert_eq!(parse_python_int("_1"), None);
+        assert_eq!(parse_python_int(""), None);
     }
 
     #[test]

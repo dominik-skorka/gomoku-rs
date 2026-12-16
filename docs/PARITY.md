@@ -30,12 +30,17 @@ All in `tests/fixtures/parity/`, never edited by hand.
 | `config.json` | `GameConfig` accept/reject verdicts for board_size 0-27, win_length 0-28 | `parity_models.rs` |
 | `settings.json` | TOML snippets with the values `GomokuSettings` reads, or the first failing field | `parity_settings.rs` |
 | `settings/gomoku.toml` | The Python repository's own config file | `parity_settings.rs` |
-| `recordings/` | Games recorded by Python's `GameRecorder` with a fixed clock: a win, a draw (5x5), a partial game; `.md5sum` files | `parity_recordings.rs` |
-| `manifest.json` | Reference commit and generator version | (generator) |
+| `recordings/` | Games recorded by Python's `GameRecorder` with a fixed clock: a win, a draw (5x5), a partial game; player settings with keys in non-alphabetical order and a float; `.md5sum` files | `parity_recordings.rs` |
+| `manifest.json` | Reference commit, generator version, playout seeds | (generator) |
 
-Rust must also re-serialize every Python recording byte for byte; that is
+Rust must also re-serialize every fixture recording byte for byte; that is
 stronger than the compatibility goal (either side loads the other's files)
-and catches format drift early.
+and catches format drift early. Player settings keep their key order
+(`serde_json` with `preserve_order`), as Python writes them in field order.
+
+The generator refuses to run if the Python checkout is not at the pinned
+commit or has uncommitted changes (both checks skipped only with
+`--update-reference`, in a regeneration issue).
 
 ## Regenerating the fixtures
 
@@ -75,7 +80,9 @@ print(path.name, len(record.moves), 'moves, winner', record.result.winner)
 |---|---|---|
 | `Board.place_stone` on an occupied or off-board cell, or with `EMPTY` | Not checked (callers check) | Returns `MoveError` |
 | `check_winner` with an off-board last move | `IndexError` | `None` |
-| Lax coercion in `gomoku.toml` | All of pydantic's lax mode | Integers as `9`, `9.0`, `"9"`; booleans as `true`, `0`/`1` and pydantic's words (`yes`, `off`, ...). Other coercions are not supported |
+| Lax coercion in `gomoku.toml` | All of pydantic's lax mode | Integers as `9`, `9.0`, `"9"`, `"9.0"`, `" 9 "`, `"1_0"`; booleans as `true`, `0`/`1`, `0.0`/`1.0` and pydantic's words (`yes`, `off`, ...); all pinned in `settings.json`. Other coercions (e.g. integers above 10^15 written as floats) are rejected |
+| Recording fields Python accepts but never writes | Naive or Unix-integer timestamps, string-typed numbers | Rejected (Rust reads everything Python writes) |
+| Integers above 2^64 in player settings | Exact | Read as float (no brain setting is that large) |
 | `[brains]`, `[evaluation]`, `[bitboard]`, `[diagnostics]`, `[api]` | Validated | Accepted without validation (brains come with #4) |
 | `GOMOKU_*` overrides of single settings | Supported | Only `GOMOKU_CONFIG` |
 

@@ -199,10 +199,14 @@ def draw_case() -> dict[str, Any]:
     raise RuntimeError(msg)
 
 
+PLAYOUTS = [(1, 15, 5), (2, 5, 4), (3, 9, 3), (4, 19, 5), (5, 25, 6), (6, 7, 7)]
+"""Random playouts: (seed, board_size, win_length), 20 games each."""
+
+
 def rules_fixture() -> dict[str, Any]:
     cases = list(edge_cases())
     cases.append(draw_case())
-    for seed, (size, win_length) in enumerate([(15, 5), (5, 4), (9, 3), (19, 5), (25, 6), (7, 7)], start=1):
+    for seed, size, win_length in PLAYOUTS:
         cases.extend(random_playouts(seed, size, win_length, 20))
     return {"cases": cases}
 
@@ -246,6 +250,13 @@ SETTINGS_CASES = [
     ("board_size as integral float", "[game]\nboard_size = 9.0\n"),
     ("board_size as fractional float", "[game]\nboard_size = 9.5\n"),
     ("board_size as text", '[game]\nboard_size = "nine"\n'),
+    ("board_size as float string", '[game]\nboard_size = "9.0"\n'),
+    ("board_size with underscore", '[game]\nboard_size = "1_0"\n'),
+    ("board_size with padded string", '[game]\nboard_size = " 9 "\n'),
+    ("enabled as float", "[recording]\nenabled = 1.0\n"),
+    ("enabled as zero float", "[recording]\nenabled = 0.0\n"),
+    ("enabled as word", '[recording]\nenabled = "yes"\n'),
+    ("enabled as two", "[recording]\nenabled = 2\n"),
     ("board_size as boolean", "[game]\nboard_size = true\n"),
     ("enabled as integer", "[recording]\nenabled = 1\n"),
     ("directory as integer", "[recording]\ndirectory = 5\n"),
@@ -328,7 +339,11 @@ def record_game(
     gomoku.recorder.datetime = FixedClock(start, steps_ms)  # type: ignore[misc,assignment]
     try:
         players = [
-            PlayerInfo(stone=Stone.BLACK, provider="minimax", settings={"depth": 3, "evaluator": "pattern"}),
+            PlayerInfo(
+                stone=Stone.BLACK,
+                provider="alphabeta",
+                settings={"depth": 4, "time_limit_s": 0.4, "evaluator": "pattern_open3", "move_generator": "radius"},
+            ),
             PlayerInfo(stone=Stone.WHITE, provider="random", settings={}),
         ]
         recorder = GameRecorder(config, players, directory=out)
@@ -386,13 +401,22 @@ def main() -> int:
     args = parser.parse_args()
     out: Path = args.out
 
-    commit = head_commit(python_checkout())
+    checkout = python_checkout()
+    commit = head_commit(checkout)
     manifest_path = out / "manifest.json"
-    if manifest_path.exists() and not args.update_reference:
-        pinned = json.loads(manifest_path.read_text(encoding="utf-8"))["reference_commit"]
+    if not args.update_reference:
+        # The pin comes from the target directory, else from the committed fixtures.
+        pin_source = manifest_path if manifest_path.exists() else DEFAULT_OUT / "manifest.json"
+        pinned = json.loads(pin_source.read_text(encoding="utf-8"))["reference_commit"]
         if pinned != commit:
             print(f"Python checkout is at {commit}, fixtures are pinned to {pinned}.", file=sys.stderr)
             print("Check out the pinned commit, or pass --update-reference in a regeneration issue.", file=sys.stderr)
+            return 1
+        dirty = subprocess.run(
+            ["git", "-C", str(checkout), "status", "--porcelain"], check=True, capture_output=True, text=True
+        ).stdout
+        if dirty.strip():
+            print(f"Python checkout {checkout} has uncommitted changes:\n{dirty}", file=sys.stderr)
             return 1
 
     write_json_rows(out / "rules.json", "cases", rules_fixture()["cases"])
@@ -410,6 +434,9 @@ def main() -> int:
         manifest_path,
         {
             "generator_version": GENERATOR_VERSION,
+            "playouts": [
+                {"seed": seed, "board_size": size, "win_length": w, "games": 20} for seed, size, w in PLAYOUTS
+            ],
             "reference_commit": commit,
             "reference_repository": "https://github.com/dominik-skorka/gomoku",
         },

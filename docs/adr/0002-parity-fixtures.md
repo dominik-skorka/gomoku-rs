@@ -29,8 +29,10 @@ writes JSON to `tests/fixtures/parity/`:
 - output is byte-stable (sorted keys, one compact row per line for large
   files, fixed clock for recordings), so regeneration can be verified with
   `git diff --exit-code`;
-- `manifest.json` pins the reference commit; the generator refuses another
-  commit unless `--update-reference` is given in a regeneration issue.
+- `manifest.json` pins the reference commit and records the playout seeds;
+  the generator refuses another commit, or a Python checkout with
+  uncommitted changes, unless `--update-reference` is given in a
+  regeneration issue.
 
 ## Consequences
 
@@ -43,6 +45,7 @@ writes JSON to `tests/fixtures/parity/`:
 ## Validation
 
 - Rust parity tests replay every fixture (#3).
-- Mutation check during #3: changing the direction order or the overline
-  rule in `rules.rs` makes `parity_rules` fail.
+- Mutation checks during #3: changing the direction order, the overline
+  rule or the sorting of `winning_moves` in `rules.rs` makes `parity_rules`
+  fail.
 - Regenerating at the reference commit reproduces the committed files.

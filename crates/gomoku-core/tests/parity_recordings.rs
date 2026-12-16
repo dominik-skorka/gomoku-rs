@@ -44,8 +44,18 @@ fn finished_python_recording_has_expected_content() {
         load_record(&fixture_dir().join("recordings/gomoku_20260405_143012.json")).unwrap();
     assert_eq!(record.format_version, 1);
     assert_eq!(record.game_config.board_size(), 15);
-    assert_eq!(record.players[0].provider, "minimax");
-    assert_eq!(record.players[0].settings["depth"], 3);
+    assert_eq!(record.players[0].provider, "alphabeta");
+    assert_eq!(record.players[0].settings["depth"], 4);
+    let keys: Vec<_> = record.players[0]
+        .settings
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        ["depth", "time_limit_s", "evaluator", "move_generator"],
+        "key order kept"
+    );
     assert_eq!(record.moves.len(), 9);
     assert_eq!(record.moves[0].mv, Move::new(7, 7));
     assert_eq!(record.moves[1].think_time_ms, 1500);

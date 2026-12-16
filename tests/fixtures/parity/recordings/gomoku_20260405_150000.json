@@ -9,10 +9,12 @@
   "players": [
     {
       "stone": 1,
-      "provider": "minimax",
+      "provider": "alphabeta",
       "settings": {
-        "depth": 3,
-        "evaluator": "pattern"
+        "depth": 4,
+        "time_limit_s": 0.4,
+        "evaluator": "pattern_open3",
+        "move_generator": "radius"
       }
     },
     {

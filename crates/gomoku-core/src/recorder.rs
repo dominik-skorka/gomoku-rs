@@ -170,6 +170,20 @@ fn truncate_to_micros(ts: Timestamp) -> Timestamp {
         .unwrap_or(ts)
 }
 
+/// Milliseconds as Python computes them: `int(delta.total_seconds() * 1000)`,
+/// a float product truncated toward zero (1.001 s gives 1000, not 1001).
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "mirrors Python's float arithmetic; deltas are far below 2^53 microseconds"
+)]
+fn think_time_ms(micros: i128) -> u64 {
+    let seconds = micros as f64 / 1e6;
+    let millis = (seconds * 1000.0).trunc();
+    if millis <= 0.0 { 0 } else { millis as u64 }
+}
+
 /// Accumulates moves during a game and writes the recording.
 ///
 /// With a directory, the JSON file is created at once and rewritten after
@@ -244,8 +258,7 @@ impl GameRecorder {
     /// [`RecordError::Io`] when the file cannot be rewritten.
     pub fn record_move(&mut self, stone: Stone, mv: Move) -> Result<(), RecordError> {
         let now = (self.clock)();
-        let micros = now.duration_since(self.last_timestamp).as_micros();
-        let think_time_ms = u64::try_from((micros / 1_000).max(0)).unwrap_or(u64::MAX);
+        let think_time_ms = think_time_ms(now.duration_since(self.last_timestamp).as_micros());
         let number = u32::try_from(self.moves.len() + 1).unwrap_or(u32::MAX);
         self.moves.push(RecordedMove {
             number,
@@ -382,6 +395,15 @@ mod tests {
     #[test]
     fn system_time_is_truncated_to_microseconds() {
         assert_eq!(system_now().subsec_nanosecond() % 1_000, 0);
+    }
+
+    #[test]
+    fn think_time_truncates_like_python() {
+        // Python: int(timedelta(microseconds=m).total_seconds() * 1000)
+        assert_eq!(think_time_ms(1_001_000), 1000);
+        assert_eq!(think_time_ms(1_500_000), 1500);
+        assert_eq!(think_time_ms(999), 0);
+        assert_eq!(think_time_ms(-5), 0);
     }
 
     #[test]

@@ -1,5 +1,43 @@
 {
   "generator_version": 1,
+  "playouts": [
+    {
+      "board_size": 15,
+      "games": 20,
+      "seed": 1,
+      "win_length": 5
+    },
+    {
+      "board_size": 5,
+      "games": 20,
+      "seed": 2,
+      "win_length": 4
+    },
+    {
+      "board_size": 9,
+      "games": 20,
+      "seed": 3,
+      "win_length": 3
+    },
+    {
+      "board_size": 19,
+      "games": 20,
+      "seed": 4,
+      "win_length": 5
+    },
+    {
+      "board_size": 25,
+      "games": 20,
+      "seed": 5,
+      "win_length": 6
+    },
+    {
+      "board_size": 7,
+      "games": 20,
+      "seed": 6,
+      "win_length": 7
+    }
+  ],
   "reference_commit": "57bead3394ff23b77094419eebf1bc186292ae50",
   "reference_repository": "https://github.com/dominik-skorka/gomoku"
 }
