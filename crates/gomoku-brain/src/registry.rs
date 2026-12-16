@@ -15,7 +15,7 @@ use toml::{Table, Value};
 use crate::error::BrainError;
 use crate::random::RandomBrain;
 use crate::search::{DEPTH_RANGE, MinimaxBrain, NegamaxBrain, SearchSettings};
-use crate::strategies::{Evaluator, MoveGenerator};
+use crate::strategies::{EvaluatorName, MoveGeneratorName};
 
 /// Brain types this crate provides.
 pub const AVAILABLE_TYPES: [&str; 3] = ["minimax", "negamax", "random"];
@@ -196,13 +196,13 @@ fn search_settings(
                 let name = value
                     .as_str()
                     .ok_or_else(|| invalid(prefix, key, "expected a string"))?;
-                evaluator = name.parse::<Evaluator>()?;
+                evaluator = name.parse::<EvaluatorName>()?;
             }
             "move_generator" => {
                 let name = value
                     .as_str()
                     .ok_or_else(|| invalid(prefix, key, "expected a string"))?;
-                move_generator = name.parse::<MoveGenerator>()?;
+                move_generator = name.parse::<MoveGeneratorName>()?;
             }
             _ => return Err(invalid(prefix, key, "unknown setting")),
         }

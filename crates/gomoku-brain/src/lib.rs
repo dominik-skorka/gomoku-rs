@@ -3,9 +3,13 @@
 //! Rust port of the `gomoku-brain` package of the Python reference
 //! implementation (<https://github.com/dominik-skorka/gomoku>), phase 1:
 //!
-//! - [`candidates::radius`]: the `radius` move generator,
+//! - [`Evaluator`], [`MoveGenerator`]: the strategy traits of the searches
+//!   (Python's protocols), implemented by [`PatternEvaluator`] (`pattern`,
+//!   `pattern_open3`) and [`RadiusGenerator`] (`radius`),
+//! - [`candidates::radius`]: the `radius` move generation,
 //! - [`evaluate::evaluate`]: the `pattern` evaluation and its weights,
-//! - [`MinimaxBrain`], [`NegamaxBrain`]: full-width searches,
+//! - [`MinimaxBrain`], [`NegamaxBrain`]: full-width searches, generic over
+//!   the strategy traits,
 //! - [`RandomBrain`]: a seeded random candidate,
 //! - [`resolve_brain`]: brains by name or `[brains.<alias>]` table.
 //!
@@ -25,7 +29,9 @@ pub use error::BrainError;
 pub use random::RandomBrain;
 pub use registry::{AVAILABLE_TYPES, BrainSpec, PLANNED_TYPES, resolve_brain, resolve_spec};
 pub use search::{MinimaxBrain, NegamaxBrain, SearchSettings};
-pub use strategies::{Evaluator, MoveGenerator};
+pub use strategies::{
+    Evaluator, EvaluatorName, MoveGenerator, MoveGeneratorName, PatternEvaluator, RadiusGenerator,
+};
 
 /// Returns the version of this crate.
 ///

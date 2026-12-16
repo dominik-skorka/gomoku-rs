@@ -20,8 +20,61 @@ flowchart TD
 | Crate | Responsibility | Python counterpart |
 |---|---|---|
 | `crates/gomoku-core` | `Board`, rules and win detection, `Game` loop, `Settings` from `gomoku.toml`, `GameRecorder` and recordings | `packages/gomoku` |
-| `crates/gomoku-brain` | `random`, `minimax`, `negamax`; `Evaluator`, `MoveGenerator`; brain aliases | `packages/gomoku-brain` |
+| `crates/gomoku-brain` | `random`, `minimax`, `negamax`; the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
 | `crates/gomoku-cli` | `gomoku play`, `gomoku playback` | `packages/gomoku-cli` |
+
+## Interfaces
+
+The traits mirror the protocols of Python's `gomoku/interfaces.py`. A brain
+is a `Player`, as in Python; the searches depend only on `Evaluator` and
+`MoveGenerator`, as generic parameters ([ADR 0005](adr/0005-strategy-traits.md)).
+
+```mermaid
+classDiagram
+    direction LR
+    class Player {
+        <<trait, gomoku-core>>
+        name() &str
+        get_move(&Board, Stone) Move
+    }
+    class GameObserver {
+        <<trait, gomoku-core>>
+        on_move(Stone, Move)
+        on_game_end(&GameResult)
+    }
+    class Evaluator {
+        <<trait, gomoku-brain>>
+        evaluate(&Board, Stone) i64
+    }
+    class MoveGenerator {
+        <<trait, gomoku-brain>>
+        candidates(&Board, Stone) Vec~Move~
+    }
+    class MinimaxBrain~E, G~
+    class NegamaxBrain~E, G~
+    class RandomBrain
+    class KeyboardPlayer
+    class GameRecorder
+    class PatternEvaluator
+    class RadiusGenerator
+    Player <|.. MinimaxBrain
+    Player <|.. NegamaxBrain
+    Player <|.. RandomBrain
+    Player <|.. KeyboardPlayer
+    GameObserver <|.. GameRecorder
+    Evaluator <|.. PatternEvaluator
+    MoveGenerator <|.. RadiusGenerator
+    MinimaxBrain --> Evaluator : E
+    MinimaxBrain --> MoveGenerator : G
+    NegamaxBrain --> Evaluator : E
+    NegamaxBrain --> MoveGenerator : G
+    Game --> Player : black, white
+    Game --> GameObserver : observers
+```
+
+`BoardView` and `SearchBoard` (Python's read-only and make/unmake board
+protocols) come with the brains that need them in a later phase; phase 1
+brains take `&Board`.
 
 ## Main types
 
@@ -35,8 +88,11 @@ flowchart TD
 | `Game` | core | Alternates two players, checks moves, notifies observers; `play_turn` / `play` | `gomoku.game.Game` |
 | `GameRecorder`, `GameRecord` | core | Writes the recording after every move and its `.md5sum` at the end; `load_record` reads one | `gomoku.recorder` |
 | `Settings` | core | `[game]`, `[recording]`, raw `[brains]` from `gomoku.toml` | `gomoku.settings.GomokuSettings` |
-| `Evaluator`, `MoveGenerator` | brain | Closed enums with Python's names (`pattern`, `pattern_open3`, `radius`) ([ADR 0003](adr/0003-brain-api.md)) | `gomoku.strategies` |
-| `MinimaxBrain`, `NegamaxBrain`, `SearchSettings` | brain | Full-width search, Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
+| `Evaluator` (trait) | brain | `evaluate(&Board, Stone) -> i64`, leaf score ([ADR 0005](adr/0005-strategy-traits.md)) | `interfaces.Evaluator` |
+| `MoveGenerator` (trait) | brain | `candidates(&Board, Stone) -> Vec<Move>`, search order | `interfaces.MoveGenerator` |
+| `PatternEvaluator`, `RadiusGenerator` | brain | Phase 1 implementations of the two traits | `gomoku_brain.evaluate`, `candidates` |
+| `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
+| `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
 | `RandomBrain` | brain | Seeded `SplitMix64` | `gomoku_brain.random` |
 | `BrainSpec`, `resolve_spec` | brain | A brain name or `[brains.<alias>]` to a validated brain; `build(seed)` | `gomoku_brain.resolve_brain` |
 | `PlayerSpec`, `Resolved` | cli | `NAME[,KEY=VALUE...]` on the command line; `keyboard` | `gomoku_cli.brain_spec` |
@@ -101,5 +157,6 @@ accepted differences.
 
 - [ADR 0001](adr/0001-workspace-layout.md): workspace with three crates.
 - [ADR 0002](adr/0002-parity-fixtures.md): parity fixtures exported from Python.
-- [ADR 0003](adr/0003-brain-api.md): brains, evaluators and move generators.
+- [ADR 0003](adr/0003-brain-api.md): brains, evaluators and move generators (strategy part superseded by ADR 0005).
 - [ADR 0004](adr/0004-cli-libraries.md): command-line parsing and terminal input.
+- [ADR 0005](adr/0005-strategy-traits.md): `Evaluator` and `MoveGenerator` as traits (supersedes the strategy part of ADR 0003).

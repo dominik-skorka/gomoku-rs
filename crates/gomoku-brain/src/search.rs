@@ -4,11 +4,17 @@
 //! pruning. A move that makes five or more (win length 5, whatever the
 //! game's setting, as in Python) scores `±(100_000 + depth)` at once;
 //! leaves are scored by the evaluator; ties keep the first candidate.
+//!
+//! Both brains depend only on the [`Evaluator`] and [`MoveGenerator`]
+//! traits, as generic parameters (ADR 0005). The defaults are the phase 1
+//! strategies, and [`SearchSettings`] selects them by Python's names.
 
 use gomoku_core::{Board, Move, Player, Stone, check_winner};
 
 use crate::error::BrainError;
-use crate::strategies::{Evaluator, MoveGenerator};
+use crate::strategies::{
+    Evaluator, EvaluatorName, MoveGenerator, MoveGeneratorName, PatternEvaluator, RadiusGenerator,
+};
 
 /// Win score before the remaining depth is added.
 const WIN: i64 = 100_000;
@@ -25,17 +31,17 @@ pub const DEPTH_RANGE: std::ops::RangeInclusive<u8> = 1..=10;
 pub struct SearchSettings {
     depth: u8,
     /// Leaf evaluation, default `pattern`.
-    pub evaluator: Evaluator,
+    pub evaluator: EvaluatorName,
     /// Candidate moves, default `radius`.
-    pub move_generator: MoveGenerator,
+    pub move_generator: MoveGeneratorName,
 }
 
 impl Default for SearchSettings {
     fn default() -> Self {
         Self {
             depth: 3,
-            evaluator: Evaluator::default(),
-            move_generator: MoveGenerator::default(),
+            evaluator: EvaluatorName::default(),
+            move_generator: MoveGeneratorName::default(),
         }
     }
 }
@@ -47,7 +53,11 @@ impl SearchSettings {
     ///
     /// [`BrainError::InvalidSetting`] when `depth` is outside 1-10.
     pub fn with_depth(depth: u8) -> Result<Self, BrainError> {
-        Self::new(depth, Evaluator::default(), MoveGenerator::default())
+        Self::new(
+            depth,
+            EvaluatorName::default(),
+            MoveGeneratorName::default(),
+        )
     }
 
     /// Settings with every field given.
@@ -57,19 +67,10 @@ impl SearchSettings {
     /// [`BrainError::InvalidSetting`] when `depth` is outside 1-10.
     pub fn new(
         depth: u8,
-        evaluator: Evaluator,
-        move_generator: MoveGenerator,
+        evaluator: EvaluatorName,
+        move_generator: MoveGeneratorName,
     ) -> Result<Self, BrainError> {
-        if !DEPTH_RANGE.contains(&depth) {
-            return Err(BrainError::InvalidSetting {
-                field: "depth".to_owned(),
-                reason: format!(
-                    "must be {}-{}, got {depth}",
-                    DEPTH_RANGE.start(),
-                    DEPTH_RANGE.end()
-                ),
-            });
-        }
+        check_depth(depth)?;
         Ok(Self {
             depth,
             evaluator,
@@ -81,6 +82,21 @@ impl SearchSettings {
     #[must_use]
     pub fn depth(&self) -> u8 {
         self.depth
+    }
+}
+
+fn check_depth(depth: u8) -> Result<(), BrainError> {
+    if DEPTH_RANGE.contains(&depth) {
+        Ok(())
+    } else {
+        Err(BrainError::InvalidSetting {
+            field: "depth".to_owned(),
+            reason: format!(
+                "must be {}-{}, got {depth}",
+                DEPTH_RANGE.start(),
+                DEPTH_RANGE.end()
+            ),
+        })
     }
 }
 
@@ -102,22 +118,65 @@ fn check_side(board: &Board, stone: Stone) -> Result<Stone, BrainError> {
 }
 
 /// Classic minimax from the root side's point of view.
-#[derive(Debug, Clone, Default)]
-pub struct MinimaxBrain {
-    settings: SearchSettings,
+///
+/// `E` scores the leaves and `G` orders the candidates; the defaults are
+/// Python's `pattern` and `radius`.
+#[derive(Debug, Clone)]
+pub struct MinimaxBrain<E = PatternEvaluator, G = RadiusGenerator> {
+    depth: u8,
+    evaluator: E,
+    generator: G,
 }
 
 impl MinimaxBrain {
-    /// A minimax brain with `settings`.
+    /// A minimax brain with the strategies `settings` names.
     #[must_use]
     pub fn new(settings: SearchSettings) -> Self {
-        Self { settings }
+        Self {
+            depth: settings.depth(),
+            evaluator: settings.evaluator.evaluator(),
+            generator: settings.move_generator.generator(),
+        }
+    }
+}
+
+impl Default for MinimaxBrain {
+    fn default() -> Self {
+        Self::new(SearchSettings::default())
+    }
+}
+
+impl<E: Evaluator, G: MoveGenerator> MinimaxBrain<E, G> {
+    /// A minimax brain with any evaluator and move generator.
+    ///
+    /// # Errors
+    ///
+    /// [`BrainError::InvalidSetting`] when `depth` is outside 1-10.
+    pub fn with_strategies(depth: u8, evaluator: E, generator: G) -> Result<Self, BrainError> {
+        check_depth(depth)?;
+        Ok(Self {
+            depth,
+            evaluator,
+            generator,
+        })
     }
 
-    /// The brain's settings.
+    /// Search depth in plies (1-10).
     #[must_use]
-    pub fn settings(&self) -> &SearchSettings {
-        &self.settings
+    pub fn depth(&self) -> u8 {
+        self.depth
+    }
+
+    /// The leaf evaluator.
+    #[must_use]
+    pub fn evaluator(&self) -> &E {
+        &self.evaluator
+    }
+
+    /// The move generator.
+    #[must_use]
+    pub fn generator(&self) -> &G {
+        &self.generator
     }
 
     /// The move minimax chooses for `stone` on `board`.
@@ -127,7 +186,7 @@ impl MinimaxBrain {
     /// [`BrainError::NoMove`] when the board is full or `stone` is empty.
     pub fn choose(&self, board: &Board, stone: Stone) -> Result<Move, BrainError> {
         check_side(board, stone)?;
-        self.minimax(board, self.settings.depth, stone, stone)
+        self.minimax(board, self.depth, stone, stone)
             .1
             .ok_or(BrainError::NoMove)
     }
@@ -139,7 +198,7 @@ impl MinimaxBrain {
         current: Stone,
         root: Stone,
     ) -> (i64, Option<Move>) {
-        let candidates = self.settings.move_generator.candidates(board);
+        let candidates = self.generator.candidates(board, current);
         if candidates.is_empty() {
             return (0, None);
         }
@@ -154,7 +213,7 @@ impl MinimaxBrain {
                 return (if winner == root { score } else { -score }, Some(mv));
             }
             let score = if depth <= 1 {
-                self.settings.evaluator.evaluate(&next, root)
+                self.evaluator.evaluate(&next, root)
             } else {
                 self.minimax(&next, depth - 1, next_side, root).0
             };
@@ -172,7 +231,7 @@ impl MinimaxBrain {
     }
 }
 
-impl Player for MinimaxBrain {
+impl<E: Evaluator, G: MoveGenerator> Player for MinimaxBrain<E, G> {
     fn name(&self) -> &'static str {
         "minimax"
     }
@@ -190,22 +249,65 @@ impl Player for MinimaxBrain {
 }
 
 /// Negamax: minimax with the score negated at each ply.
-#[derive(Debug, Clone, Default)]
-pub struct NegamaxBrain {
-    settings: SearchSettings,
+///
+/// `E` scores the leaves and `G` orders the candidates; the defaults are
+/// Python's `pattern` and `radius`.
+#[derive(Debug, Clone)]
+pub struct NegamaxBrain<E = PatternEvaluator, G = RadiusGenerator> {
+    depth: u8,
+    evaluator: E,
+    generator: G,
 }
 
 impl NegamaxBrain {
-    /// A negamax brain with `settings`.
+    /// A negamax brain with the strategies `settings` names.
     #[must_use]
     pub fn new(settings: SearchSettings) -> Self {
-        Self { settings }
+        Self {
+            depth: settings.depth(),
+            evaluator: settings.evaluator.evaluator(),
+            generator: settings.move_generator.generator(),
+        }
+    }
+}
+
+impl Default for NegamaxBrain {
+    fn default() -> Self {
+        Self::new(SearchSettings::default())
+    }
+}
+
+impl<E: Evaluator, G: MoveGenerator> NegamaxBrain<E, G> {
+    /// A negamax brain with any evaluator and move generator.
+    ///
+    /// # Errors
+    ///
+    /// [`BrainError::InvalidSetting`] when `depth` is outside 1-10.
+    pub fn with_strategies(depth: u8, evaluator: E, generator: G) -> Result<Self, BrainError> {
+        check_depth(depth)?;
+        Ok(Self {
+            depth,
+            evaluator,
+            generator,
+        })
     }
 
-    /// The brain's settings.
+    /// Search depth in plies (1-10).
     #[must_use]
-    pub fn settings(&self) -> &SearchSettings {
-        &self.settings
+    pub fn depth(&self) -> u8 {
+        self.depth
+    }
+
+    /// The leaf evaluator.
+    #[must_use]
+    pub fn evaluator(&self) -> &E {
+        &self.evaluator
+    }
+
+    /// The move generator.
+    #[must_use]
+    pub fn generator(&self) -> &G {
+        &self.generator
     }
 
     /// The move negamax chooses for `stone` on `board`.
@@ -215,13 +317,13 @@ impl NegamaxBrain {
     /// [`BrainError::NoMove`] when the board is full or `stone` is empty.
     pub fn choose(&self, board: &Board, stone: Stone) -> Result<Move, BrainError> {
         check_side(board, stone)?;
-        self.negamax(board, self.settings.depth, stone)
+        self.negamax(board, self.depth, stone)
             .1
             .ok_or(BrainError::NoMove)
     }
 
     fn negamax(&self, board: &Board, depth: u8, stone: Stone) -> (i64, Option<Move>) {
-        let candidates = self.settings.move_generator.candidates(board);
+        let candidates = self.generator.candidates(board, stone);
         if candidates.is_empty() {
             return (0, None);
         }
@@ -235,7 +337,7 @@ impl NegamaxBrain {
                 return (if winner == stone { score } else { -score }, Some(mv));
             }
             let score = if depth <= 1 {
-                self.settings.evaluator.evaluate(&next, stone)
+                self.evaluator.evaluate(&next, stone)
             } else {
                 -self.negamax(&next, depth - 1, opponent).0
             };
@@ -248,7 +350,7 @@ impl NegamaxBrain {
     }
 }
 
-impl Player for NegamaxBrain {
+impl<E: Evaluator, G: MoveGenerator> Player for NegamaxBrain<E, G> {
     fn name(&self) -> &'static str {
         "negamax"
     }

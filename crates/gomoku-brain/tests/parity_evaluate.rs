@@ -2,7 +2,7 @@
 
 mod common;
 
-use gomoku_brain::Evaluator;
+use gomoku_brain::{Evaluator, EvaluatorName};
 use gomoku_core::Stone;
 
 #[test]
@@ -15,12 +15,12 @@ fn evaluations_match_python() {
     for row in rows {
         let id = row["id"].as_str().expect("id");
         let board = &positions[id].board;
-        for evaluator in Evaluator::ALL {
+        for evaluator in EvaluatorName::ALL {
             let pair = &row["scores"][evaluator.name()];
             for (i, stone) in [Stone::Black, Stone::White].into_iter().enumerate() {
                 let expected = pair[i].as_i64().expect("integer score");
                 assert_eq!(
-                    evaluator.evaluate(board, stone),
+                    evaluator.evaluator().evaluate(board, stone),
                     expected,
                     "{id} {evaluator} {stone:?}"
                 );

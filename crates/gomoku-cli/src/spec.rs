@@ -315,7 +315,7 @@ fn override_error(name: &str, error: &BrainError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use gomoku_brain::{Evaluator, MoveGenerator, SearchSettings};
+    use gomoku_brain::{EvaluatorName, MoveGeneratorName, SearchSettings};
 
     use super::*;
 
@@ -414,7 +414,8 @@ mod tests {
     fn built_in_with_overrides() {
         let resolved = resolve_text("minimax,depth=2,evaluator=pattern_open3", &Table::new());
         let expected =
-            SearchSettings::new(2, Evaluator::PatternOpen3, MoveGenerator::default()).unwrap();
+            SearchSettings::new(2, EvaluatorName::PatternOpen3, MoveGeneratorName::default())
+                .unwrap();
         assert_eq!(resolved, Ok(Resolved::Brain(BrainSpec::Minimax(expected))));
     }
 
@@ -425,7 +426,8 @@ mod tests {
         );
         let resolved = resolve_text("strong,depth=2", &table).unwrap();
         let expected =
-            SearchSettings::new(2, Evaluator::PatternOpen3, MoveGenerator::default()).unwrap();
+            SearchSettings::new(2, EvaluatorName::PatternOpen3, MoveGeneratorName::default())
+                .unwrap();
         assert_eq!(resolved, Resolved::Brain(BrainSpec::Negamax(expected)));
         let plain = resolve_text("strong", &table).unwrap();
         assert_eq!(plain.settings_json()["depth"], Json::from(4));

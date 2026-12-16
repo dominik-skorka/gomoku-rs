@@ -66,8 +66,8 @@ fn alias_values_are_applied() {
     );
     let expected = SearchSettings::new(
         2,
-        gomoku_brain::Evaluator::PatternOpen3,
-        gomoku_brain::MoveGenerator::Radius,
+        gomoku_brain::EvaluatorName::PatternOpen3,
+        gomoku_brain::MoveGeneratorName::Radius,
     )
     .unwrap();
     assert_eq!(

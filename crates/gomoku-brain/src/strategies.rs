@@ -1,7 +1,13 @@
-//! Evaluators and move generators by name.
+//! The strategy interfaces of the searches and their phase 1 implementations.
 //!
-//! Python registers them in `gomoku.strategies` (open to plug-ins); phase 1
-//! of the Rust port has a closed set (ADR 0003), with Python's names.
+//! [`Evaluator`] and [`MoveGenerator`] mirror the protocols of the same names
+//! in Python's `gomoku/interfaces.py`: a search depends only on these traits
+//! (ADR 0005). [`PatternEvaluator`] and [`RadiusGenerator`] are the phase 1
+//! implementations. [`EvaluatorName`] and [`MoveGeneratorName`] are Python's
+//! names for them (`pattern`, `pattern_open3`, `radius`), as written in
+//! `gomoku.toml`, on the command line and in recordings; Python registers
+//! them in `gomoku.strategies`, which is open to plug-ins, while here the
+//! set of names is closed.
 
 use std::fmt;
 use std::str::FromStr;
@@ -12,21 +18,153 @@ use crate::candidates::{self, DEFAULT_RADIUS};
 use crate::error::BrainError;
 use crate::evaluate::{self, PatternWeights};
 
-/// A static evaluation.
+/// Static score of a position (Python's `Evaluator` protocol).
+///
+/// Contract, as in Python:
+/// - higher is better for `stone`;
+/// - the score stays inside the search's win and loss scores
+///   (`±100_000`): `|score| <= 99_000`;
+/// - a search calls it at every leaf, so it should be fast and must not
+///   depend on earlier calls (stateless). Python also requires it to be
+///   thread-safe for its multi-threaded probes; nothing is threaded in
+///   phase 1, so no `Send + Sync` bound is required yet.
+///
+/// Scores are `i64` where Python returns integer-valued floats (ADR 0003).
+pub trait Evaluator {
+    /// Score of `board` from `stone`'s side.
+    fn evaluate(&self, board: &Board, stone: Stone) -> i64;
+}
+
+/// The candidate moves a search tries (Python's `MoveGenerator` protocol).
+///
+/// Contract, as in Python: called on a board that is not full, it returns
+/// at least one empty cell. The order is the order of the search, which
+/// keeps the first of equally scored moves, so it decides ties. The same
+/// statelessness rule as [`Evaluator`] applies.
+pub trait MoveGenerator {
+    /// Candidate moves for `stone` on `board`, in search order.
+    fn candidates(&self, board: &Board, stone: Stone) -> Vec<Move>;
+}
+
+impl<T: Evaluator + ?Sized> Evaluator for &T {
+    fn evaluate(&self, board: &Board, stone: Stone) -> i64 {
+        (**self).evaluate(board, stone)
+    }
+}
+
+impl<T: Evaluator + ?Sized> Evaluator for Box<T> {
+    fn evaluate(&self, board: &Board, stone: Stone) -> i64 {
+        (**self).evaluate(board, stone)
+    }
+}
+
+impl<T: MoveGenerator + ?Sized> MoveGenerator for &T {
+    fn candidates(&self, board: &Board, stone: Stone) -> Vec<Move> {
+        (**self).candidates(board, stone)
+    }
+}
+
+impl<T: MoveGenerator + ?Sized> MoveGenerator for Box<T> {
+    fn candidates(&self, board: &Board, stone: Stone) -> Vec<Move> {
+        (**self).candidates(board, stone)
+    }
+}
+
+/// The pattern evaluation of [`evaluate::evaluate`] with fixed weights:
+/// Python's `pattern` and `pattern_open3` evaluators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PatternEvaluator {
+    weights: PatternWeights,
+}
+
+impl PatternEvaluator {
+    /// An evaluator with `weights`.
+    #[must_use]
+    pub fn new(weights: PatternWeights) -> Self {
+        Self { weights }
+    }
+
+    /// Python's `pattern`: the default weights.
+    #[must_use]
+    pub fn pattern() -> Self {
+        Self::new(PatternWeights::default())
+    }
+
+    /// Python's `pattern_open3`: open-three bonus 3 000.
+    #[must_use]
+    pub fn pattern_open3() -> Self {
+        Self::new(PatternWeights::open_three())
+    }
+
+    /// The weights in use.
+    #[must_use]
+    pub fn weights(&self) -> &PatternWeights {
+        &self.weights
+    }
+}
+
+impl Default for PatternEvaluator {
+    fn default() -> Self {
+        Self::pattern()
+    }
+}
+
+impl Evaluator for PatternEvaluator {
+    fn evaluate(&self, board: &Board, stone: Stone) -> i64 {
+        evaluate::evaluate(board, stone, &self.weights)
+    }
+}
+
+/// Empty cells near stones: Python's `radius` move generator
+/// ([`candidates::radius`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RadiusGenerator {
+    radius: usize,
+}
+
+impl RadiusGenerator {
+    /// Empty cells within Chebyshev distance `radius` of a stone.
+    #[must_use]
+    pub fn new(radius: usize) -> Self {
+        Self { radius }
+    }
+
+    /// The distance in use.
+    #[must_use]
+    pub fn radius(&self) -> usize {
+        self.radius
+    }
+}
+
+impl Default for RadiusGenerator {
+    /// Python's registered `radius` generator: distance 2.
+    fn default() -> Self {
+        Self::new(DEFAULT_RADIUS)
+    }
+}
+
+impl MoveGenerator for RadiusGenerator {
+    /// `stone` is not used, as in Python.
+    fn candidates(&self, board: &Board, _stone: Stone) -> Vec<Move> {
+        candidates::radius(board, self.radius)
+    }
+}
+
+/// An evaluator by Python's registered name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Evaluator {
-    /// `"pattern"`: the built-in pattern weights.
+pub enum EvaluatorName {
+    /// `pattern`: [`PatternEvaluator::pattern`].
     #[default]
     Pattern,
-    /// `"pattern_open3"`: the pattern evaluation with open-three bonus 3 000.
+    /// `pattern_open3`: [`PatternEvaluator::pattern_open3`].
     PatternOpen3,
 }
 
-impl Evaluator {
-    /// Every evaluator, in registration order.
+impl EvaluatorName {
+    /// Every name, in Python's registration order.
     pub const ALL: [Self; 2] = [Self::Pattern, Self::PatternOpen3];
 
-    /// The registered name.
+    /// Python's name.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -35,23 +173,17 @@ impl Evaluator {
         }
     }
 
-    /// The weights this evaluator uses.
+    /// The evaluator this name stands for.
     #[must_use]
-    pub fn weights(self) -> PatternWeights {
+    pub fn evaluator(self) -> PatternEvaluator {
         match self {
-            Self::Pattern => PatternWeights::default(),
-            Self::PatternOpen3 => PatternWeights::open_three(),
+            Self::Pattern => PatternEvaluator::pattern(),
+            Self::PatternOpen3 => PatternEvaluator::pattern_open3(),
         }
-    }
-
-    /// Evaluation of `board` from `stone`'s point of view.
-    #[must_use]
-    pub fn evaluate(self, board: &Board, stone: Stone) -> i64 {
-        evaluate::evaluate(board, stone, &self.weights())
     }
 }
 
-impl FromStr for Evaluator {
+impl FromStr for EvaluatorName {
     type Err = BrainError;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
@@ -65,25 +197,25 @@ impl FromStr for Evaluator {
     }
 }
 
-impl fmt::Display for Evaluator {
+impl fmt::Display for EvaluatorName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
     }
 }
 
-/// A candidate move generator.
+/// A move generator by Python's registered name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MoveGenerator {
-    /// `"radius"`: empty cells within distance 2 of a stone.
+pub enum MoveGeneratorName {
+    /// `radius`: [`RadiusGenerator::default`].
     #[default]
     Radius,
 }
 
-impl MoveGenerator {
-    /// Every move generator, in registration order.
+impl MoveGeneratorName {
+    /// Every name, in Python's registration order.
     pub const ALL: [Self; 1] = [Self::Radius];
 
-    /// The registered name.
+    /// Python's name.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -91,16 +223,16 @@ impl MoveGenerator {
         }
     }
 
-    /// Candidate moves on `board`; the side to move does not matter here.
+    /// The move generator this name stands for.
     #[must_use]
-    pub fn candidates(self, board: &Board) -> Vec<Move> {
+    pub fn generator(self) -> RadiusGenerator {
         match self {
-            Self::Radius => candidates::radius(board, DEFAULT_RADIUS),
+            Self::Radius => RadiusGenerator::default(),
         }
     }
 }
 
-impl FromStr for MoveGenerator {
+impl FromStr for MoveGeneratorName {
     type Err = BrainError;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
@@ -114,7 +246,7 @@ impl FromStr for MoveGenerator {
     }
 }
 
-impl fmt::Display for MoveGenerator {
+impl fmt::Display for MoveGeneratorName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
     }
@@ -126,22 +258,38 @@ mod tests {
 
     #[test]
     fn names_round_trip() {
-        for e in Evaluator::ALL {
-            assert_eq!(e.name().parse::<Evaluator>(), Ok(e));
+        for e in EvaluatorName::ALL {
+            assert_eq!(e.name().parse::<EvaluatorName>(), Ok(e));
         }
-        assert_eq!("radius".parse::<MoveGenerator>(), Ok(MoveGenerator::Radius));
+        assert_eq!(
+            "radius".parse::<MoveGeneratorName>(),
+            Ok(MoveGeneratorName::Radius)
+        );
     }
 
     #[test]
     fn unknown_names_list_registered_ones() {
-        let err = "patern".parse::<Evaluator>().unwrap_err();
+        let err = "patern".parse::<EvaluatorName>().unwrap_err();
         assert_eq!(
             err.to_string(),
             "unknown evaluator \"patern\"; registered: pattern, pattern_open3"
         );
         assert!(matches!(
-            "spiral".parse::<MoveGenerator>(),
+            "spiral".parse::<MoveGeneratorName>(),
             Err(BrainError::UnknownMoveGenerator { .. })
         ));
+    }
+
+    #[test]
+    fn names_select_the_phase_1_implementations() {
+        assert_eq!(
+            EvaluatorName::Pattern.evaluator().weights(),
+            &PatternWeights::default()
+        );
+        assert_eq!(
+            EvaluatorName::PatternOpen3.evaluator().weights(),
+            &PatternWeights::open_three()
+        );
+        assert_eq!(MoveGeneratorName::Radius.generator().radius(), 2);
     }
 }
