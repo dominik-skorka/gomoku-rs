@@ -42,13 +42,24 @@ classDiagram
         on_move(Stone, Move)
         on_game_end(&GameResult)
     }
+    class BoardView {
+        <<trait, gomoku-core>>
+        size() usize
+        cells() Slice~Stone~
+        stone_count() usize
+    }
+    class SearchBoard {
+        <<trait, gomoku-core>>
+        make(Move, Stone) Result
+        unmake() Option
+    }
     class Evaluator {
         <<trait, gomoku-brain>>
-        evaluate(&Board, Stone) i64
+        evaluate(&dyn BoardView, Stone) i64
     }
     class MoveGenerator {
         <<trait, gomoku-brain>>
-        candidates(&Board, Stone) Vec~Move~
+        candidates(&dyn BoardView, Stone) Vec~Move~
     }
     class MinimaxBrain~E, G~
     class NegamaxBrain~E, G~
@@ -58,6 +69,8 @@ classDiagram
     class GameRecorder
     class PatternEvaluator
     class RadiusGenerator
+    class Board
+    class SearchState
     Player <|.. MinimaxBrain
     Player <|.. NegamaxBrain
     Player <|.. AlphaBetaBasicBrain
@@ -66,6 +79,11 @@ classDiagram
     GameObserver <|.. GameRecorder
     Evaluator <|.. PatternEvaluator
     MoveGenerator <|.. RadiusGenerator
+    BoardView <|-- SearchBoard
+    BoardView <|.. Board
+    SearchBoard <|.. SearchState
+    Evaluator ..> BoardView : reads
+    MoveGenerator ..> BoardView : reads
     MinimaxBrain --> Evaluator : E
     MinimaxBrain --> MoveGenerator : G
     NegamaxBrain --> Evaluator : E
@@ -83,9 +101,13 @@ Python's `minimax.py` and `negamax.py`; what the searches share
 `search.rs`, and the strategy traits with their implementations in
 `strategies.rs`. A new brain gets a new module (decision 2026-12-16).
 
-`BoardView` and `SearchBoard` (Python's read-only and make/unmake board
-protocols) come with the brains that need them in a later phase; phase 1
-brains take `&Board`.
+`BoardView` and `SearchBoard` mirror Python's read-only and make/unmake
+board protocols ([ADR 0006](adr/0006-search-board.md)). `Board` is a
+`BoardView`; `SearchState` (`search_state.rs`) is the `SearchBoard` of the
+`alphabeta` port, with an incremental Zobrist hash, and `zobrist.rs` holds
+the keys and the `TranspositionTable`. Evaluators and move generators read
+any `&dyn BoardView`, so a search evaluates its own board without copying
+it. minimax, negamax and `alphabeta_basic` still search on `&Board` copies.
 
 ## Main types
 
@@ -99,8 +121,11 @@ brains take `&Board`.
 | `Game` | core | Alternates two players, checks moves, notifies observers; `play_turn` / `play` | `gomoku.game.Game` |
 | `GameRecorder`, `GameRecord` | core | Writes the recording after every move and its `.md5sum` at the end; `load_record` reads one | `gomoku.recorder` |
 | `Settings` | core | `[game]`, `[recording]`, raw `[brains]` from `gomoku.toml` | `gomoku.settings.GomokuSettings` |
-| `Evaluator` (trait) | brain | `evaluate(&Board, Stone) -> i64`, leaf score ([ADR 0005](adr/0005-strategy-traits.md)) | `interfaces.Evaluator` |
-| `MoveGenerator` (trait) | brain | `candidates(&Board, Stone) -> Vec<Move>`, search order | `interfaces.MoveGenerator` |
+| `BoardView`, `SearchBoard` (traits) | core | Read a position (`size`, row-major `cells`, `stone_count`); change it in place (`make`, `unmake`) ([ADR 0006](adr/0006-search-board.md)) | `interfaces.BoardView`, `SearchBoard` |
+| `Evaluator` (trait) | brain | `evaluate(&dyn BoardView, Stone) -> i64`, leaf score ([ADR 0005](adr/0005-strategy-traits.md)) | `interfaces.Evaluator` |
+| `MoveGenerator` (trait) | brain | `candidates(&dyn BoardView, Stone) -> Vec<Move>`, search order | `interfaces.MoveGenerator` |
+| `SearchState` | brain | Mutable `SearchBoard` with an undo stack and an incremental Zobrist hash | `gomoku_brain.search_state` |
+| `zobrist::{hash_board, TranspositionTable}` | brain | Rust's own compile-time keys; TT with Python's replacement and generation rules | `gomoku_brain.zobrist` |
 | `PatternEvaluator`, `RadiusGenerator` | brain | Phase 1 implementations of the two traits | `gomoku_brain.evaluate`, `candidates` |
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
@@ -173,3 +198,4 @@ accepted differences.
 - [ADR 0003](adr/0003-brain-api.md): brains, evaluators and move generators (strategy part superseded by ADR 0005).
 - [ADR 0004](adr/0004-cli-libraries.md): command-line parsing and terminal input.
 - [ADR 0005](adr/0005-strategy-traits.md): `Evaluator` and `MoveGenerator` as traits (supersedes the strategy part of ADR 0003).
+- [ADR 0006](adr/0006-search-board.md): `BoardView` / `SearchBoard` traits, `SearchState`, Zobrist keys and the transposition table.

@@ -142,6 +142,7 @@ diff /tmp/py-play.txt /tmp/rs-play.txt && echo identical
 | `[evaluation]`, `[bitboard]`, `[diagnostics]`, `[api]` | Validated | Accepted without validation (they switch between Python implementations with equal results, or configure later phases) |
 | `[brains.<alias>]` of type `alphabeta`, `threat`, `mcts` | Resolved | Error "not available in the Rust port yet" when used; the file still loads |
 | Brain type `alphabeta_basic` | Unknown | Rust only (decision 2026-12-16, #12): plain alpha-beta, checked against negamax (and so transitively against Python's negamax), not against Python's `alphabeta`. Python loads its recordings; it cannot replay the game with that brain |
+| Zobrist keys (`zobrist.py`) | `random.Random(0x60_0C0E_2026)` | Rust's own compile-time SplitMix64 table (decision 2026-12-16, #15, ADR 0006): hashes differ, TT rules are the same; moves can differ only on a 64-bit hash collision |
 | Evaluation scores | `float` (integer values) | `i64`; every term is an integer below 2^53, so comparisons and ties are identical |
 | `random` brain | Unseeded `random.choice` | Seeded `SplitMix64`; not part of move-for-move parity (decision 2026-12-16) |
 | Brain on a full board or with `Stone.EMPTY` to move | `AssertionError` or undefined | `BrainError::NoMove` from `choose`; `Player::get_move` panics (outside its contract) |
