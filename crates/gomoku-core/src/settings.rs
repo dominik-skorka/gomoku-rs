@@ -150,9 +150,10 @@ pub fn find_config_file(start: Option<&Path>) -> Option<PathBuf> {
 /// [`find_config_file`] with the value of `GOMOKU_CONFIG` passed in.
 #[must_use]
 pub fn find_config_file_with(config_env: Option<&str>, start: Option<&Path>) -> Option<PathBuf> {
-    if let Some(value) = config_env.map(str::trim).filter(|v| !v.is_empty()) {
-        let path = expand_home(value);
-        return path.is_file().then_some(path);
+    match explicit_config(config_env) {
+        Explicit::Found(path) => return Some(path),
+        Explicit::Missing => return None,
+        Explicit::Unset => {}
     }
     let start = match start {
         Some(dir) => dir.to_path_buf(),
@@ -174,6 +175,30 @@ pub fn find_config_file_with(config_env: Option<&str>, start: Option<&Path>) -> 
     None
 }
 
+/// What `GOMOKU_CONFIG` decides.
+enum Explicit {
+    /// Not set or blank: discovery continues with the walk-up.
+    Unset,
+    /// Set to an existing file.
+    Found(PathBuf),
+    /// Set to a missing file: no config file, no walk-up.
+    Missing,
+}
+
+fn explicit_config(config_env: Option<&str>) -> Explicit {
+    match config_env.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Explicit::Unset,
+        Some(value) => {
+            let path = expand_home(value);
+            if path.is_file() {
+                Explicit::Found(path)
+            } else {
+                Explicit::Missing
+            }
+        }
+    }
+}
+
 fn expand_home(value: &str) -> PathBuf {
     match (value.strip_prefix("~/"), env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
@@ -192,6 +217,10 @@ impl Settings {
     /// [`SettingsError`] when the file cannot be read or holds invalid settings.
     pub fn load() -> Result<Self, SettingsError> {
         let config_env = env::var(CONFIG_ENV).ok();
+        // An explicit, existing GOMOKU_CONFIG needs no working directory.
+        if let Explicit::Found(path) = explicit_config(config_env.as_deref()) {
+            return Self::from_file(&path);
+        }
         let cwd = env::current_dir().map_err(|source| SettingsError::Io {
             path: PathBuf::from("."),
             source,
