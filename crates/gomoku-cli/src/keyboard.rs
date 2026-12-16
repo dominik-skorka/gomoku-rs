@@ -4,7 +4,7 @@
 //! shared by both players (both may be human), prompts go to any
 //! [`Write`].
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::io::{BufRead, Write};
 use std::rc::Rc;
 
@@ -12,9 +12,9 @@ use gomoku_core::{Board, Move, Player, Stone};
 
 use crate::display::{Style, sgr};
 
-/// Returned by [`KeyboardPlayer::get_move`] once the input is closed: a
-/// cell off every board, so the game stops with an invalid move and the
-/// caller checks [`KeyboardPlayer::closed_flag`].
+/// Returned by [`KeyboardPlayer::get_move`] once the input is closed or the
+/// terminal fails: a cell off every board, so the game stops with an invalid
+/// move and the caller reads [`KeyboardPlayer::stop_reason`].
 pub const INPUT_CLOSED: Move = Move {
     row: u8::MAX,
     col: u8::MAX,
@@ -68,7 +68,7 @@ pub struct KeyboardPlayer<W: Write> {
     input: Rc<RefCell<dyn BufRead>>,
     output: W,
     style: Style,
-    closed: Rc<Cell<bool>>,
+    stopped: Rc<RefCell<Option<String>>>,
 }
 
 impl<W: Write> KeyboardPlayer<W> {
@@ -78,13 +78,14 @@ impl<W: Write> KeyboardPlayer<W> {
             input,
             output,
             style,
-            closed: Rc::new(Cell::new(false)),
+            stopped: Rc::new(RefCell::new(None)),
         }
     }
 
-    /// Set once the input ended (or failed) before a move was read.
-    pub fn closed_flag(&self) -> Rc<Cell<bool>> {
-        Rc::clone(&self.closed)
+    /// Why the player stopped without a move: the input ended, or reading
+    /// the input or writing the prompt failed. `None` while it plays.
+    pub fn stop_reason(&self) -> Rc<RefCell<Option<String>>> {
+        Rc::clone(&self.stopped)
     }
 
     fn read_move(&mut self, board: &Board, stone: Stone) -> std::io::Result<Option<Move>> {
@@ -130,12 +131,13 @@ impl<W: Write> Player for KeyboardPlayer<W> {
     }
 
     fn get_move(&mut self, board: &Board, stone: Stone) -> Move {
-        if let Ok(Some(mv)) = self.read_move(board, stone) {
-            mv
-        } else {
-            self.closed.set(true);
-            INPUT_CLOSED
-        }
+        let reason = match self.read_move(board, stone) {
+            Ok(Some(mv)) => return mv,
+            Ok(None) => "keyboard input closed before the game ended".to_owned(),
+            Err(error) => format!("keyboard input or prompt failed: {error}"),
+        };
+        *self.stopped.borrow_mut() = Some(reason);
+        INPUT_CLOSED
     }
 }
 
@@ -177,7 +179,7 @@ mod tests {
         let mut output = Vec::new();
         let mut player = KeyboardPlayer::new(input, &mut output, Style::new(false));
         assert_eq!(player.get_move(&board(), Stone::White), Move::new(3, 3));
-        assert!(!player.closed_flag().get());
+        assert_eq!(*player.stop_reason().borrow(), None);
         drop(player);
         let text = String::from_utf8(output).unwrap();
         assert_eq!(
@@ -189,11 +191,39 @@ mod tests {
         );
     }
 
+    /// A writer that always fails, like stdout on a closed pipe.
+    struct BrokenPipe;
+
+    impl Write for BrokenPipe {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn keyboard_reports_a_failed_prompt_as_such() {
+        let input: Rc<RefCell<dyn BufRead>> = Rc::new(RefCell::new(Cursor::new("e5\n")));
+        let mut player = KeyboardPlayer::new(input, BrokenPipe, Style::new(false));
+        assert_eq!(player.get_move(&board(), Stone::Black), INPUT_CLOSED);
+        let reason = player.stop_reason().borrow().clone().unwrap();
+        assert!(
+            reason.starts_with("keyboard input or prompt failed: "),
+            "{reason}"
+        );
+    }
+
     #[test]
     fn keyboard_reports_closed_input() {
         let input: Rc<RefCell<dyn BufRead>> = Rc::new(RefCell::new(Cursor::new("zz\n")));
         let mut player = KeyboardPlayer::new(input, Vec::new(), Style::new(false));
         assert_eq!(player.get_move(&board(), Stone::Black), INPUT_CLOSED);
-        assert!(player.closed_flag().get());
+        assert_eq!(
+            player.stop_reason().borrow().as_deref(),
+            Some("keyboard input closed before the game ended")
+        );
     }
 }

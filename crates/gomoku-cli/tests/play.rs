@@ -10,9 +10,10 @@ use std::process::{Command, Output, Stdio};
 use gomoku_core::recorder::md5_hex;
 use serde_json::Value;
 
-/// A fresh, empty directory for one test.
+/// A fresh, empty directory for one test, under `target/` so that it never
+/// piles up in the system temporary directory.
 fn scratch_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("gomoku-cli-play-{}-{name}", std::process::id()));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("gomoku-cli-play-{name}"));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("temp dir is writable");
     // A project root marker: config discovery never walks above it.

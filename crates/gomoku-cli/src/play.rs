@@ -3,7 +3,7 @@
 //! Port of the `play` command of `gomoku_cli/main.py` without the
 //! later-phase options (diagnostics, opening book).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -58,12 +58,12 @@ fn build_player(
     seed: Option<u64>,
     input: &Rc<RefCell<dyn BufRead>>,
     style: Style,
-    closed: &mut Vec<Rc<Cell<bool>>>,
+    stops: &mut Vec<Rc<RefCell<Option<String>>>>,
 ) -> Box<dyn Player> {
     match resolved {
         Resolved::Keyboard => {
             let player = KeyboardPlayer::new(Rc::clone(input), io::stdout(), style);
-            closed.push(player.closed_flag());
+            stops.push(player.stop_reason());
             Box::new(player)
         }
         Resolved::Brain(brain) => brain.build(seed),
@@ -161,10 +161,10 @@ pub fn run(options: &PlayOptions) -> Result<(), CliError> {
 
     let style = Style::new(io::stdout().is_terminal());
     let input: Rc<RefCell<dyn BufRead>> = Rc::new(RefCell::new(io::stdin().lock()));
-    let mut closed = Vec::new();
-    let mut black = build_player(black_resolved, options.seed, &input, style, &mut closed);
+    let mut stops = Vec::new();
+    let mut black = build_player(black_resolved, options.seed, &input, style, &mut stops);
     let white_seed = options.seed.map(|s| s.wrapping_add(1));
-    let mut white = build_player(white_resolved, white_seed, &input, style, &mut closed);
+    let mut white = build_player(white_resolved, white_seed, &input, style, &mut stops);
 
     let mut recorder = make_recorder(options, &settings, config, black_resolved, white_resolved)?;
     let record_path = recorder.as_ref().and_then(|r| r.path().map(PathBuf::from));
@@ -190,10 +190,10 @@ pub fn run(options: &PlayOptions) -> Result<(), CliError> {
         writeln!(out, "\n{}", style.paint(&title, sgr::BOLD)).map_err(|e| io_failure(&e))?;
         let result = match game.play_turn() {
             Ok(result) => result,
-            Err(GameError::InvalidMove { .. }) if closed.iter().any(|c| c.get()) => {
-                return Err(CliError::Failure(
-                    "keyboard input closed before the game ended".to_owned(),
-                ));
+            Err(GameError::InvalidMove { .. })
+                if let Some(reason) = stops.iter().find_map(|s| s.borrow().clone()) =>
+            {
+                return Err(CliError::Failure(reason));
             }
             Err(error @ GameError::InvalidMove { .. }) => {
                 // Python prints the error and ends the game normally.

@@ -11,9 +11,10 @@ fn parity_recording() -> PathBuf {
         .join("../../tests/fixtures/parity/recordings/gomoku_20260405_143012.json")
 }
 
+/// A fresh, empty directory for one test, under `target/` so that it never
+/// piles up in the system temporary directory.
 fn scratch_dir(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("gomoku-cli-playback-{}-{name}", std::process::id()));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("gomoku-cli-playback-{name}"));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("temp dir is writable");
     dir
