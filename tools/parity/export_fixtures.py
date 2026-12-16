@@ -471,7 +471,7 @@ OVERLINES = [
 
 
 def overline_positions() -> list[dict[str, Any]]:
-    """Black overlines built with White stones on the board's top or bottom edge."""
+    """Black overlines built with White stones on the bottom two rows (which form long runs too)."""
     positions = []
     for name, size, run, blockers in OVERLINES:
         far = [(size - 1, c) for c in range(size)] + [(size - 2, c) for c in range(size)]
@@ -492,21 +492,52 @@ def overline_positions() -> list[dict[str, Any]]:
 
 
 ENDGAME_DEPTH = 4
+ENDGAME_PROBE = 10**9
+"""Full-board value of the probe search; far beyond every real score."""
 
 
-def endgame_positions(count: int = 3) -> list[dict[str, Any]]:
-    """Seeded 5x5 boards with 3 empty cells where, at depth 4, a move that
-    lets the opponent win competes with moves whose lines fill the board.
+def _probe_minimax(board: Board, depth: int, current: Stone, root: Stone, full: float) -> tuple[float, Move | None]:
+    """Python's minimax with the full-board value *full* instead of 0.
 
-    The searches score a full board below the root as 0; these positions
-    make that value decide the move (a draw line beats a lost one).
+    Used only to select positions: expected moves come from the real brains.
     """
-    from gomoku_brain.minimax import MinimaxBrain
+    from gomoku.strategies import get_evaluator
+    from gomoku_brain.candidates import get_candidate_moves
 
-    brain = MinimaxBrain(depth=ENDGAME_DEPTH)
-    positions = []
-    for seed in range(10_000):
-        rng = random.Random(1_000 + seed)
+    candidates = get_candidate_moves(board) if not board.is_full() else []
+    if not candidates:
+        return full, None
+    maximizing = current is root
+    best = float("-inf") if maximizing else float("inf")
+    best_move = None
+    for move in candidates:
+        child = board.place_stone(move, current)
+        result = check_winner(child, move)
+        if result is not None:
+            return (100_000.0 + depth if result.winner is root else -(100_000.0 + depth)), move
+        if depth <= 1:
+            score = get_evaluator("pattern")(child, root)
+        else:
+            score, _ = _probe_minimax(child, depth - 1, current.opponent(), root, full)
+        if (maximizing and score > best) or (not maximizing and score < best):
+            best, best_move = score, move
+    return best, best_move
+
+
+def endgame_positions(per_direction: int = 3) -> list[dict[str, Any]]:
+    """Seeded 5x5 boards with 3 empty cells, searched at depth 4, whose move
+    depends on the value of a full board below the root (0 in Python).
+
+    For each direction, a probe search that scores a full board as a huge
+    loss (or win) for the root side must choose another move than Python's
+    minimax, so a Rust search scoring full boards too low or too high fails.
+    """
+    from gomoku_brain import get_brain
+
+    brain = get_brain("minimax", depth=ENDGAME_DEPTH)
+    found: dict[float, list[dict[str, Any]]] = {-ENDGAME_PROBE: [], ENDGAME_PROBE: []}
+    for seed in range(1_000, 11_000):
+        rng = random.Random(seed)
         cells = [(r, c) for r in range(5) for c in range(5)]
         rng.shuffle(cells)
         board = Board(size=5)
@@ -520,18 +551,15 @@ def endgame_positions(count: int = 3) -> list[dict[str, Any]]:
                 break
             stone = stone.opponent()
         else:
-            scores = []
-            for move in brain._candidates(board, stone):
-                child = board.place_stone(move, stone)
-                if check_winner(child, move) is not None:
-                    scores = []
+            chosen = brain.get_move(board, stone)
+            for full, bucket in found.items():
+                _, probe = _probe_minimax(board, ENDGAME_DEPTH, stone, stone, full)
+                if len(bucket) < per_direction and probe != chosen:
+                    direction = "low" if full < 0 else "high"
+                    bucket.append({"id": f"endgame 5x5 seed{seed} {direction}", "board_size": 5, "moves": moves})
                     break
-                score, _ = brain._minimax(child, ENDGAME_DEPTH - 1, stone.opponent(), stone)
-                scores.append(score)
-            if 0.0 in scores and min(scores) <= -100_000 and max(scores) == 0.0:
-                positions.append({"id": f"endgame 5x5 seed{1_000 + seed}", "board_size": 5, "moves": moves})
-                if len(positions) == count:
-                    return positions
+            if all(len(bucket) == per_direction for bucket in found.values()):
+                return found[-ENDGAME_PROBE] + found[ENDGAME_PROBE]
     msg = "generator bug: not enough endgame positions"
     raise RuntimeError(msg)
 
