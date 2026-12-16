@@ -23,9 +23,11 @@
 //! `docs/PARITY.md`).
 
 mod alphabeta_basic;
+pub mod alphabeta_ordering;
 pub mod candidates;
 mod error;
 pub mod evaluate;
+pub mod line_patterns;
 mod minimax;
 mod negamax;
 mod random;
