@@ -6,9 +6,9 @@
 //! computed with the same `f64` operations in the same order, so they equal
 //! Python's bit for bit.
 
-use gomoku_core::{BoardView, Move, Stone};
+use gomoku_core::{BoardView, DIRECTIONS, Move, Stone};
 
-use crate::line_patterns::{DIRECTIONS, stone_at};
+use crate::line_patterns::stone_at;
 
 /// Weight of the opponent's line that a move blocks, relative to the
 /// mover's own line.

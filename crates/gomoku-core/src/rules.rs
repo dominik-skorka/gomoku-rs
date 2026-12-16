@@ -5,10 +5,11 @@
 use crate::board::Board;
 use crate::models::{GameResult, Move, Stone};
 
-/// Directions checked, in this order: horizontal, vertical, diagonal down,
-/// diagonal up. The first direction with a long enough line decides
-/// `winning_moves`.
-const DIRECTIONS: [(isize, isize); 4] = [(0, 1), (1, 0), (1, 1), (1, -1)];
+/// The four line directions `(row step, column step)`, in Python's order:
+/// horizontal, vertical, diagonal down, diagonal up. The rules check them in
+/// this order, and the first direction with a long enough line decides
+/// `winning_moves`; the brains scan lines in the same order.
+pub const DIRECTIONS: [(isize, isize); 4] = [(0, 1), (1, 0), (1, 1), (1, -1)];
 
 /// The result if `last_move` completed a line of `win_length` or more.
 ///

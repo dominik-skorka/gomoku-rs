@@ -8,9 +8,9 @@
 //! `find_three_threats_grid`, `find_winning_move_grid`). The helpers read
 //! any [`BoardView`]; none changes it.
 
-use gomoku_core::{BoardView, Move, Stone};
+use gomoku_core::{BoardView, DIRECTIONS, Move, Stone};
 
-use crate::line_patterns::{DIRECTIONS, five_cells_through, stone_at, straight_three_defences};
+use crate::line_patterns::{five_cells_through, stone_at, straight_three_defences};
 
 /// Win length the search checks, whatever the game's (as Python).
 const WIN_LENGTH: usize = 5;

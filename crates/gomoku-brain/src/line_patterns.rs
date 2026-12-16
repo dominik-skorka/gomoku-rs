@@ -8,10 +8,6 @@
 
 use gomoku_core::{BoardView, Stone};
 
-/// The four line directions `(row step, column step)`, in Python's order:
-/// horizontal, vertical, diagonal, anti-diagonal.
-pub const DIRECTIONS: [(isize, isize); 4] = [(0, 1), (1, 0), (1, 1), (1, -1)];
-
 /// A cell `(row, col)`.
 pub type Cell = (usize, usize);
 
