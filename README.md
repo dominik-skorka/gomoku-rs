@@ -19,7 +19,9 @@ rules, the simple brains (`random`, `minimax`, `negamax`), a CLI,
 documentation and CI. Stronger brains (`alphabeta`, `threat`, `mcts`) and a
 REST API compatible with the existing web frontend come in later phases.
 
-**Status:** workspace skeleton only; no game logic yet.
+**Status:** `gomoku-core` has the board, rules, game loop, settings and
+recordings, checked against fixtures exported from Python (see
+[docs/PARITY.md](docs/PARITY.md)). No brains or CLI commands yet.
 
 ## Layout
 

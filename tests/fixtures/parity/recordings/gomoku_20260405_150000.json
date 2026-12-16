@@ -1,0 +1,307 @@
+{
+  "format_version": 1,
+  "started_at": "2026-04-05T15:00:00Z",
+  "ended_at": "2026-04-05T15:00:06.757000Z",
+  "game_config": {
+    "board_size": 5,
+    "win_length": 5
+  },
+  "players": [
+    {
+      "stone": 1,
+      "provider": "alphabeta",
+      "settings": {
+        "depth": 4,
+        "time_limit_s": 0.4,
+        "evaluator": "pattern_open3",
+        "move_generator": "radius"
+      }
+    },
+    {
+      "stone": 2,
+      "provider": "random",
+      "settings": {}
+    }
+  ],
+  "moves": [
+    {
+      "number": 1,
+      "stone": 1,
+      "move": {
+        "row": 1,
+        "col": 1,
+        "position": "B2"
+      },
+      "timestamp": "2026-04-05T15:00:00Z",
+      "think_time_ms": 0
+    },
+    {
+      "number": 2,
+      "stone": 2,
+      "move": {
+        "row": 3,
+        "col": 1,
+        "position": "B4"
+      },
+      "timestamp": "2026-04-05T15:00:01Z",
+      "think_time_ms": 1000
+    },
+    {
+      "number": 3,
+      "stone": 1,
+      "move": {
+        "row": 4,
+        "col": 2,
+        "position": "C5"
+      },
+      "timestamp": "2026-04-05T15:00:01.007000Z",
+      "think_time_ms": 7
+    },
+    {
+      "number": 4,
+      "stone": 2,
+      "move": {
+        "row": 2,
+        "col": 4,
+        "position": "E3"
+      },
+      "timestamp": "2026-04-05T15:00:01.257000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 5,
+      "stone": 1,
+      "move": {
+        "row": 0,
+        "col": 1,
+        "position": "B1"
+      },
+      "timestamp": "2026-04-05T15:00:01.507000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 6,
+      "stone": 2,
+      "move": {
+        "row": 1,
+        "col": 0,
+        "position": "A2"
+      },
+      "timestamp": "2026-04-05T15:00:01.757000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 7,
+      "stone": 1,
+      "move": {
+        "row": 4,
+        "col": 0,
+        "position": "A5"
+      },
+      "timestamp": "2026-04-05T15:00:02.007000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 8,
+      "stone": 2,
+      "move": {
+        "row": 2,
+        "col": 0,
+        "position": "A3"
+      },
+      "timestamp": "2026-04-05T15:00:02.257000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 9,
+      "stone": 1,
+      "move": {
+        "row": 1,
+        "col": 4,
+        "position": "E2"
+      },
+      "timestamp": "2026-04-05T15:00:02.507000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 10,
+      "stone": 2,
+      "move": {
+        "row": 2,
+        "col": 3,
+        "position": "D3"
+      },
+      "timestamp": "2026-04-05T15:00:02.757000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 11,
+      "stone": 1,
+      "move": {
+        "row": 4,
+        "col": 4,
+        "position": "E5"
+      },
+      "timestamp": "2026-04-05T15:00:03.007000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 12,
+      "stone": 2,
+      "move": {
+        "row": 2,
+        "col": 2,
+        "position": "C3"
+      },
+      "timestamp": "2026-04-05T15:00:03.257000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 13,
+      "stone": 1,
+      "move": {
+        "row": 0,
+        "col": 3,
+        "position": "D1"
+      },
+      "timestamp": "2026-04-05T15:00:03.507000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 14,
+      "stone": 2,
+      "move": {
+        "row": 1,
+        "col": 3,
+        "position": "D2"
+      },
+      "timestamp": "2026-04-05T15:00:03.757000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 15,
+      "stone": 1,
+      "move": {
+        "row": 4,
+        "col": 1,
+        "position": "B5"
+      },
+      "timestamp": "2026-04-05T15:00:04.007000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 16,
+      "stone": 2,
+      "move": {
+        "row": 4,
+        "col": 3,
+        "position": "D5"
+      },
+      "timestamp": "2026-04-05T15:00:04.257000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 17,
+      "stone": 1,
+      "move": {
+        "row": 0,
+        "col": 0,
+        "position": "A1"
+      },
+      "timestamp": "2026-04-05T15:00:04.507000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 18,
+      "stone": 2,
+      "move": {
+        "row": 0,
+        "col": 2,
+        "position": "C1"
+      },
+      "timestamp": "2026-04-05T15:00:04.757000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 19,
+      "stone": 1,
+      "move": {
+        "row": 3,
+        "col": 0,
+        "position": "A4"
+      },
+      "timestamp": "2026-04-05T15:00:05.007000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 20,
+      "stone": 2,
+      "move": {
+        "row": 3,
+        "col": 4,
+        "position": "E4"
+      },
+      "timestamp": "2026-04-05T15:00:05.257000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 21,
+      "stone": 1,
+      "move": {
+        "row": 2,
+        "col": 1,
+        "position": "B3"
+      },
+      "timestamp": "2026-04-05T15:00:05.507000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 22,
+      "stone": 2,
+      "move": {
+        "row": 0,
+        "col": 4,
+        "position": "E1"
+      },
+      "timestamp": "2026-04-05T15:00:05.757000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 23,
+      "stone": 1,
+      "move": {
+        "row": 3,
+        "col": 2,
+        "position": "C4"
+      },
+      "timestamp": "2026-04-05T15:00:06.007000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 24,
+      "stone": 2,
+      "move": {
+        "row": 3,
+        "col": 3,
+        "position": "D4"
+      },
+      "timestamp": "2026-04-05T15:00:06.257000Z",
+      "think_time_ms": 250
+    },
+    {
+      "number": 25,
+      "stone": 1,
+      "move": {
+        "row": 1,
+        "col": 2,
+        "position": "C2"
+      },
+      "timestamp": "2026-04-05T15:00:06.507000Z",
+      "think_time_ms": 250
+    }
+  ],
+  "result": {
+    "winner": null,
+    "winning_moves": null
+  }
+}
