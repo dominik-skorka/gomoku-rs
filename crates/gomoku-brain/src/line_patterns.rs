@@ -23,6 +23,11 @@ fn signed_cell(board: &(impl BoardView + ?Sized), (row, col): Cell) -> Option<(i
     Some((isize::try_from(row).ok()?, isize::try_from(col).ok()?))
 }
 
+/// Whether `(dr, dc)` is a line step: each part -1, 0 or 1, not both 0.
+fn is_step((dr, dc): (isize, isize)) -> bool {
+    (-1..=1).contains(&dr) && (-1..=1).contains(&dc) && (dr, dc) != (0, 0)
+}
+
 /// The cell `(row, col)` if it is on the board.
 fn on_board(board: &(impl BoardView + ?Sized), row: isize, col: isize) -> Option<Cell> {
     stone_at(board, row, col)?;
@@ -38,7 +43,8 @@ fn on_board(board: &(impl BoardView + ?Sized), row: isize, col: isize) -> Option
 /// run, that cell and the `stone` run beyond it add up to five; that catches
 /// the split fours `XXX_X` and `XX_XX`. With `split = false` the stones
 /// beyond are not counted. A run of five or more has no cells. A cell off
-/// the board gives `(1, [])`.
+/// the board, or a `dir` that is not a unit step (each part -1, 0 or 1,
+/// not both 0), gives `(1, [])`.
 #[must_use]
 pub fn five_cells_through(
     board: &(impl BoardView + ?Sized),
@@ -47,7 +53,7 @@ pub fn five_cells_through(
     stone: Stone,
     split: bool,
 ) -> (usize, Vec<Cell>) {
-    let Some((row, col)) = signed_cell(board, (row, col)) else {
+    let Some((row, col)) = signed_cell(board, (row, col)).filter(|_| is_step((dr, dc))) else {
         return (1, Vec::new());
     };
     let mut ends = [(0, 0); 2];
@@ -93,7 +99,8 @@ pub fn five_cells_through(
 /// empty. That covers `_XXX_`, `_XX_X_` and `_X_XX_`, not `O_XXX_O`. The
 /// cells common to every such window (its empty cell and flanks) are
 /// returned, or all of them when no cell is common, in line order from
-/// offset -4 to +4, at most three. A cell off the board gives none.
+/// offset -4 to +4, at most three. A cell off the board, or a `dir` that is
+/// not a unit step, gives none.
 #[must_use]
 pub fn three_defences(
     board: &(impl BoardView + ?Sized),
@@ -101,7 +108,7 @@ pub fn three_defences(
     (dr, dc): (isize, isize),
     stone: Stone,
 ) -> Vec<Cell> {
-    let Some((row, col)) = signed_cell(board, (row, col)) else {
+    let Some((row, col)) = signed_cell(board, (row, col)).filter(|_| is_step((dr, dc))) else {
         return Vec::new();
     };
     let at = |off: isize| stone_at(board, row + off * dr, col + off * dc);
@@ -159,7 +166,7 @@ pub fn straight_three_defences(
     dir: (isize, isize),
     stone: Stone,
 ) -> Vec<Cell> {
-    let Some((row, col)) = signed_cell(board, cell) else {
+    let Some((row, col)) = signed_cell(board, cell).filter(|_| is_step(dir)) else {
         return Vec::new();
     };
     let (dr, dc) = dir;
@@ -264,6 +271,30 @@ mod tests {
                 Vec::<Cell>::new()
             );
         }
+    }
+
+    #[test]
+    fn directions_other_than_unit_steps_give_empty_results() {
+        let b = row7(3, "XXX");
+        for dir in [(0, 0), (2, 0), (0, -2), (isize::MAX, 0), (isize::MIN, 1)] {
+            assert_eq!(
+                five_cells_through(&b, (7, 4), dir, Stone::Black, true),
+                (1, vec![])
+            );
+            assert_eq!(
+                three_defences(&b, (7, 6), dir, Stone::Black),
+                Vec::<Cell>::new()
+            );
+            assert_eq!(
+                straight_three_defences(&b, (7, 4), dir, Stone::Black),
+                Vec::<Cell>::new()
+            );
+        }
+        // The reversed horizontal step is still a line step.
+        assert_eq!(
+            five_cells_through(&b, (7, 6), (0, -1), Stone::Black, true),
+            (4, vec![(7, 2), (7, 7)])
+        );
     }
 
     #[test]
