@@ -12,7 +12,7 @@ difference (AGENTS.md P2).
 |---|---|
 | Repository | <https://github.com/dominik-skorka/gomoku> |
 | Commit | `57bead3394ff23b77094419eebf1bc186292ae50` (2026-12-15) |
-| Generator | `tools/parity/export_fixtures.py`, `generator_version` 2 |
+| Generator | `tools/parity/export_fixtures.py`, `generator_version` 3 |
 
 The commit is also recorded in `tests/fixtures/parity/manifest.json`; the
 generator refuses to run against another commit unless given
@@ -38,6 +38,9 @@ All in `tests/fixtures/parity/`, never edited by hand.
 | `brains.json` | Move chosen by minimax and negamax: depths 1-2 on every non-full position (`pattern`, plus `pattern_open3` on every third and on the overlines), depth 3 on seven positions, depth 4 on the endgames, whose moves depend on the 0 Python scores a full board below the root | `parity_brains.rs` |
 | `brain_games.json` | Whole games minimax vs negamax at depth 2 (9x9 and 15x15, both colour assignments) through Python's `Game` | `parity_games.rs` |
 | `brains.json` (negamax cases), `brain_games.json` | `alphabeta_basic` (Rust only, #12) must choose the fixture move of every negamax case with the Rust negamax's score and no more positions searched, and play the negamax side of every game move for move | `parity_alphabeta_basic.rs`, gomoku-cli `tests/play.rs` |
+| `ordering.json` | The `alphabeta` ordering helpers on every position, for the side to move and the opponent, on the radius-2 candidates followed by the last two moves played (occupied cells, which the kernels treat differently): winning candidates (`_check_win`), `_count_open_threes_at`, `_split_threats` with and without forks, `_is_four_threat_move`, `_makes_four_threat_move`, `_is_three_threat_move`, `_own_four_moves`, `AlphaBetaBrain._find_urgent_move`, and `compute_priors` as `f64` bit patterns (#16) | `parity_ordering.rs`, on a `Board` and on a `SearchState` |
+| `symmetry.json` | `_board_symmetry_group` and `deduplicate_by_symmetry` (radius-2 candidates and all empty cells) on 20 crafted symmetric positions and every position with at most 8 stones | `parity_ordering.rs` |
+| `opening.json` | `lookup_opening_book` on the 3 book positions under all 8 symmetries, near misses (other size, colours, an extra stone, an occupied answer) and every position with at most 4 stones | `parity_ordering.rs` |
 | `manifest.json` | Reference commit, generator version, playout seeds | (generator) |
 
 Rust must also re-serialize every fixture recording byte for byte; that is
@@ -49,6 +52,20 @@ Before writing `candidates.json` and `evaluate.json`, the generator checks
 that Python's default (Numba JIT) candidates and evaluation agree with its
 pure-Python fallback on every position; the Rust code ports the fallback.
 The brains use the default JIT path, as `gomoku play` does.
+
+The `alphabeta` helpers (`ordering.json`) are exported with JIT on and the
+Rust code ports the JIT kernels, which differ from Python's pure-Python
+fallbacks in places (the generator refuses to run without JIT):
+
+- `compute_priors_grid` scores 5 neighbours as 100,000; the fallback table
+  has no row for 5 and scores them 0.
+- `find_winning_move_grid`, `find_four_threats_grid` and
+  `find_three_threats_grid` skip occupied candidates; `is_four_threat` and
+  `compute_priors_grid` score an occupied cell like an empty one.
+
+Priors are compared bit for bit: Rust repeats the kernel's `f64`
+operations in the same order, and the fixture stores the bit patterns
+because `serde_json` does not guarantee correctly rounded float parsing.
 
 Python's searches check wins with `check_winner`'s default length 5,
 whatever the game's `win_length`; Rust does the same (it is Python's
@@ -143,6 +160,8 @@ diff /tmp/py-play.txt /tmp/rs-play.txt && echo identical
 | `[brains.<alias>]` of type `alphabeta`, `threat`, `mcts` | Resolved | Error "not available in the Rust port yet" when used; the file still loads |
 | Brain type `alphabeta_basic` | Unknown | Rust only (decision 2026-12-16, #12): plain alpha-beta, checked against negamax (and so transitively against Python's negamax), not against Python's `alphabeta`. Python loads its recordings; it cannot replay the game with that brain |
 | Zobrist keys (`zobrist.py`) | `random.Random(0x60_0C0E_2026)` | Rust's own compile-time SplitMix64 table (decision 2026-12-16, #15, ADR 0006): hashes differ, TT rules are the same; moves can differ only on a 64-bit hash collision |
+| `_own_four_moves` | A set of cells | `own_four_moves` returns the cells in candidate order (only membership is used) |
+| `lookup_opening_book(board, stone)` | `stone` is accepted and not used | `lookup_opening_book(board)`: no `stone` parameter (the fixture checks that Python's answer never depends on it) |
 | `TranspositionTable(max_entries=0)` | `ValueError` | Capacity raised to 1 (no setting reaches it; the search uses the default 500,000) |
 | Evaluation scores | `float` (integer values) | `i64`; every term is an integer below 2^53, so comparisons and ties are identical |
 | `random` brain | Unseeded `random.choice` | Seeded `SplitMix64`; not part of move-for-move parity (decision 2026-12-16) |

@@ -105,7 +105,12 @@ Python's `minimax.py` and `negamax.py`; what the searches share
 board protocols ([ADR 0006](adr/0006-search-board.md)). `Board` is a
 `BoardView`; `SearchState` (`search_state.rs`) is the `SearchBoard` of the
 `alphabeta` port, with an incremental Zobrist hash, and `zobrist.rs` holds
-the keys and the `TranspositionTable`. Evaluators and move generators read
+the keys and the `TranspositionTable`. The move ordering of the
+`alphabeta` port is in free functions over `&dyn BoardView`, ported from
+Python's JIT kernels (#16): `line_patterns.rs` (fours and threes through a
+cell), `alphabeta_ordering.rs` (wins, threats, forks, the urgent move),
+`priors.rs` (pattern priors, shared later with MCTS) and `opening.rs`
+(board symmetries and the opening book). Evaluators and move generators read
 any `&dyn BoardView`, so a search evaluates its own board without copying
 it. minimax, negamax and `alphabeta_basic` still search on `&Board` copies.
 
@@ -126,6 +131,9 @@ it. minimax, negamax and `alphabeta_basic` still search on `&Board` copies.
 | `MoveGenerator` (trait) | brain | `candidates(&dyn BoardView, Stone) -> Vec<Move>`, search order | `interfaces.MoveGenerator` |
 | `SearchState` | brain | Mutable `SearchBoard` with an undo stack and an incremental Zobrist hash | `gomoku_brain.search_state` |
 | `zobrist::{hash_board, TranspositionTable}` | brain | Rust's own compile-time keys; TT with Python's replacement and generation rules | `gomoku_brain.zobrist` |
+| `alphabeta_ordering::*`, `line_patterns::*` | brain | Move classification for the `alphabeta` ordering: `check_win`, `split_threats`, `find_urgent_move`, four and three threats | `gomoku_brain.alphabeta_ordering`, `line_patterns`, `evaluate_jit` kernels |
+| `priors::compute_priors` | brain | Normalised pattern priors of candidates, bit-equal to Python's JIT kernel | `gomoku_brain.priors` |
+| `opening::{Symmetry, deduplicate_by_symmetry, lookup_opening_book}` | brain | The 8 board symmetries, symmetric duplicates removed, the 15x15 opening book | `gomoku_brain.opening` |
 | `PatternEvaluator`, `RadiusGenerator` | brain | Phase 1 implementations of the two traits | `gomoku_brain.evaluate`, `candidates` |
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
