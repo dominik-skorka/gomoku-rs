@@ -413,6 +413,15 @@ mod tests {
     }
 
     #[test]
+    fn every_bound_round_trips() {
+        let mut tt = TranspositionTable::default();
+        for (key, bound) in [(1, Bound::Exact), (2, Bound::Lower), (3, Bound::Upper)] {
+            tt.store(key, 2, -7, bound, None, 0);
+            assert_eq!(tt.probe(key, 0).map(|e| e.bound), Some(bound));
+        }
+    }
+
+    #[test]
     fn distinct_keys_do_not_collide() {
         let mut tt = TranspositionTable::default();
         tt.store(1, 1, 10, Bound::Exact, None, 0);

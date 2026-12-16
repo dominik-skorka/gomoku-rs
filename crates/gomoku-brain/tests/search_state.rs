@@ -18,13 +18,6 @@ fn replaying_a_position_matches_the_board_and_its_hash() {
     let positions = common::positions();
     assert!(positions.len() > 100);
     for (id, pos) in &positions {
-        let from_board = SearchState::from_board(&pos.board, pos.to_move);
-        assert_eq!(
-            from_board.zobrist(),
-            hash_board(&pos.board, pos.to_move),
-            "{id}"
-        );
-
         // Make every stone from an empty board, Black first as in the fixture.
         let empty = Board::new(pos.board.size()).unwrap();
         let mut state = SearchState::from_board(&empty, Stone::Black);
@@ -55,6 +48,21 @@ fn replaying_a_position_matches_the_board_and_its_hash() {
             Stone::White
         };
         assert_eq!(state.zobrist(), hash_board(&pos.board, side), "{id}");
+        // The strategies read the state reached by `make` like the board.
+        let evaluator = EvaluatorName::Pattern.evaluator();
+        assert_eq!(
+            gomoku_brain::Evaluator::evaluate(&evaluator, &state, pos.to_move),
+            gomoku_brain::Evaluator::evaluate(&evaluator, &pos.board, pos.to_move),
+            "{id}"
+        );
+        if !pos.board.is_full() {
+            let generator = MoveGeneratorName::default().generator();
+            assert_eq!(
+                gomoku_brain::MoveGenerator::candidates(&generator, &state, pos.to_move),
+                gomoku_brain::MoveGenerator::candidates(&generator, &pos.board, pos.to_move),
+                "{id}"
+            );
+        }
 
         while state.unmake().is_some() {}
         assert_eq!(state, root, "{id}");
