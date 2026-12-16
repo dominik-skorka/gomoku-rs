@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 2
+GENERATOR_VERSION = 3
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -715,6 +715,190 @@ def brain_games_fixture() -> list[dict[str, Any]]:
     return rows
 
 
+# ── alpha-beta ordering helpers (#16) ──────────────────────────────────────
+
+
+def f64_bits(value: float) -> int:
+    """IEEE 754 bits of *value*, so priors compare bit for bit after JSON."""
+    import struct
+
+    return struct.unpack("<Q", struct.pack("<d", value))[0]
+
+
+def ordering_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Alpha-beta ordering helpers on every position that is not full, JIT on.
+
+    The candidates are the radius-2 candidates followed by up to two occupied
+    cells (the last two moves), which the kernels treat differently.  Each
+    helper runs for the side to move and for the opponent.
+    """
+    from gomoku_brain.alphabeta import AlphaBetaBrain
+    from gomoku_brain.alphabeta_ordering import (
+        _check_win,
+        _count_open_threes_at,
+        _is_four_threat_move,
+        _is_three_threat_move,
+        _makes_four_threat_move,
+        _own_four_moves,
+        _split_threats,
+    )
+    from gomoku_brain.candidates import get_candidate_moves
+    from gomoku_brain.evaluate import _should_use_jit
+    from gomoku_brain.priors import compute_priors
+    from gomoku_brain.search_state import SearchState
+
+    if not _should_use_jit():
+        msg = "generator check: the ordering fixture needs Python's JIT kernels"
+        raise AssertionError(msg)
+
+    def cells(moves: list[Move]) -> list[list[int]]:
+        return [[m.row, m.col] for m in moves]
+
+    rows = []
+    for pos in positions:
+        board = board_of(pos["board_size"], pos["moves"])
+        if board.is_full():
+            continue
+        side = to_move(pos["moves"])
+        state = SearchState.from_board(board, side)
+        empty = get_candidate_moves(board)
+        occupied = [Move(row=r, col=c) for _, r, c in pos["moves"][-2:]]
+        cands = empty + occupied
+        sides = {}
+        for stone in (side, side.opponent()):
+            wins = []
+            for m in empty:
+                state.make(m.row, m.col, stone)
+                if _check_win(state, m):
+                    wins.append([m.row, m.col])
+                state.unmake()
+            threats, rest = _split_threats(state, cands, stone)
+            fork_threats, fork_rest = _split_threats(state, cands, stone, include_forks=True)
+            for found, others in ((threats, rest), (fork_threats, fork_rest)):
+                if others != [m for m in cands if m not in found] or found != [m for m in cands if m in found]:
+                    msg = f"generator check: _split_threats reordered moves on {pos['id']}"
+                    raise AssertionError(msg)
+            urgent = AlphaBetaBrain._find_urgent_move(state, cands, stone)
+            priors = compute_priors(state, [(m.row, m.col) for m in cands], int(stone), int(stone.opponent()))
+            sides[str(int(stone))] = {
+                "wins": wins,
+                "open_threes": [_count_open_threes_at(state, m.row, m.col, stone) for m in cands],
+                "threats": cells(threats),
+                "threats_forks": cells(fork_threats),
+                "four_threat": cells([m for m in cands if _is_four_threat_move(state, m, stone)]),
+                "makes_four": cells([m for m in cands if _makes_four_threat_move(state, m, stone)]),
+                "three_threat": cells([m for m in cands if _is_three_threat_move(state, m, stone)]),
+                "own_fours": sorted([r, c] for r, c in _own_four_moves(state, cands, stone)),
+                "urgent": None if urgent is None else [urgent.row, urgent.col],
+                "priors_bits": [f64_bits(p) for p in priors],
+            }
+            if state.ply != 0:
+                msg = f"generator bug: state not restored on {pos['id']}"
+                raise AssertionError(msg)
+        rows.append({"id": pos["id"], "candidates": cells(cands), "sides": sides})
+    return rows
+
+
+SYMMETRIC_POSITIONS: list[tuple[str, int, list[list[int]]]] = [
+    # (id, board_size, moves as [stone, row, col])
+    ("empty s5", 5, []),
+    ("empty s6", 6, []),
+    ("centre s9", 9, [[1, 4, 4]]),
+    ("centre s15", 15, [[1, 7, 7]]),
+    ("corner s15", 15, [[1, 0, 0]]),
+    ("edge s15", 15, [[1, 0, 7]]),
+    ("diagonal pair s15", 15, [[1, 7, 7], [2, 6, 6]]),
+    ("orthogonal pair s15", 15, [[1, 7, 7], [2, 6, 7]]),
+    ("mirrored blacks s15", 15, [[1, 7, 6], [1, 7, 8]]),
+    ("mixed mirror s15", 15, [[1, 7, 6], [2, 7, 8]]),
+    ("cross s15", 15, [[1, 7, 7], [2, 6, 7], [2, 8, 7], [2, 7, 6], [2, 7, 8]]),
+    ("diagonal cross s15", 15, [[1, 7, 7], [2, 6, 6], [2, 8, 8], [2, 6, 8], [2, 8, 6]]),
+    ("checker centre s6", 6, [[1, 2, 2], [2, 2, 3], [1, 3, 3], [2, 3, 2]]),
+    ("square centre s6", 6, [[1, 2, 2], [1, 2, 3], [1, 3, 3], [1, 3, 2]]),
+    ("transpose only s9", 9, [[1, 1, 1], [2, 2, 5], [2, 5, 2]]),
+    ("anti-diagonal s9", 9, [[1, 0, 8], [2, 8, 0]]),
+    (
+        "rotation only s9",
+        9,
+        [[1, 4, 4], [2, 3, 5], [2, 5, 5], [2, 5, 3], [2, 3, 3], [1, 2, 4], [1, 4, 6], [1, 6, 4], [1, 4, 2]],
+    ),
+    ("pinwheel s9", 9, [[1, 3, 4], [1, 4, 5], [1, 5, 4], [1, 4, 3], [2, 2, 5], [2, 5, 6], [2, 6, 3], [2, 3, 2]]),
+    ("centre s25", 25, [[1, 12, 12]]),
+    ("asymmetric s15", 15, [[1, 7, 7], [2, 6, 8], [1, 5, 5]]),
+]
+"""Positions with symmetries, for ``deduplicate_by_symmetry``."""
+
+
+def symmetry_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Symmetry group and ``deduplicate_by_symmetry`` of the radius-2 and the
+    row-major empty-cell candidates, on crafted positions and every
+    position with at most 8 stones."""
+    from gomoku_brain.candidates import get_candidate_moves
+    from gomoku_brain.opening import _board_symmetry_group, deduplicate_by_symmetry
+
+    cases = [{"id": i, "board_size": s, "moves": m} for i, s, m in SYMMETRIC_POSITIONS]
+    cases += [
+        {"id": p["id"], "board_size": p["board_size"], "moves": p["moves"]} for p in positions if len(p["moves"]) <= 8
+    ]
+    rows = []
+    for case in cases:
+        board = board_of(case["board_size"], case["moves"])
+        radius = get_candidate_moves(board)
+        every = board.get_valid_moves()
+        rows.append(
+            {
+                "id": case["id"],
+                "board_size": case["board_size"],
+                "moves": case["moves"],
+                "group": _board_symmetry_group(board),
+                "radius": [[m.row, m.col] for m in deduplicate_by_symmetry(board, radius)],
+                "all": [[m.row, m.col] for m in deduplicate_by_symmetry(board, every)],
+            }
+        )
+    return rows
+
+
+def opening_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``lookup_opening_book`` on the book positions under all 8 symmetries,
+    near misses, and every position with at most 4 stones."""
+    from gomoku_brain.opening import _transform, lookup_opening_book
+
+    book = [[[1, 7, 7]], [[1, 7, 7], [2, 6, 6]], [[1, 7, 7], [2, 6, 7]]]
+    cases: list[dict[str, Any]] = []
+    for index, stones in enumerate(book):
+        for t in range(8):
+            moves = [[s, *_transform(r, c, 15, t)] for s, r, c in stones]
+            cases.append({"id": f"book {index} t{t}", "board_size": 15, "moves": moves})
+    near = [
+        ("white centre", 15, [[2, 7, 7]]),
+        ("centre s13", 13, [[1, 6, 6]]),
+        ("centre s19", 19, [[1, 9, 9]]),
+        ("off centre", 15, [[1, 6, 6]]),
+        ("book 1 plus stone", 15, [[1, 7, 7], [2, 6, 6], [1, 0, 0]]),
+        ("book 1 colours swapped", 15, [[2, 7, 7], [1, 6, 6]]),
+        ("book 2 far", 15, [[1, 7, 7], [2, 5, 7]]),
+        ("book answer occupied", 15, [[1, 7, 7], [2, 6, 6], [2, 8, 8]]),
+        ("five stones", 15, [[1, 7, 7], [2, 6, 6], [1, 0, 0], [2, 0, 14], [1, 14, 0]]),
+        ("empty s15", 15, []),
+    ]
+    cases += [{"id": i, "board_size": s, "moves": m} for i, s, m in near]
+    cases += [
+        {"id": p["id"], "board_size": p["board_size"], "moves": p["moves"]} for p in positions if len(p["moves"]) <= 4
+    ]
+    rows = []
+    for case in cases:
+        board = board_of(case["board_size"], case["moves"])
+        answers = {}
+        for stone in (Stone.BLACK, Stone.WHITE):
+            move = lookup_opening_book(board, stone)
+            answers[str(int(stone))] = None if move is None else [move.row, move.col]
+        if answers["1"] != answers["2"]:
+            msg = f"generator check: the book answer depends on the side to move on {case['id']}"
+            raise AssertionError(msg)
+        rows.append({"id": case["id"], "board_size": case["board_size"], "moves": case["moves"], "move": answers["1"]})
+    return rows
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -765,6 +949,9 @@ def main() -> int:
     write_json_rows(out / "brain_settings.json", "cases", brain_settings_fixture())
     write_json_rows(out / "brains.json", "cases", brains_fixture(positions))
     write_json_rows(out / "brain_games.json", "games", brain_games_fixture())
+    write_json_rows(out / "ordering.json", "positions", ordering_fixture(positions))
+    write_json_rows(out / "symmetry.json", "cases", symmetry_fixture(positions))
+    write_json_rows(out / "opening.json", "cases", opening_fixture(positions))
     write_json(
         manifest_path,
         {
