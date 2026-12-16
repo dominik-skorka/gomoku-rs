@@ -18,7 +18,7 @@ fn chosen_moves_match_python() {
             .parse()
             .expect("known evaluator");
         let settings =
-            SearchSettings::new(depth, evaluator, gomoku_brain::MoveGenerator::default())
+            SearchSettings::new(depth, evaluator, gomoku_brain::MoveGeneratorName::default())
                 .expect("valid settings");
         let pos = &positions[id];
         let chosen = match case["brain"].as_str().expect("brain") {

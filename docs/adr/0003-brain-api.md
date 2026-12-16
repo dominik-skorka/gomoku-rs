@@ -1,6 +1,6 @@
 # ADR 0003: Brains, evaluators and move generators in Rust
 
-- Status: Accepted (plan of #4, option A, accepted by Dominik on 2026-12-16)
+- Status: Accepted (plan of #4, option A, accepted by Dominik on 2026-12-16); superseded in part (evaluators and move generators as closed enums) by [ADR 0005](0005-strategy-traits.md)
 - Issue: [#4](https://github.com/dominik-skorka/gomoku-rs/issues/4)
 
 ## Context
