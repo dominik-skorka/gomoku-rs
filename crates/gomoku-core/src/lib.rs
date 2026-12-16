@@ -15,3 +15,7 @@
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
+
+// TEMPORARY (reverted before review): proves CI fails on fmt and clippy errors.
+#[must_use]
+pub fn ci_failure_probe(x: u64) -> u32 {   x as u32 }
