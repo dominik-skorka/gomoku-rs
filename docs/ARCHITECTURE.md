@@ -72,6 +72,12 @@ classDiagram
     Game --> GameObserver : observers
 ```
 
+Each brain lives in its own module (`minimax.rs`, `negamax.rs`, `random.rs`
+in `crates/gomoku-brain/src/`), like Python's `minimax.py` and `negamax.py`;
+what the searches share (`SearchSettings`, depth limits, win scores) is in
+`search.rs`, and the strategy traits with their implementations in
+`strategies.rs`. A new brain gets a new module (decision 2026-12-16).
+
 `BoardView` and `SearchBoard` (Python's read-only and make/unmake board
 protocols) come with the brains that need them in a later phase; phase 1
 brains take `&Board`.

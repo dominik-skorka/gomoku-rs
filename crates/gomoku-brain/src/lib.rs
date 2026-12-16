@@ -19,6 +19,8 @@
 pub mod candidates;
 mod error;
 pub mod evaluate;
+mod minimax;
+mod negamax;
 mod random;
 mod registry;
 pub mod rng;
@@ -26,9 +28,11 @@ mod search;
 mod strategies;
 
 pub use error::BrainError;
+pub use minimax::MinimaxBrain;
+pub use negamax::NegamaxBrain;
 pub use random::RandomBrain;
 pub use registry::{AVAILABLE_TYPES, BrainSpec, PLANNED_TYPES, resolve_brain, resolve_spec};
-pub use search::{MinimaxBrain, NegamaxBrain, SearchSettings};
+pub use search::SearchSettings;
 pub use strategies::{
     Evaluator, EvaluatorName, MoveGenerator, MoveGeneratorName, PatternEvaluator, RadiusGenerator,
 };

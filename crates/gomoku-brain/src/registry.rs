@@ -13,8 +13,10 @@ use gomoku_core::settings::lax_usize;
 use toml::{Table, Value};
 
 use crate::error::BrainError;
+use crate::minimax::MinimaxBrain;
+use crate::negamax::NegamaxBrain;
 use crate::random::RandomBrain;
-use crate::search::{DEPTH_RANGE, MinimaxBrain, NegamaxBrain, SearchSettings};
+use crate::search::{DEPTH_RANGE, SearchSettings};
 use crate::strategies::{EvaluatorName, MoveGeneratorName};
 
 /// Brain types this crate provides.
