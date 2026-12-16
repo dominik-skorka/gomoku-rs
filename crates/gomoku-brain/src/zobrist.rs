@@ -120,7 +120,7 @@ pub const DEFAULT_MAX_ENTRIES: usize = 500_000;
 /// Hashes the keys to themselves: Zobrist keys are already uniformly
 /// random, so a real hash function would be wasted work.
 #[derive(Debug, Default, Clone, Copy)]
-struct IdentityHasher(u64);
+pub struct IdentityHasher(u64);
 
 impl Hasher for IdentityHasher {
     fn finish(&self) -> u64 {
@@ -139,7 +139,10 @@ impl Hasher for IdentityHasher {
     }
 }
 
-type Generation = HashMap<u64, Entry, BuildHasherDefault<IdentityHasher>>;
+/// A map keyed by Zobrist hash, hashed with [`IdentityHasher`].
+pub type ZobristMap<V> = HashMap<u64, V, BuildHasherDefault<IdentityHasher>>;
+
+type Generation = ZobristMap<Entry>;
 
 /// Bounded transposition table with depth-preferred replacement (Python's
 /// `TranspositionTable`).
