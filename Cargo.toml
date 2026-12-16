@@ -23,3 +23,8 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+
+# The parity tests search hundreds of positions; unoptimized code makes them
+# take over 10 minutes. Tests are built optimized; `cargo build` is unchanged.
+[profile.test]
+opt-level = 2
