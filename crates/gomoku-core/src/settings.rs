@@ -1,0 +1,413 @@
+//! Settings from `gomoku.toml`.
+//!
+//! Port of the parts of `gomoku/settings.py` that phase 1 uses: config file
+//! discovery and the `[game]` and `[recording]` tables. Values are coerced
+//! like pydantic's lax mode for the cases covered by the parity fixtures
+//! (an integer may be written as `9`, `9.0` or `"9"`; a boolean as `true`
+//! or `1`). Unknown keys inside a table are ignored and unknown top-level
+//! keys are errors, as in Python. The other tables Python knows
+//! (`brains`, `evaluation`, `bitboard`, `diagnostics`, `api`) are accepted
+//! and not interpreted here.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use toml::{Table, Value};
+
+use crate::error::ConfigError;
+use crate::models::{GameConfig, MAX_BOARD_SIZE, MIN_BOARD_SIZE, MIN_WIN_LENGTH};
+
+/// Canonical config file name.
+pub const CONFIG_FILENAME: &str = "gomoku.toml";
+
+/// Environment variable naming the config file explicitly.
+pub const CONFIG_ENV: &str = "GOMOKU_CONFIG";
+
+/// Files or directories that mark a project root, where the walk-up stops.
+const PROJECT_ROOT_MARKERS: [&str; 2] = ["pyproject.toml", ".git"];
+
+/// Top-level tables Python defines that this crate does not interpret (yet).
+const OTHER_PYTHON_TABLES: [&str; 5] = ["brains", "evaluation", "bitboard", "diagnostics", "api"];
+
+/// `[game]`: board geometry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameSettings {
+    /// Board side (5-25), default 15.
+    pub board_size: usize,
+    /// Stones in a row to win (at least 3), default 5. Not checked against
+    /// `board_size` here, as in Python; [`GameSettings::config`] checks it.
+    pub win_length: usize,
+}
+
+impl Default for GameSettings {
+    fn default() -> Self {
+        Self {
+            board_size: 15,
+            win_length: 5,
+        }
+    }
+}
+
+impl GameSettings {
+    /// The validated game configuration.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::WinLengthExceedsBoard`] when `win_length > board_size`.
+    pub fn config(&self) -> Result<GameConfig, ConfigError> {
+        GameConfig::new(self.board_size, self.win_length)
+    }
+}
+
+/// `[recording]`: automatic game recording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordingSettings {
+    /// Record games, default `false`.
+    pub enabled: bool,
+    /// Where recordings are written, default `recordings`.
+    pub directory: PathBuf,
+}
+
+impl Default for RecordingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            directory: PathBuf::from("recordings"),
+        }
+    }
+}
+
+/// Settings used by phase 1.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Settings {
+    /// `[game]`.
+    pub game: GameSettings,
+    /// `[recording]`.
+    pub recording: RecordingSettings,
+}
+
+/// Invalid settings or an unreadable config file.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    /// The file could not be read.
+    #[error("{path}: {source}")]
+    Io {
+        /// The config file.
+        path: PathBuf,
+        /// The underlying error.
+        source: std::io::Error,
+    },
+    /// The file is not valid TOML.
+    #[error("{path}: {source}")]
+    Toml {
+        /// The config file.
+        path: PathBuf,
+        /// The underlying error.
+        source: Box<toml::de::Error>,
+    },
+    /// A setting has an invalid value or an unknown top-level key was found.
+    #[error("invalid setting {field}: {reason}")]
+    Invalid {
+        /// Dotted path of the setting, as pydantic reports it (e.g. `game.board_size`).
+        field: String,
+        /// What is wrong.
+        reason: String,
+    },
+}
+
+impl SettingsError {
+    /// Dotted path of the offending setting, for [`SettingsError::Invalid`].
+    #[must_use]
+    pub fn field(&self) -> Option<&str> {
+        match self {
+            Self::Invalid { field, .. } => Some(field),
+            _ => None,
+        }
+    }
+}
+
+fn invalid(field: &str, reason: impl Into<String>) -> SettingsError {
+    SettingsError::Invalid {
+        field: field.to_owned(),
+        reason: reason.into(),
+    }
+}
+
+/// Locate the active `gomoku.toml`.
+///
+/// 1. `GOMOKU_CONFIG`, if set and not blank: that file if it exists, else
+///    `None` (no fallback to the walk-up).
+/// 2. Walk up from `start` (default: the current directory): return the
+///    first `gomoku.toml`; stop with `None` at a directory that has
+///    `pyproject.toml` or `.git` but no `gomoku.toml`.
+#[must_use]
+pub fn find_config_file(start: Option<&Path>) -> Option<PathBuf> {
+    let from_env = env::var(CONFIG_ENV).ok();
+    find_config_file_with(from_env.as_deref(), start)
+}
+
+/// [`find_config_file`] with the value of `GOMOKU_CONFIG` passed in.
+#[must_use]
+pub fn find_config_file_with(config_env: Option<&str>, start: Option<&Path>) -> Option<PathBuf> {
+    if let Some(value) = config_env.map(str::trim).filter(|v| !v.is_empty()) {
+        let path = expand_home(value);
+        return path.is_file().then_some(path);
+    }
+    let start = match start {
+        Some(dir) => dir.to_path_buf(),
+        None => env::current_dir().ok()?,
+    };
+    let start = start.canonicalize().unwrap_or(start);
+    for dir in start.ancestors() {
+        let candidate = dir.join(CONFIG_FILENAME);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if PROJECT_ROOT_MARKERS
+            .iter()
+            .any(|marker| dir.join(marker).exists())
+        {
+            return None;
+        }
+    }
+    None
+}
+
+fn expand_home(value: &str) -> PathBuf {
+    match (value.strip_prefix("~/"), env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ if value == "~" => {
+            env::var_os("HOME").map_or_else(|| PathBuf::from(value), PathBuf::from)
+        }
+        _ => PathBuf::from(value),
+    }
+}
+
+impl Settings {
+    /// Settings from the discovered config file, or defaults without one.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError`] when the file cannot be read or holds invalid settings.
+    pub fn load() -> Result<Self, SettingsError> {
+        match find_config_file(None) {
+            Some(path) => Self::from_file(&path),
+            None => Ok(Self::default()),
+        }
+    }
+
+    /// Settings from a TOML file.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError`] when the file cannot be read or holds invalid settings.
+    pub fn from_file(path: &Path) -> Result<Self, SettingsError> {
+        let text = fs::read_to_string(path).map_err(|source| SettingsError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let table: Table = text.parse().map_err(|source| SettingsError::Toml {
+            path: path.to_path_buf(),
+            source: Box::new(source),
+        })?;
+        Self::from_table(&table)
+    }
+
+    /// Settings from TOML text.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError`] when the text is not TOML or holds invalid settings.
+    pub fn from_toml_str(text: &str) -> Result<Self, SettingsError> {
+        let table: Table = text.parse().map_err(|source| SettingsError::Toml {
+            path: PathBuf::new(),
+            source: Box::new(source),
+        })?;
+        Self::from_table(&table)
+    }
+
+    fn from_table(table: &Table) -> Result<Self, SettingsError> {
+        let mut settings = Self::default();
+        for (key, value) in table {
+            match key.as_str() {
+                "game" => settings.game = parse_game(sub_table(value, "game")?)?,
+                "recording" => {
+                    settings.recording = parse_recording(sub_table(value, "recording")?)?;
+                }
+                other if OTHER_PYTHON_TABLES.contains(&other) => {}
+                other => return Err(invalid(other, "unknown setting")),
+            }
+        }
+        Ok(settings)
+    }
+}
+
+fn sub_table<'a>(value: &'a Value, field: &str) -> Result<&'a Table, SettingsError> {
+    value
+        .as_table()
+        .ok_or_else(|| invalid(field, "expected a table"))
+}
+
+fn parse_game(table: &Table) -> Result<GameSettings, SettingsError> {
+    let mut game = GameSettings::default();
+    if let Some(value) = table.get("board_size") {
+        let size =
+            lax_usize(value).ok_or_else(|| invalid("game.board_size", "expected an integer"))?;
+        if !(MIN_BOARD_SIZE..=MAX_BOARD_SIZE).contains(&size) {
+            return Err(invalid(
+                "game.board_size",
+                format!("must be {MIN_BOARD_SIZE}-{MAX_BOARD_SIZE}"),
+            ));
+        }
+        game.board_size = size;
+    }
+    if let Some(value) = table.get("win_length") {
+        let length =
+            lax_usize(value).ok_or_else(|| invalid("game.win_length", "expected an integer"))?;
+        if length < MIN_WIN_LENGTH {
+            return Err(invalid(
+                "game.win_length",
+                format!("must be at least {MIN_WIN_LENGTH}"),
+            ));
+        }
+        game.win_length = length;
+    }
+    Ok(game)
+}
+
+fn parse_recording(table: &Table) -> Result<RecordingSettings, SettingsError> {
+    let mut recording = RecordingSettings::default();
+    if let Some(value) = table.get("enabled") {
+        recording.enabled =
+            lax_bool(value).ok_or_else(|| invalid("recording.enabled", "expected a boolean"))?;
+    }
+    if let Some(value) = table.get("directory") {
+        let text = value
+            .as_str()
+            .ok_or_else(|| invalid("recording.directory", "expected a path string"))?;
+        recording.directory = PathBuf::from(text);
+    }
+    Ok(recording)
+}
+
+/// A non-negative integer written as an integer, an integral float or a
+/// decimal string (pydantic lax mode); booleans are rejected.
+fn lax_usize(value: &Value) -> Option<usize> {
+    match value {
+        Value::Integer(i) => usize::try_from(*i).ok(),
+        Value::Float(f) if f.fract() == 0.0 && *f >= 0.0 && *f <= 1e15 => {
+            format!("{f:.0}").parse().ok()
+        }
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// A boolean written as a boolean, `0`/`1`, or one of pydantic's boolean words.
+fn lax_bool(value: &Value) -> Option<bool> {
+    match value {
+        Value::Boolean(b) => Some(*b),
+        Value::Integer(0) => Some(false),
+        Value::Integer(1) => Some(true),
+        Value::String(s) => match s.to_ascii_lowercase().as_str() {
+            "1" | "on" | "t" | "true" | "y" | "yes" => Some(true),
+            "0" | "off" | "f" | "false" | "n" | "no" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!("gomoku-rs-settings-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir is writable");
+        dir
+    }
+
+    #[test]
+    fn explicit_config_wins_and_does_not_fall_back() {
+        let dir = scratch_dir("explicit");
+        let file = dir.join("custom.toml");
+        fs::write(&file, "").unwrap();
+        fs::write(dir.join(CONFIG_FILENAME), "").unwrap();
+        let file_str = file.to_str().unwrap();
+        assert_eq!(
+            find_config_file_with(Some(file_str), Some(&dir)),
+            Some(file.clone())
+        );
+        let missing = dir.join("missing.toml");
+        assert_eq!(
+            find_config_file_with(Some(missing.to_str().unwrap()), Some(&dir)),
+            None
+        );
+        assert_eq!(
+            find_config_file_with(Some("  "), Some(&dir)),
+            Some(dir.canonicalize().unwrap().join(CONFIG_FILENAME))
+        );
+    }
+
+    #[test]
+    fn walk_up_finds_parent_config() {
+        let dir = scratch_dir("walk");
+        fs::write(dir.join(CONFIG_FILENAME), "").unwrap();
+        let nested = dir.join("a").join("b");
+        fs::create_dir_all(&nested).unwrap();
+        assert_eq!(
+            find_config_file_with(None, Some(&nested)),
+            Some(dir.canonicalize().unwrap().join(CONFIG_FILENAME))
+        );
+    }
+
+    #[test]
+    fn walk_up_stops_at_project_root() {
+        for marker in PROJECT_ROOT_MARKERS {
+            let dir = scratch_dir(&format!("root-{marker}"));
+            fs::write(dir.join(CONFIG_FILENAME), "").unwrap();
+            let project = dir.join("project");
+            fs::create_dir_all(project.join("src")).unwrap();
+            fs::write(project.join(marker), "").unwrap();
+            assert_eq!(
+                find_config_file_with(None, Some(&project.join("src"))),
+                None,
+                "marker {marker}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_toml_is_an_error() {
+        assert!(matches!(
+            Settings::from_toml_str("[game"),
+            Err(SettingsError::Toml { .. })
+        ));
+    }
+
+    #[test]
+    fn win_length_is_checked_against_board_size_in_config() {
+        let settings =
+            Settings::from_toml_str("[game]\nboard_size = 9\nwin_length = 12\n").unwrap();
+        assert_eq!(
+            settings.game.config(),
+            Err(ConfigError::WinLengthExceedsBoard {
+                win_length: 12,
+                board_size: 9
+            })
+        );
+    }
+
+    #[test]
+    fn lax_booleans() {
+        for (text, expected) in [("\"yes\"", true), ("\"OFF\"", false), ("0", false)] {
+            let settings =
+                Settings::from_toml_str(&format!("[recording]\nenabled = {text}\n")).unwrap();
+            assert_eq!(settings.recording.enabled, expected, "{text}");
+        }
+        assert!(Settings::from_toml_str("[recording]\nenabled = 2\n").is_err());
+    }
+}
