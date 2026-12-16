@@ -1,0 +1,12 @@
+[package]
+name = "gomoku-core"
+description = "Gomoku board, rules, settings and game recordings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
