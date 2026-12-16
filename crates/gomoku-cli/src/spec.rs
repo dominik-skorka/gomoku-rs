@@ -45,7 +45,12 @@ impl Resolved {
     /// `random` and `keyboard`.
     pub fn settings_json(self) -> Map<String, Json> {
         let mut map = Map::new();
-        if let Self::Brain(BrainSpec::Minimax(settings) | BrainSpec::Negamax(settings)) = self {
+        if let Self::Brain(
+            BrainSpec::AlphaBetaBasic(settings)
+            | BrainSpec::Minimax(settings)
+            | BrainSpec::Negamax(settings),
+        ) = self
+        {
             map.insert("depth".into(), Json::from(settings.depth()));
             map.insert("evaluator".into(), Json::from(settings.evaluator.name()));
             map.insert(
@@ -238,7 +243,7 @@ fn brain_type<'a>(name: &'a str, brains: &'a Table) -> Option<&'a str> {
 /// Settings each brain type accepts, in Python's field order.
 fn fields_of(brain_type: &str) -> &'static [&'static str] {
     match brain_type {
-        "minimax" | "negamax" => &["depth", "evaluator", "move_generator"],
+        "alphabeta_basic" | "minimax" | "negamax" => &["depth", "evaluator", "move_generator"],
         _ => &[],
     }
 }
@@ -519,7 +524,7 @@ mod tests {
         let table = brains("[brains.fast]\ntype = \"minimax\"\ndepth = 1\n");
         assert_eq!(
             available_names(&table).join(", "),
-            "alphabeta, fast, keyboard, mcts, minimax, negamax, random, threat"
+            "alphabeta, alphabeta_basic, fast, keyboard, mcts, minimax, negamax, random, threat"
         );
     }
 }

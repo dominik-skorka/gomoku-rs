@@ -20,7 +20,7 @@ fn err(name: &str, brains: &Table) -> BrainError {
 #[test]
 fn built_in_types_resolve_with_defaults() {
     let empty = Table::new();
-    for name in ["minimax", "negamax", "random"] {
+    for name in ["alphabeta_basic", "minimax", "negamax", "random"] {
         assert_eq!(resolve_brain(name, &empty, None).expect(name).name(), name);
     }
 }
@@ -75,6 +75,39 @@ fn alias_values_are_applied() {
         Ok(BrainSpec::Negamax(expected))
     );
     assert_eq!(resolve_spec("rnd", &brains), Ok(BrainSpec::Random));
+}
+
+#[test]
+fn alphabeta_basic_takes_the_negamax_settings() {
+    let brains = table(
+        "[pruned]\ntype = \"alphabeta_basic\"\ndepth = 4\nevaluator = \"pattern_open3\"\nmove_generator = \"radius\"\n",
+    );
+    let expected = SearchSettings::new(
+        4,
+        gomoku_brain::EvaluatorName::PatternOpen3,
+        gomoku_brain::MoveGeneratorName::Radius,
+    )
+    .unwrap();
+    let spec = resolve_spec("pruned", &brains).unwrap();
+    assert_eq!(spec, BrainSpec::AlphaBetaBasic(expected));
+    assert_eq!(spec.brain_type(), "alphabeta_basic");
+    assert_eq!(spec.build(None).name(), "alphabeta_basic");
+    assert_eq!(
+        resolve_spec("alphabeta_basic", &Table::new()),
+        Ok(BrainSpec::AlphaBetaBasic(SearchSettings::default()))
+    );
+    for (text, message) in [
+        (
+            "[b]\ntype = \"alphabeta_basic\"\ndepth = 0\n",
+            "brains.b.depth: must be 1-10",
+        ),
+        (
+            "[b]\ntype = \"alphabeta_basic\"\ntime_limit_s = 0.4\n",
+            "brains.b.time_limit_s: unknown setting",
+        ),
+    ] {
+        assert_eq!(err("b", &table(text)).to_string(), message, "{text}");
+    }
 }
 
 #[test]
@@ -140,7 +173,7 @@ fn malformed_aliases_and_unknown_names() {
     ));
     assert_eq!(
         err("nobody", &table("[b]\ntype = \"random\"\n")).to_string(),
-        "unknown brain \"nobody\"; available: alphabeta, b, mcts, minimax, negamax, random, threat"
+        "unknown brain \"nobody\"; available: alphabeta, alphabeta_basic, b, mcts, minimax, negamax, random, threat"
     );
     assert_eq!(
         err("threat", &Table::new()),

@@ -10,12 +10,17 @@
 //! - [`evaluate::evaluate`]: the `pattern` evaluation and its weights,
 //! - [`MinimaxBrain`], [`NegamaxBrain`]: full-width searches, generic over
 //!   the strategy traits,
+//! - [`AlphaBetaBasicBrain`] (`alphabeta_basic`, Rust only): negamax with
+//!   plain alpha-beta pruning, same moves as [`NegamaxBrain`],
+//! - [`SearchOutcome`]: move, score and node count of one search,
 //! - [`RandomBrain`]: a seeded random candidate,
 //! - [`resolve_brain`]: brains by name or `[brains.<alias>]` table.
 //!
 //! With the same settings, minimax and negamax choose the same moves as
-//! Python (see `docs/PARITY.md`).
+//! Python, and `alphabeta_basic` the same moves as negamax (see
+//! `docs/PARITY.md`).
 
+mod alphabeta_basic;
 pub mod candidates;
 mod error;
 pub mod evaluate;
@@ -27,12 +32,13 @@ pub mod rng;
 mod search;
 mod strategies;
 
+pub use alphabeta_basic::AlphaBetaBasicBrain;
 pub use error::BrainError;
 pub use minimax::MinimaxBrain;
 pub use negamax::NegamaxBrain;
 pub use random::RandomBrain;
 pub use registry::{AVAILABLE_TYPES, BrainSpec, PLANNED_TYPES, resolve_brain, resolve_spec};
-pub use search::SearchSettings;
+pub use search::{SearchOutcome, SearchSettings};
 pub use strategies::{
     Evaluator, EvaluatorName, MoveGenerator, MoveGeneratorName, PatternEvaluator, RadiusGenerator,
 };

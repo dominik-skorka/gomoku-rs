@@ -37,6 +37,7 @@ All in `tests/fixtures/parity/`, never edited by hand.
 | `brain_settings.json` | Python's verdict (validated values or invalid) on brain settings for minimax, negamax and random: lax integers, booleans, strings, unknown keys and names | `parity_brain_settings.rs` |
 | `brains.json` | Move chosen by minimax and negamax: depths 1-2 on every non-full position (`pattern`, plus `pattern_open3` on every third and on the overlines), depth 3 on seven positions, depth 4 on the endgames, whose moves depend on the 0 Python scores a full board below the root | `parity_brains.rs` |
 | `brain_games.json` | Whole games minimax vs negamax at depth 2 (9x9 and 15x15, both colour assignments) through Python's `Game` | `parity_games.rs` |
+| `brains.json` (negamax cases), `brain_games.json` | `alphabeta_basic` (Rust only, #12) must choose the fixture move of every negamax case with the Rust negamax's score and no more positions searched, and play the negamax side of every game move for move | `parity_alphabeta_basic.rs`, gomoku-cli `tests/play.rs` |
 | `manifest.json` | Reference commit, generator version, playout seeds | (generator) |
 
 Rust must also re-serialize every fixture recording byte for byte; that is
@@ -140,6 +141,7 @@ diff /tmp/py-play.txt /tmp/rs-play.txt && echo identical
 | Wall clock stepping back between moves | Negative `think_time_ms` fails validation, `record_move` raises | `think_time_ms` written as 0 |
 | `[evaluation]`, `[bitboard]`, `[diagnostics]`, `[api]` | Validated | Accepted without validation (they switch between Python implementations with equal results, or configure later phases) |
 | `[brains.<alias>]` of type `alphabeta`, `threat`, `mcts` | Resolved | Error "not available in the Rust port yet" when used; the file still loads |
+| Brain type `alphabeta_basic` | Unknown | Rust only (decision 2026-12-16, #12): plain alpha-beta, checked against negamax (and so transitively against Python's negamax), not against Python's `alphabeta`. Python loads its recordings; it cannot replay the game with that brain |
 | Evaluation scores | `float` (integer values) | `i64`; every term is an integer below 2^53, so comparisons and ties are identical |
 | `random` brain | Unseeded `random.choice` | Seeded `SplitMix64`; not part of move-for-move parity (decision 2026-12-16) |
 | Brain on a full board or with `Stone.EMPTY` to move | `AssertionError` or undefined | `BrainError::NoMove` from `choose`; `Player::get_move` panics (outside its contract) |

@@ -1,7 +1,9 @@
-//! What minimax and negamax share: settings, depth limits and the move step.
+//! What the search brains share: settings, depth limits, the move step and
+//! the result of one search.
 //!
-//! The brains themselves are in [`crate::minimax`] and [`crate::negamax`],
-//! one file per brain as in Python. Both depend only on the
+//! The brains themselves are in [`crate::minimax`], [`crate::negamax`] and
+//! [`crate::alphabeta_basic`], one file per brain as in Python. They depend
+//! only on the
 //! [`Evaluator`](crate::Evaluator) and [`MoveGenerator`](crate::MoveGenerator)
 //! traits, as generic parameters (ADR 0005); [`SearchSettings`] selects the
 //! phase 1 strategies by Python's names.
@@ -20,8 +22,8 @@ pub(crate) const SEARCH_WIN_LENGTH: usize = 5;
 /// Smallest and largest search depth Python accepts.
 pub const DEPTH_RANGE: std::ops::RangeInclusive<u8> = 1..=10;
 
-/// Settings shared by minimax and negamax (Python `MinimaxBrainSettings`,
-/// `NegamaxBrainSettings`).
+/// Settings shared by minimax, negamax and `alphabeta_basic` (Python
+/// `MinimaxBrainSettings`, `NegamaxBrainSettings`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchSettings {
     depth: u8,
@@ -78,6 +80,18 @@ impl SearchSettings {
     pub fn depth(&self) -> u8 {
         self.depth
     }
+}
+
+/// The result of one search: the chosen move, its score and the work done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchOutcome {
+    /// The chosen move.
+    pub best_move: Move,
+    /// Its score for the side to move: an evaluation, or `±(100_000 + d)`
+    /// for a forced win or loss found with `d` plies of depth left.
+    pub score: i64,
+    /// Positions searched: one per candidate move played, the root excluded.
+    pub nodes: u64,
 }
 
 pub(crate) fn check_depth(depth: u8) -> Result<(), BrainError> {

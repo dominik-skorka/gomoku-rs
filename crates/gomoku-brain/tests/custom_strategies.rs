@@ -2,7 +2,9 @@
 //! strategies defined here, outside the crate, drive them to moves checked
 //! by hand.
 
-use gomoku_brain::{BrainError, Evaluator, MinimaxBrain, MoveGenerator, NegamaxBrain};
+use gomoku_brain::{
+    AlphaBetaBasicBrain, BrainError, Evaluator, MinimaxBrain, MoveGenerator, NegamaxBrain,
+};
 use gomoku_core::{Board, Move, Player, Stone};
 
 /// Own stones in column A minus the opponent's.
@@ -47,6 +49,11 @@ fn depth_1_follows_the_evaluator_not_the_candidate_order() {
     let negamax = NegamaxBrain::with_strategies(1, ColumnA, RowOneRightToLeft).unwrap();
     assert_eq!(minimax.choose(&empty(), Stone::Black), Ok(Move::new(0, 0)));
     assert_eq!(negamax.choose(&empty(), Stone::Black), Ok(Move::new(0, 0)));
+    let alphabeta = AlphaBetaBasicBrain::with_strategies(1, ColumnA, RowOneRightToLeft).unwrap();
+    assert_eq!(
+        alphabeta.choose(&empty(), Stone::Black),
+        Ok(Move::new(0, 0))
+    );
 }
 
 #[test]
@@ -60,6 +67,9 @@ fn depth_2_assumes_the_best_reply() {
         let negamax = NegamaxBrain::with_strategies(2, ColumnA, RowOneRightToLeft).unwrap();
         assert_eq!(minimax.choose(&b, Stone::Black), Ok(Move::new(0, 0)));
         assert_eq!(negamax.choose(&b, Stone::Black), Ok(Move::new(0, 0)));
+        let alphabeta =
+            AlphaBetaBasicBrain::with_strategies(2, ColumnA, RowOneRightToLeft).unwrap();
+        assert_eq!(alphabeta.choose(&b, Stone::Black), Ok(Move::new(0, 0)));
     }
 }
 
@@ -76,6 +86,72 @@ fn equal_scores_keep_the_first_candidate() {
 
     let minimax = MinimaxBrain::with_strategies(1, Flat, RowOneRightToLeft).unwrap();
     assert_eq!(minimax.choose(&empty(), Stone::White), Ok(Move::new(0, 4)));
+    for depth in [1, 2] {
+        let alphabeta =
+            AlphaBetaBasicBrain::with_strategies(depth, Flat, RowOneRightToLeft).unwrap();
+        assert_eq!(
+            alphabeta.choose(&empty(), Stone::White),
+            Ok(Move::new(0, 4)),
+            "depth {depth}"
+        );
+    }
+}
+
+/// The empty cells of row 1, left to right (A1, B1, ..., E1 on 5x5).
+struct RowOneLeftToRight;
+
+impl MoveGenerator for RowOneLeftToRight {
+    fn candidates(&self, board: &Board, _stone: Stone) -> Vec<Move> {
+        let size = u8::try_from(board.size()).expect("boards are at most 25 wide");
+        (0..size)
+            .map(|col| Move::new(0, col))
+            .filter(|&mv| board.is_valid_move(mv))
+            .collect()
+    }
+}
+
+#[test]
+fn alphabeta_prunes_the_refuted_root_moves() {
+    // Depth 2, candidates A1..E1. Black A1 first: White's 4 replies all
+    // leave +1 for Black, so alpha = +1. Every other Black move is refuted
+    // by White's first reply, A1 (-1 for Black, not better than +1), and
+    // its 3 other replies are skipped: 5 + 4 + 4 * 1 = 13 positions.
+    // Negamax searches all of them: 5 + 5 * 4 = 25.
+    let pruned = AlphaBetaBasicBrain::with_strategies(2, ColumnA, RowOneLeftToRight)
+        .unwrap()
+        .search(&empty(), Stone::Black)
+        .unwrap();
+    let full = NegamaxBrain::with_strategies(2, ColumnA, RowOneLeftToRight)
+        .unwrap()
+        .search(&empty(), Stone::Black)
+        .unwrap();
+    assert_eq!(
+        (pruned.best_move, pruned.score, pruned.nodes),
+        (Move::new(0, 0), 1, 13)
+    );
+    assert_eq!(
+        (full.best_move, full.score, full.nodes),
+        (Move::new(0, 0), 1, 25)
+    );
+}
+
+#[test]
+fn a_winning_move_scores_like_negamax() {
+    // Black has A1-D1 on row 1; E1 wins at once with depth 2 left.
+    let mut board = empty();
+    for col in 0..4 {
+        board = board.place_stone(Move::new(0, col), Stone::Black).unwrap();
+    }
+    let pruned = AlphaBetaBasicBrain::with_strategies(2, ColumnA, RowOneLeftToRight)
+        .unwrap()
+        .search(&board, Stone::Black)
+        .unwrap();
+    let full = NegamaxBrain::with_strategies(2, ColumnA, RowOneLeftToRight)
+        .unwrap()
+        .search(&board, Stone::Black)
+        .unwrap();
+    assert_eq!(pruned, full);
+    assert_eq!((pruned.best_move, pruned.score), (Move::new(0, 4), 100_002));
 }
 
 #[test]
@@ -88,6 +164,12 @@ fn trait_objects_and_references_work_too() {
 
     let borrowed = MinimaxBrain::with_strategies(1, &ColumnA, &RowOneRightToLeft).unwrap();
     assert_eq!(borrowed.choose(&empty(), Stone::Black), Ok(Move::new(0, 0)));
+
+    let evaluator: Box<dyn Evaluator> = Box::new(ColumnA);
+    let mut alphabeta =
+        AlphaBetaBasicBrain::with_strategies(1, evaluator, &RowOneRightToLeft).unwrap();
+    assert_eq!(alphabeta.get_move(&empty(), Stone::Black), Move::new(0, 0));
+    assert_eq!(alphabeta.name(), "alphabeta_basic");
 }
 
 #[test]
@@ -98,6 +180,14 @@ fn depth_is_checked() {
     ));
     assert!(matches!(
         NegamaxBrain::with_strategies(11, ColumnA, RowOneRightToLeft),
+        Err(BrainError::InvalidSetting { .. })
+    ));
+    assert!(matches!(
+        AlphaBetaBasicBrain::with_strategies(0, ColumnA, RowOneRightToLeft),
+        Err(BrainError::InvalidSetting { .. })
+    ));
+    assert!(matches!(
+        AlphaBetaBasicBrain::with_strategies(11, ColumnA, RowOneRightToLeft),
         Err(BrainError::InvalidSetting { .. })
     ));
 }
