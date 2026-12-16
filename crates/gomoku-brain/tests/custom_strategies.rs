@@ -5,13 +5,13 @@
 use gomoku_brain::{
     AlphaBetaBasicBrain, BrainError, Evaluator, MinimaxBrain, MoveGenerator, NegamaxBrain,
 };
-use gomoku_core::{Board, Move, Player, Stone};
+use gomoku_core::{Board, BoardView, Move, Player, Stone};
 
 /// Own stones in column A minus the opponent's.
 struct ColumnA;
 
 impl Evaluator for ColumnA {
-    fn evaluate(&self, board: &Board, stone: Stone) -> i64 {
+    fn evaluate(&self, board: &dyn BoardView, stone: Stone) -> i64 {
         let mut score = 0;
         for row in 0..board.size() {
             match board.get(row, 0) {
@@ -28,7 +28,7 @@ impl Evaluator for ColumnA {
 struct RowOneRightToLeft;
 
 impl MoveGenerator for RowOneRightToLeft {
-    fn candidates(&self, board: &Board, _stone: Stone) -> Vec<Move> {
+    fn candidates(&self, board: &dyn BoardView, _stone: Stone) -> Vec<Move> {
         let size = u8::try_from(board.size()).expect("boards are at most 25 wide");
         (0..size)
             .rev()
@@ -79,7 +79,7 @@ fn equal_scores_keep_the_first_candidate() {
     struct Flat;
 
     impl Evaluator for Flat {
-        fn evaluate(&self, _: &Board, _: Stone) -> i64 {
+        fn evaluate(&self, _: &dyn BoardView, _: Stone) -> i64 {
             0
         }
     }
@@ -101,7 +101,7 @@ fn equal_scores_keep_the_first_candidate() {
 struct RowOneLeftToRight;
 
 impl MoveGenerator for RowOneLeftToRight {
-    fn candidates(&self, board: &Board, _stone: Stone) -> Vec<Move> {
+    fn candidates(&self, board: &dyn BoardView, _stone: Stone) -> Vec<Move> {
         let size = u8::try_from(board.size()).expect("boards are at most 25 wide");
         (0..size)
             .map(|col| Move::new(0, col))

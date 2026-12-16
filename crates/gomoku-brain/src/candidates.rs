@@ -2,7 +2,7 @@
 //!
 //! Port of `gomoku_brain/candidates.py`.
 
-use gomoku_core::{Board, Move};
+use gomoku_core::{BoardView, Move};
 
 /// Radius used by the phase 1 brains (Python `_RADIUS`).
 pub const DEFAULT_RADIUS: usize = 2;
@@ -14,14 +14,14 @@ pub const DEFAULT_RADIUS: usize = 2;
 /// # Examples
 ///
 /// ```
-/// use gomoku_core::{Board, Move};
+/// use gomoku_core::{BoardView, Move};
 /// use gomoku_brain::candidates::radius;
 ///
 /// let board = Board::new(15).unwrap();
 /// assert_eq!(radius(&board, 2), vec![Move::new(7, 7)]);
 /// ```
 #[must_use]
-pub fn radius(board: &Board, radius: usize) -> Vec<Move> {
+pub fn radius(board: &(impl BoardView + ?Sized), radius: usize) -> Vec<Move> {
     let size = board.size();
     let occupied = board.occupied();
     if occupied.is_empty() {
@@ -37,10 +37,11 @@ pub fn radius(board: &Board, radius: usize) -> Vec<Move> {
             }
         }
     }
+    let cells = board.cells();
     let mut moves = Vec::new();
     for r in 0..size {
         for c in 0..size {
-            if near[r * size + c] && board.get(r, c) == Some(gomoku_core::Stone::Empty) {
+            if near[r * size + c] && cells[r * size + c] == gomoku_core::Stone::Empty {
                 moves.push(Move::new(to_u8(r), to_u8(c)));
             }
         }
@@ -56,7 +57,7 @@ fn to_u8(value: usize) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gomoku_core::Stone;
+    use gomoku_core::{Board, Stone};
 
     #[test]
     fn huge_radius_covers_the_board() {

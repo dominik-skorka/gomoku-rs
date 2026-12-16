@@ -12,7 +12,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use gomoku_core::{Board, Move, Stone};
+use gomoku_core::{BoardView, Move, Stone};
 
 use crate::candidates::{self, DEFAULT_RADIUS};
 use crate::error::BrainError;
@@ -30,9 +30,11 @@ use crate::evaluate::{self, PatternWeights};
 ///   phase 1, so no `Send + Sync` bound is required yet.
 ///
 /// Scores are `i64` where Python returns integer-valued floats (ADR 0003).
+/// The board is any [`BoardView`], as Python's protocol takes one: a
+/// [`Board`](gomoku_core::Board) or a search board (ADR 0006).
 pub trait Evaluator {
     /// Score of `board` from `stone`'s side.
-    fn evaluate(&self, board: &Board, stone: Stone) -> i64;
+    fn evaluate(&self, board: &dyn BoardView, stone: Stone) -> i64;
 }
 
 /// The candidate moves a search tries (Python's `MoveGenerator` protocol).
@@ -43,29 +45,29 @@ pub trait Evaluator {
 /// statelessness rule as [`Evaluator`] applies.
 pub trait MoveGenerator {
     /// Candidate moves for `stone` on `board`, in search order.
-    fn candidates(&self, board: &Board, stone: Stone) -> Vec<Move>;
+    fn candidates(&self, board: &dyn BoardView, stone: Stone) -> Vec<Move>;
 }
 
 impl<T: Evaluator + ?Sized> Evaluator for &T {
-    fn evaluate(&self, board: &Board, stone: Stone) -> i64 {
+    fn evaluate(&self, board: &dyn BoardView, stone: Stone) -> i64 {
         (**self).evaluate(board, stone)
     }
 }
 
 impl<T: Evaluator + ?Sized> Evaluator for Box<T> {
-    fn evaluate(&self, board: &Board, stone: Stone) -> i64 {
+    fn evaluate(&self, board: &dyn BoardView, stone: Stone) -> i64 {
         (**self).evaluate(board, stone)
     }
 }
 
 impl<T: MoveGenerator + ?Sized> MoveGenerator for &T {
-    fn candidates(&self, board: &Board, stone: Stone) -> Vec<Move> {
+    fn candidates(&self, board: &dyn BoardView, stone: Stone) -> Vec<Move> {
         (**self).candidates(board, stone)
     }
 }
 
 impl<T: MoveGenerator + ?Sized> MoveGenerator for Box<T> {
-    fn candidates(&self, board: &Board, stone: Stone) -> Vec<Move> {
+    fn candidates(&self, board: &dyn BoardView, stone: Stone) -> Vec<Move> {
         (**self).candidates(board, stone)
     }
 }
@@ -110,7 +112,7 @@ impl Default for PatternEvaluator {
 }
 
 impl Evaluator for PatternEvaluator {
-    fn evaluate(&self, board: &Board, stone: Stone) -> i64 {
+    fn evaluate(&self, board: &dyn BoardView, stone: Stone) -> i64 {
         evaluate::evaluate(board, stone, &self.weights)
     }
 }
@@ -145,7 +147,7 @@ impl Default for RadiusGenerator {
 
 impl MoveGenerator for RadiusGenerator {
     /// `stone` is not used, as in Python.
-    fn candidates(&self, board: &Board, _stone: Stone) -> Vec<Move> {
+    fn candidates(&self, board: &dyn BoardView, _stone: Stone) -> Vec<Move> {
         candidates::radius(board, self.radius)
     }
 }
