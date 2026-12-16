@@ -86,10 +86,9 @@ impl SearchSettings {
 
 /// The searched position after `mv`, and whether `mv` won.
 fn play(board: &Board, mv: Move, stone: Stone) -> (Board, Option<Stone>) {
-    // Candidates are empty cells and `stone` is a player, so this holds.
     let next = board
         .place_stone(mv, stone)
-        .unwrap_or_else(|_| board.clone());
+        .expect("candidates are empty cells and the searching side is a player");
     let winner = check_winner(&next, mv, SEARCH_WIN_LENGTH).and_then(|r| r.winner);
     (next, winner)
 }

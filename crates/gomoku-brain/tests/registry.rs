@@ -2,7 +2,7 @@
 
 mod common;
 
-use gomoku_brain::{BrainError, resolve_brain};
+use gomoku_brain::{BrainError, BrainSpec, SearchSettings, resolve_brain, resolve_spec};
 use gomoku_core::settings::Settings;
 use toml::Table;
 
@@ -57,6 +57,24 @@ fn python_repository_aliases() {
             "{alias}"
         );
     }
+}
+
+#[test]
+fn alias_values_are_applied() {
+    let brains = table(
+        "[quick]\ntype = \"negamax\"\ndepth = \"2\"\nevaluator = \"pattern_open3\"\n[rnd]\ntype = \"random\"\n",
+    );
+    let expected = SearchSettings::new(
+        2,
+        gomoku_brain::Evaluator::PatternOpen3,
+        gomoku_brain::MoveGenerator::Radius,
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_spec("quick", &brains),
+        Ok(BrainSpec::Negamax(expected))
+    );
+    assert_eq!(resolve_spec("rnd", &brains), Ok(BrainSpec::Random));
 }
 
 #[test]

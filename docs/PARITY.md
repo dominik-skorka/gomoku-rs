@@ -31,11 +31,11 @@ All in `tests/fixtures/parity/`, never edited by hand.
 | `settings.json` | TOML snippets with the values `GomokuSettings` reads, or the first failing field | `parity_settings.rs` |
 | `settings/gomoku.toml` | The Python repository's own config file | `parity_settings.rs` |
 | `recordings/` | Games recorded by Python's `GameRecorder` with a fixed clock: a win, a draw (5x5), a partial game; player settings with keys in non-alphabetical order and a float; `.md5sum` files | `parity_recordings.rs` |
-| `positions.json` | Positions for the brain fixtures (id, board size, moves; side to move alternates from Black): empty boards, seeded local walks on radius-2 candidates sampled at 1-30 stones (5x5 to 25x25), dense prefixes of rules playouts (overlines included), nearly full 5x5 boards | (input of the files below) |
+| `positions.json` | Positions for the brain fixtures (id, board size, moves; side to move alternates from Black): empty boards, seeded local walks on radius-2 candidates sampled at 1-30 stones (5x5 to 25x25), dense prefixes of rules playouts, nearly full 5x5 boards (1-4 empty cells), crafted overlines of 6 to 12 stones (open, blocked, edge, both diagonals), seeded 5x5 endgames with 3 empty cells | (input of the files below) |
 | `candidates.json` | `radius` (distance 2) candidates of every position, in order | `crates/gomoku-brain/tests/parity_candidates.rs` |
 | `evaluate.json` | `pattern` and `pattern_open3` scores of every position for Black and White | `parity_evaluate.rs` |
 | `brain_settings.json` | Python's verdict (validated values or invalid) on brain settings for minimax, negamax and random: lax integers, booleans, strings, unknown keys and names | `parity_brain_settings.rs` |
-| `brains.json` | Move chosen by minimax and negamax: depths 1-2 on every non-full position (`pattern`, plus `pattern_open3` on every third), depth 3 on six positions | `parity_brains.rs` |
+| `brains.json` | Move chosen by minimax and negamax: depths 1-2 on every non-full position (`pattern`, plus `pattern_open3` on every third and on the overlines), depth 3 on seven positions, depth 4 on the endgames, where a line that fills the board (scored 0 below the root) must beat a lost one | `parity_brains.rs` |
 | `brain_games.json` | Whole games minimax vs negamax at depth 2 (9x9 and 15x15, both colour assignments) through Python's `Game` | `parity_games.rs` |
 | `manifest.json` | Reference commit, generator version, playout seeds | (generator) |
 

@@ -448,11 +448,92 @@ def brain_positions() -> list[dict[str, Any]]:
         for case in list(random_playouts(seed, size, win_length, 3)):
             moves = case["moves"][: len(case["moves"]) * 3 // 5]
             positions.append({"id": f"dense {case['name']}", "board_size": size, "moves": moves})
-    # Nearly full 5x5 boards: searches run out of candidates below the root.
+    # Nearly full 5x5 boards: with 1 empty cell at depth 2 and 2 at depth 3
+    # the searches run out of candidates below the root.
     full = draw_case()["moves"]
-    for left in (2, 3, 4):
+    for left in (1, 2, 3, 4):
         positions.append({"id": f"nearly full 5x5 left{left}", "board_size": 5, "moves": full[: 25 - left]})
+    positions.extend(overline_positions())
+    positions.extend(endgame_positions())
     return positions
+
+
+OVERLINES = [
+    # (name, board_size, black run cells, white cells blocking the run)
+    ("open 6", 15, [(7, c) for c in range(4, 10)], []),
+    ("blocked 7", 15, [(7, c) for c in range(3, 10)], [(7, 10)]),
+    ("edge 8", 15, [(r, 0) for r in range(8)], []),
+    ("diagonal 6", 15, [(i, i) for i in range(4, 10)], [(10, 10)]),
+    ("anti-diagonal 9", 19, [(i, 17 - i) for i in range(9)], [(9, 8)]),
+    ("12 of 25", 25, [(12, c) for c in range(6, 18)], [(12, 5)]),
+]
+"""Runs longer than five: the evaluation scores more than 5 neighbours as 0."""
+
+
+def overline_positions() -> list[dict[str, Any]]:
+    """Black overlines built with White stones on the board's top or bottom edge."""
+    positions = []
+    for name, size, run, blockers in OVERLINES:
+        far = [(size - 1, c) for c in range(size)] + [(size - 2, c) for c in range(size)]
+        white = blockers + [cell for cell in far if cell not in run and cell not in blockers]
+        moves: list[list[int]] = []
+        for i, (r, c) in enumerate(run):
+            moves.append([int(Stone.BLACK), r, c])
+            if i < len(run) - 1:
+                moves.append([int(Stone.WHITE), *white[i]])
+        # One more White stone gives Black the move again, or the blocker if not placed yet.
+        moves.append([int(Stone.WHITE), *white[len(run) - 1]])
+        for blocker in blockers:
+            if [int(Stone.WHITE), *blocker] not in moves:
+                msg = f"generator bug: blocker {blocker} of {name} not placed"
+                raise AssertionError(msg)
+        positions.append({"id": f"overline {name}", "board_size": size, "moves": moves})
+    return positions
+
+
+ENDGAME_DEPTH = 4
+
+
+def endgame_positions(count: int = 3) -> list[dict[str, Any]]:
+    """Seeded 5x5 boards with 3 empty cells where, at depth 4, a move that
+    lets the opponent win competes with moves whose lines fill the board.
+
+    The searches score a full board below the root as 0; these positions
+    make that value decide the move (a draw line beats a lost one).
+    """
+    from gomoku_brain.minimax import MinimaxBrain
+
+    brain = MinimaxBrain(depth=ENDGAME_DEPTH)
+    positions = []
+    for seed in range(10_000):
+        rng = random.Random(1_000 + seed)
+        cells = [(r, c) for r in range(5) for c in range(5)]
+        rng.shuffle(cells)
+        board = Board(size=5)
+        stone = Stone.BLACK
+        moves: list[list[int]] = []
+        for r, c in cells[:22]:
+            move = Move(row=r, col=c)
+            board = board.place_stone(move, stone)
+            moves.append([int(stone), r, c])
+            if check_winner(board, move) is not None:
+                break
+            stone = stone.opponent()
+        else:
+            scores = []
+            for move in brain._candidates(board, stone):
+                child = board.place_stone(move, stone)
+                if check_winner(child, move) is not None:
+                    scores = []
+                    break
+                score, _ = brain._minimax(child, ENDGAME_DEPTH - 1, stone.opponent(), stone)
+                scores.append(score)
+            if 0.0 in scores and min(scores) <= -100_000 and max(scores) == 0.0:
+                positions.append({"id": f"endgame 5x5 seed{1_000 + seed}", "board_size": 5, "moves": moves})
+                if len(positions) == count:
+                    return positions
+    msg = "generator bug: not enough endgame positions"
+    raise RuntimeError(msg)
 
 
 def candidates_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -511,6 +592,7 @@ DEPTH3_IDS = [
     "walk seed14 s15 #1 n5",
     "nearly full 5x5 left4",
     "nearly full 5x5 left3",
+    "nearly full 5x5 left2",
 ]
 """Depth 3 costs about 20 s a position in Python, so only these few."""
 
@@ -523,10 +605,12 @@ def brains_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         stone = to_move(pos["moves"])
         plans = [(d, "pattern") for d in (1, 2)]
-        if len(pos["moves"]) % 3 == 0:
+        if len(pos["moves"]) % 3 == 0 or pos["id"].startswith("overline"):
             plans += [(d, "pattern_open3") for d in (1, 2)]
         if pos["id"] in DEPTH3_IDS:
             plans.append((3, "pattern"))
+        if pos["id"].startswith("endgame"):
+            plans.append((ENDGAME_DEPTH, "pattern"))
         for depth, evaluator in plans:
             for brain_name in ("minimax", "negamax"):
                 rows.append(

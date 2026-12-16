@@ -19,6 +19,10 @@ pub const EVAL_CLAMP: i64 = 99_000;
 ///
 /// `live_*` runs have both ends open, `dead_*` one end. A run is counted
 /// by the neighbours of a stone in one direction, so a lone stone scores 0.
+///
+/// Python requires every weight in `0..100_000`; here any value is
+/// accepted and the evaluation uses saturating arithmetic, so extreme
+/// weights clamp instead of overflowing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PatternWeights {
     /// Four neighbours, both ends open.
@@ -117,23 +121,23 @@ pub fn evaluate(board: &Board, stone: Stone, weights: &PatternWeights) -> i64 {
     } else {
         Stone::Black.code()
     };
-    let mut score = 0;
+    let mut score: i64 = 0;
     for &at in &grid.occupied {
         let cell = grid.cells[at];
         for step in grid.steps {
             if cell == me {
-                score += grid.run_score(at, step, me, weights);
+                score = score.saturating_add(grid.run_score(at, step, me, weights));
             } else {
-                score -= grid.run_score(at, step, opponent, weights);
+                score = score.saturating_sub(grid.run_score(at, step, opponent, weights));
             }
         }
     }
     let mut seen = vec![false; grid.cells.len()];
-    score += grid.fork_score(me, weights, &mut seen);
+    score = score.saturating_add(grid.fork_score(me, weights, &mut seen));
     seen.fill(false);
-    score -= grid.fork_score(opponent, weights, &mut seen);
-    score += grid.open_three_score(me, weights);
-    score -= grid.open_three_score(opponent, weights);
+    score = score.saturating_sub(grid.fork_score(opponent, weights, &mut seen));
+    score = score.saturating_add(grid.open_three_score(me, weights));
+    score = score.saturating_sub(grid.open_three_score(opponent, weights));
     score.clamp(-EVAL_CLAMP, EVAL_CLAMP)
 }
 
@@ -211,7 +215,7 @@ impl Grid {
     /// or more existing runs score at least the fork threshold (Python
     /// `_fork_score` with `_threat_lines_at`).
     fn fork_score(&self, stone: u8, weights: &PatternWeights, seen: &mut [bool]) -> i64 {
-        let mut bonus = 0;
+        let mut bonus: i64 = 0;
         for &at in &self.occupied {
             let (row, col) = (at / self.width - 1, at % self.width - 1);
             for r in row.saturating_sub(2)..=(row + 2).min(self.size - 1) {
@@ -231,7 +235,10 @@ impl Grid {
                         })
                         .sum();
                     if lines >= 2 {
-                        bonus += weights.fork_bonus * (lines - 1);
+                        bonus = weights
+                            .fork_bonus
+                            .saturating_mul(lines - 1)
+                            .saturating_add(bonus);
                     }
                 }
             }
@@ -242,7 +249,7 @@ impl Grid {
     /// Open-three bonus of `stone`: runs of exactly three with both ends
     /// empty, each counted once from its first stone (Python `_open_three_score`).
     fn open_three_score(&self, stone: u8, weights: &PatternWeights) -> i64 {
-        let mut bonus = 0;
+        let mut bonus: i64 = 0;
         for &at in &self.occupied {
             if self.cells[at] != stone {
                 continue;
@@ -262,10 +269,40 @@ impl Grid {
                     && self.cells[p] == Stone::Empty.code()
                     && before == Stone::Empty.code()
                 {
-                    bonus += weights.open_three_bonus;
+                    bonus = bonus.saturating_add(weights.open_three_bonus);
                 }
             }
         }
         bonus
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gomoku_core::Move;
+
+    #[test]
+    fn extreme_weights_saturate_instead_of_overflowing() {
+        let mut board = Board::new(9).unwrap();
+        for (i, (r, c)) in [(4, 3), (0, 0), (4, 4), (0, 8), (4, 5)]
+            .into_iter()
+            .enumerate()
+        {
+            let stone = if i % 2 == 0 {
+                Stone::Black
+            } else {
+                Stone::White
+            };
+            board = board.place_stone(Move::new(r, c), stone).unwrap();
+        }
+        let extreme = PatternWeights {
+            fork_bonus: i64::MAX,
+            open_three_bonus: i64::MAX,
+            live_two: i64::MAX,
+            ..PatternWeights::default()
+        };
+        assert_eq!(evaluate(&board, Stone::Black, &extreme), EVAL_CLAMP);
+        assert_eq!(evaluate(&board, Stone::White, &extreme), -EVAL_CLAMP);
     }
 }
