@@ -17,6 +17,12 @@
 //! keeps a move only when its score is strictly higher. A later move whose
 //! exact score only ties the best returns at most `alpha`, so ties go to the
 //! first candidate, as in negamax.
+//!
+//! This relies on the [`Evaluator`] contract: leaf scores stay strictly
+//! inside the win scores (`|score| <= 99_000`). Negamax stops a node at its
+//! first winning move, while alpha-beta may skip that move after a higher
+//! leaf score; with an evaluator that breaks the contract the two can
+//! choose different moves.
 
 use gomoku_core::{Board, Move, Player, Stone};
 
