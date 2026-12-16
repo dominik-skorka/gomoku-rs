@@ -12,7 +12,7 @@ difference (AGENTS.md P2).
 |---|---|
 | Repository | <https://github.com/dominik-skorka/gomoku> |
 | Commit | `57bead3394ff23b77094419eebf1bc186292ae50` (2026-12-15) |
-| Generator | `tools/parity/export_fixtures.py`, `generator_version` 3 |
+| Generator | `tools/parity/export_fixtures.py`, `generator_version` 4 |
 
 The commit is also recorded in `tests/fixtures/parity/manifest.json`; the
 generator refuses to run against another commit unless given
@@ -41,6 +41,7 @@ All in `tests/fixtures/parity/`, never edited by hand.
 | `ordering.json` | The `alphabeta` ordering helpers on every position, for the side to move and the opponent, on the radius-2 candidates followed by the last two moves played (occupied cells, which the kernels treat differently): winning candidates (`_check_win`), `_count_open_threes_at`, `_split_threats` with and without forks, `_is_four_threat_move`, `_makes_four_threat_move`, `_is_three_threat_move`, `_own_four_moves`, `AlphaBetaBrain._find_urgent_move`, and `compute_priors` as `f64` bit patterns (#16) | `parity_ordering.rs`, on a `Board` and on a `SearchState` |
 | `symmetry.json` | `_board_symmetry_group` and `deduplicate_by_symmetry` (radius-2 candidates and all empty cells) on 20 crafted symmetric positions and every position with at most 8 stones | `parity_ordering.rs` |
 | `opening.json` | `lookup_opening_book` on the 3 book positions under all 8 symmetries, near misses (other size, colours, an extra stone, an occupied answer) and every position with at most 4 stones | `parity_ordering.rs` |
+| `quiescence.json` | `quiesce` (JIT on, `qs_vcf_depth = 0`) on every position that is not full, for both sides to move: `_find_winning_move`, the stand-pat score, and one call per `qs_depth` 0-4 and window (open, around the stand-pat score, null windows, near the win score; `null` is an infinite bound), plus `forced_left` 0-2 where the side to move must block; `pattern` evaluator, `pattern_open3` on every third position (#17). Scores are asserted; node counts are only printed on a mismatch (decision 2026-12-16) | `parity_quiescence.rs` |
 | `manifest.json` | Reference commit, generator version, playout seeds | (generator) |
 
 Rust must also re-serialize every fixture recording byte for byte; that is
@@ -162,6 +163,7 @@ diff /tmp/py-play.txt /tmp/rs-play.txt && echo identical
 | Zobrist keys (`zobrist.py`) | `random.Random(0x60_0C0E_2026)` | Rust's own compile-time SplitMix64 table (decision 2026-12-16, #15, ADR 0006): hashes differ, TT rules are the same; moves can differ only on a 64-bit hash collision |
 | `_own_four_moves` | A set of cells | `own_four_moves` returns the cells in candidate order (only membership is used) |
 | `lookup_opening_book(board, stone)` | `stone` is accepted and not used | `lookup_opening_book(board)`: no `stone` parameter (the fixture checks that Python's answer never depends on it) |
+| Quiescence scores and windows (`alphabeta_quiescence`) | `float`, windows `±inf` | `i64` (every value is an integer: the win score, the clamped evaluation, 0); open bounds `±i64::MAX`. The evaluation cache is keyed by Rust's Zobrist hash, so it can differ only on a hash collision. The VCF probe (`qs_vcf_depth > 0`) and the time budget are not ported yet (#14, #20) |
 | `TranspositionTable(max_entries=0)` | `ValueError` | Capacity raised to 1 (no setting reaches it; the search uses the default 500,000) |
 | Evaluation scores | `float` (integer values) | `i64`; every term is an integer below 2^53, so comparisons and ties are identical |
 | `random` brain | Unseeded `random.choice` | Seeded `SplitMix64`; not part of move-for-move parity (decision 2026-12-16) |

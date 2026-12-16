@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 3
+GENERATOR_VERSION = 4
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -899,6 +899,84 @@ def opening_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+# ── alpha-beta quiescence (#17) ────────────────────────────────────────────
+
+
+def quiescence_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``quiesce`` (JIT on, ``qs_vcf_depth = 0``) on every position that is not full.
+
+    For both sides to move: ``_find_winning_move``, the stand-pat score, and
+    one call per ``qs_depth`` 0-4 and window, each with a fresh context.
+    Windows are open, around the stand-pat score, null windows and windows
+    near the win score; positions where the side to move must block also get
+    ``forced_left`` 0-2.  ``None`` stands for an infinite bound.  Scores are
+    the parity values; node counts are kept for diagnosing a mismatch.
+    """
+    from gomoku.strategies import get_evaluator
+    from gomoku_brain.alphabeta_quiescence import _MAX_QS_FORCED_PLIES, _WIN, QuiesceCtx, quiesce
+    from gomoku_brain.evaluate import _should_use_jit
+    from gomoku_brain.search_state import SearchState
+    from gomoku_brain.threat_detect import _find_winning_move
+
+    if not _should_use_jit():
+        msg = "generator check: the quiescence fixture needs Python's JIT kernels"
+        raise AssertionError(msg)
+    inf = float("inf")
+
+    def bound(value: float) -> int | None:
+        return None if value in (inf, -inf) else int(value)
+
+    def integral(value: float, where: str) -> int:
+        if value != int(value):
+            msg = f"generator check: non-integral quiescence score {value} on {where}"
+            raise AssertionError(msg)
+        return int(value)
+
+    rows = []
+    for index, pos in enumerate(positions):
+        board = board_of(pos["board_size"], pos["moves"])
+        if board.is_full():
+            continue
+        name = "pattern_open3" if index % 3 == 2 else "pattern"
+        evaluate = get_evaluator(name)
+        side = to_move(pos["moves"])
+        sides = {}
+        for stone in (side, side.opponent()):
+            state = SearchState.from_board(board, stone)
+            snapshot = (state.grid.copy(), state.zobrist, state.ply)
+            stand = integral(evaluate(state, stone), pos["id"])
+            win = _find_winning_move(state, stone)
+            must_block = _find_winning_move(state, stone.opponent()) is not None
+            windows = [
+                (-inf, inf),
+                (stand - 1, stand + 1),
+                (stand - 1, stand),
+                (stand, stand + 1),
+                (-_WIN, _WIN),
+                (_WIN - 1, inf),
+                (-inf, -_WIN + 1),
+            ]
+            runs = [(depth, _MAX_QS_FORCED_PLIES, a, b) for depth in range(5) for a, b in windows]
+            if must_block:
+                runs += [(4, forced, -inf, inf) for forced in (0, 1, 2)]
+            cases = []
+            for depth, forced, alpha, beta in runs:
+                ctx = QuiesceCtx(qs_vcf_depth=0, eval_cache={}, evaluate=evaluate)
+                score = quiesce(state, alpha, beta, stone, ctx, depth, forced)
+                if (state.grid != snapshot[0]).any() or (state.zobrist, state.ply) != snapshot[1:]:
+                    msg = f"generator bug: state not restored on {pos['id']}"
+                    raise AssertionError(msg)
+                where = f"{pos['id']} side {int(stone)} depth {depth}"
+                cases.append([depth, forced, bound(alpha), bound(beta), integral(score, where), ctx.nodes])
+            sides[str(int(stone))] = {
+                "stand_pat": stand,
+                "winning_move": None if win is None else [win.row, win.col],
+                "cases": cases,
+            }
+        rows.append({"id": pos["id"], "evaluator": name, "sides": sides})
+    return rows
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -952,6 +1030,7 @@ def main() -> int:
     write_json_rows(out / "ordering.json", "positions", ordering_fixture(positions))
     write_json_rows(out / "symmetry.json", "cases", symmetry_fixture(positions))
     write_json_rows(out / "opening.json", "cases", opening_fixture(positions))
+    write_json_rows(out / "quiescence.json", "positions", quiescence_fixture(positions))
     write_json(
         manifest_path,
         {
