@@ -13,6 +13,7 @@ mod models;
 pub mod recorder;
 mod rules;
 pub mod settings;
+mod view;
 
 pub use board::Board;
 pub use error::{ConfigError, MoveError};
@@ -21,6 +22,7 @@ pub use models::{
     GameConfig, GameResult, MAX_BOARD_SIZE, MIN_BOARD_SIZE, MIN_WIN_LENGTH, Move, Stone,
 };
 pub use rules::{check_winner, game_status};
+pub use view::{BoardView, SearchBoard};
 
 /// Returns the version of this crate.
 ///
