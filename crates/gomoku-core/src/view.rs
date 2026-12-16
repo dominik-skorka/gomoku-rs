@@ -20,7 +20,10 @@ use crate::models::{Move, Stone};
 ///   not [`Stone::Empty`].
 ///
 /// The provided methods are defined on top of these three, so an
-/// implementation only supplies the storage.
+/// implementation only supplies the storage. Code reading a view (the
+/// evaluators, move generators and Zobrist hashing) relies on this
+/// contract and on `size` being within the board limits (5-25); a view
+/// that breaks it may make them panic.
 pub trait BoardView {
     /// Side length; cells are `0 <= row, col < size`.
     fn size(&self) -> usize;
