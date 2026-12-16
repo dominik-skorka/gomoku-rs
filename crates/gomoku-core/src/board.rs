@@ -5,6 +5,7 @@
 
 use crate::error::{ConfigError, MoveError};
 use crate::models::{MAX_BOARD_SIZE, MIN_BOARD_SIZE, Move, Stone};
+use crate::view::BoardView;
 
 /// A square Gomoku board.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -121,5 +122,21 @@ impl Board {
         next.cells[index] = stone;
         next.stones += 1;
         Ok(next)
+    }
+}
+
+/// `Board`'s inherent methods are the same as the provided ones; the
+/// trait lets evaluators and move generators read a search board too.
+impl BoardView for Board {
+    fn size(&self) -> usize {
+        self.size
+    }
+
+    fn cells(&self) -> &[Stone] {
+        &self.cells
+    }
+
+    fn stone_count(&self) -> usize {
+        self.stones
     }
 }

@@ -4,7 +4,7 @@
 //! weights of `gomoku_brain/pattern_weights.py`. Python accumulates the
 //! same integer terms in a float; integers give identical comparisons.
 
-use gomoku_core::{Board, Stone};
+use gomoku_core::{BoardView, Stone};
 
 /// Scanning directions, in Python's order: horizontal, vertical, two diagonals.
 const DIRECTIONS: [(isize, isize); 4] = [(0, 1), (1, 0), (1, 1), (1, -1)];
@@ -113,7 +113,7 @@ impl PatternWeights {
 /// assert_eq!(evaluate(&board, Stone::Black, &PatternWeights::default()), 0);
 /// ```
 #[must_use]
-pub fn evaluate(board: &Board, stone: Stone, weights: &PatternWeights) -> i64 {
+pub fn evaluate(board: &(impl BoardView + ?Sized), stone: Stone, weights: &PatternWeights) -> i64 {
     let grid = Grid::new(board);
     let me = stone.code();
     let opponent = if stone == Stone::Black {
@@ -158,14 +158,15 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(board: &Board) -> Self {
+    fn new(board: &(impl BoardView + ?Sized)) -> Self {
         let size = board.size();
+        let stones = board.cells();
         let width = size + 2;
         let mut cells = vec![BORDER; width * width];
         let mut occupied = Vec::new();
         for r in 0..size {
             for c in 0..size {
-                let code = board.get(r, c).map_or(BORDER, Stone::code);
+                let code = stones[r * size + c].code();
                 let at = (r + 1) * width + c + 1;
                 cells[at] = code;
                 if code != Stone::Empty.code() {
@@ -280,7 +281,7 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gomoku_core::Move;
+    use gomoku_core::{Board, Move};
 
     #[test]
     fn extreme_weights_saturate_instead_of_overflowing() {

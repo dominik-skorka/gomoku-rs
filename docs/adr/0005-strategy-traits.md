@@ -57,7 +57,9 @@ Option S.
 - Public API changes: `Evaluator` / `MoveGenerator` are now traits; the enums
   are `EvaluatorName` / `MoveGeneratorName`; the brain constructors are as above.
 - `BoardView` / `SearchBoard` traits come with the brains that need
-  make/unmake search (later phases).
+  make/unmake search (later phases). Added by
+  [ADR 0006](0006-search-board.md) (#15): the traits now take
+  `&dyn BoardView` instead of `&Board`.
 
 ## Validation
 
