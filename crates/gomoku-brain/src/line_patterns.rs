@@ -17,14 +17,16 @@ pub(crate) fn stone_at(board: &(impl BoardView + ?Sized), row: isize, col: isize
     board.get(row, col)
 }
 
+/// `cell` as signed coordinates, or `None` when it is off the board.
+fn signed_cell(board: &(impl BoardView + ?Sized), (row, col): Cell) -> Option<(isize, isize)> {
+    board.get(row, col)?;
+    Some((isize::try_from(row).ok()?, isize::try_from(col).ok()?))
+}
+
 /// The cell `(row, col)` if it is on the board.
 fn on_board(board: &(impl BoardView + ?Sized), row: isize, col: isize) -> Option<Cell> {
     stone_at(board, row, col)?;
     Some((usize::try_from(row).ok()?, usize::try_from(col).ok()?))
-}
-
-fn signed(value: usize) -> isize {
-    isize::try_from(value).expect("board coordinates are below 25")
 }
 
 /// `(run, cells)`: the unbroken run of `stone` through `(row, col)` (the
@@ -35,7 +37,8 @@ fn signed(value: usize) -> isize {
 /// Only the first cell past each end of the run can complete five, when the
 /// run, that cell and the `stone` run beyond it add up to five; that catches
 /// the split fours `XXX_X` and `XX_XX`. With `split = false` the stones
-/// beyond are not counted. A run of five or more has no cells.
+/// beyond are not counted. A run of five or more has no cells. A cell off
+/// the board gives `(1, [])`.
 #[must_use]
 pub fn five_cells_through(
     board: &(impl BoardView + ?Sized),
@@ -44,7 +47,9 @@ pub fn five_cells_through(
     stone: Stone,
     split: bool,
 ) -> (usize, Vec<Cell>) {
-    let (row, col) = (signed(row), signed(col));
+    let Some((row, col)) = signed_cell(board, (row, col)) else {
+        return (1, Vec::new());
+    };
     let mut ends = [(0, 0); 2];
     let mut run = 1;
     for (end, sign) in ends.iter_mut().zip([1, -1]) {
@@ -88,7 +93,7 @@ pub fn five_cells_through(
 /// empty. That covers `_XXX_`, `_XX_X_` and `_X_XX_`, not `O_XXX_O`. The
 /// cells common to every such window (its empty cell and flanks) are
 /// returned, or all of them when no cell is common, in line order from
-/// offset -4 to +4, at most three.
+/// offset -4 to +4, at most three. A cell off the board gives none.
 #[must_use]
 pub fn three_defences(
     board: &(impl BoardView + ?Sized),
@@ -96,7 +101,9 @@ pub fn three_defences(
     (dr, dc): (isize, isize),
     stone: Stone,
 ) -> Vec<Cell> {
-    let (row, col) = (signed(row), signed(col));
+    let Some((row, col)) = signed_cell(board, (row, col)) else {
+        return Vec::new();
+    };
     let at = |off: isize| stone_at(board, row + off * dr, col + off * dc);
     // Bit i: offset i - 4 from (row, col).
     let mut inter: u16 = u16::MAX;
@@ -152,7 +159,9 @@ pub fn straight_three_defences(
     dir: (isize, isize),
     stone: Stone,
 ) -> Vec<Cell> {
-    let (row, col) = (signed(cell.0), signed(cell.1));
+    let Some((row, col)) = signed_cell(board, cell) else {
+        return Vec::new();
+    };
     let (dr, dc) = dir;
     let mut run = 1;
     for sign in [1, -1] {
@@ -206,13 +215,27 @@ mod tests {
 
     #[test]
     fn split_fours_are_found_only_with_split() {
-        // XXX[.]_X : col 3-5 XXX, place col 6, gap col 7, X col 8.
-        let b = row7(3, "XXX__X");
+        // XX[.]_X: XX in cols 3-4, place col 5, gap col 6, X col 7.
+        let b = row7(3, "XX__X");
         assert_eq!(
-            five_cells_through(&b, (7, 6), H, Stone::Black, true),
-            (4, vec![(7, 7), (7, 2)])
+            five_cells_through(&b, (7, 5), H, Stone::Black, true),
+            (3, vec![(7, 6)])
         );
-        // XX[.]_XX: run 3, gap then XX.
+        assert_eq!(
+            five_cells_through(&b, (7, 5), H, Stone::Black, false),
+            (3, vec![])
+        );
+        // X[.]_XX: X in col 3, place col 4, gap col 5, XX in cols 6-7.
+        let b = row7(3, "X__XX");
+        assert_eq!(
+            five_cells_through(&b, (7, 4), H, Stone::Black, true),
+            (2, vec![(7, 5)])
+        );
+        assert_eq!(
+            five_cells_through(&b, (7, 4), H, Stone::Black, false),
+            (2, vec![])
+        );
+        // XX[.]_XX: run 3, gap then XX (an overline once filled).
         let b = row7(3, "XX__XX");
         assert_eq!(
             five_cells_through(&b, (7, 5), H, Stone::Black, true),
@@ -222,6 +245,25 @@ mod tests {
             five_cells_through(&b, (7, 5), H, Stone::Black, false),
             (3, vec![])
         );
+    }
+
+    #[test]
+    fn off_board_cells_give_empty_results() {
+        let b = row7(3, "XXX");
+        for cell in [(15, 0), (0, 15), (usize::MAX, 0), (0, usize::MAX)] {
+            assert_eq!(
+                five_cells_through(&b, cell, H, Stone::Black, true),
+                (1, vec![])
+            );
+            assert_eq!(
+                three_defences(&b, cell, H, Stone::Black),
+                Vec::<Cell>::new()
+            );
+            assert_eq!(
+                straight_three_defences(&b, cell, H, Stone::Black),
+                Vec::<Cell>::new()
+            );
+        }
     }
 
     #[test]
