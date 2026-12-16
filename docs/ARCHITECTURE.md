@@ -20,7 +20,7 @@ flowchart TD
 | Crate | Responsibility | Python counterpart |
 |---|---|---|
 | `crates/gomoku-core` | `Board`, rules and win detection, `Game` loop, `Settings` from `gomoku.toml`, `GameRecorder` and recordings | `packages/gomoku` |
-| `crates/gomoku-brain` | `random`, `minimax`, `negamax`; the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
+| `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
 | `crates/gomoku-cli` | `gomoku play`, `gomoku playback` | `packages/gomoku-cli` |
 
 ## Interfaces
@@ -52,6 +52,7 @@ classDiagram
     }
     class MinimaxBrain~E, G~
     class NegamaxBrain~E, G~
+    class AlphaBetaBasicBrain~E, G~
     class RandomBrain
     class KeyboardPlayer
     class GameRecorder
@@ -59,6 +60,7 @@ classDiagram
     class RadiusGenerator
     Player <|.. MinimaxBrain
     Player <|.. NegamaxBrain
+    Player <|.. AlphaBetaBasicBrain
     Player <|.. RandomBrain
     Player <|.. KeyboardPlayer
     GameObserver <|.. GameRecorder
@@ -68,13 +70,16 @@ classDiagram
     MinimaxBrain --> MoveGenerator : G
     NegamaxBrain --> Evaluator : E
     NegamaxBrain --> MoveGenerator : G
+    AlphaBetaBasicBrain --> Evaluator : E
+    AlphaBetaBasicBrain --> MoveGenerator : G
     Game --> Player : black, white
     Game --> GameObserver : observers
 ```
 
-Each brain lives in its own module (`minimax.rs`, `negamax.rs`, `random.rs`
-in `crates/gomoku-brain/src/`), like Python's `minimax.py` and `negamax.py`;
-what the searches share (`SearchSettings`, depth limits, win scores) is in
+Each brain lives in its own module (`minimax.rs`, `negamax.rs`,
+`alphabeta_basic.rs`, `random.rs` in `crates/gomoku-brain/src/`), like
+Python's `minimax.py` and `negamax.py`; what the searches share
+(`SearchSettings`, `SearchOutcome`, depth limits, win scores) is in
 `search.rs`, and the strategy traits with their implementations in
 `strategies.rs`. A new brain gets a new module (decision 2026-12-16).
 
@@ -99,6 +104,8 @@ brains take `&Board`.
 | `PatternEvaluator`, `RadiusGenerator` | brain | Phase 1 implementations of the two traits | `gomoku_brain.evaluate`, `candidates` |
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
+| `AlphaBetaBasicBrain<E, G>` | brain | Rust only (`alphabeta_basic`): negamax with a fail-soft alpha-beta window, no move ordering or tables; same move and score as negamax, fewer positions | none (Python's `alphabeta` is a later port) |
+| `SearchOutcome` | brain | `search()` result of negamax and `alphabeta_basic`: move, score, positions searched | none |
 | `RandomBrain` | brain | Seeded `SplitMix64` | `gomoku_brain.random` |
 | `BrainSpec`, `resolve_spec` | brain | A brain name or `[brains.<alias>]` to a validated brain; `build(seed)` | `gomoku_brain.resolve_brain` |
 | `PlayerSpec`, `Resolved` | cli | `NAME[,KEY=VALUE...]` on the command line; `keyboard` | `gomoku_cli.brain_spec` |

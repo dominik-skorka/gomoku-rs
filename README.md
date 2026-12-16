@@ -22,7 +22,10 @@ REST API compatible with the existing web frontend come in later phases.
 **Status:** `gomoku-core` has the board, rules, game loop, settings and
 recordings; `gomoku-brain` has the `random`, `minimax` and `negamax` brains
 with the `pattern` evaluation and the `radius` move generator. Both are
-checked against fixtures exported from Python (see
+checked against fixtures exported from Python. `alphabeta_basic` (issue
+[#12](https://github.com/dominik-skorka/gomoku-rs/issues/12)) is a Rust-only
+brain: negamax with plain alpha-beta pruning, checked to choose the same moves
+as negamax while searching fewer positions (see
 [docs/PARITY.md](docs/PARITY.md)). The `gomoku` binary plays and replays
 games in the terminal. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the
 crates and types onto the Python packages.
@@ -59,6 +62,7 @@ gomoku play --black minimax,depth=2 --white negamax,depth=2 --board-size 9 --rec
 
 # Settings changed for one game; an alias from gomoku.toml works the same way.
 gomoku play --black keyboard --white negamax,depth=3,evaluator=pattern_open3
+gomoku play --black alphabeta_basic,depth=3 --white negamax,depth=3 --board-size 15
 
 # Random players repeat the same game with the same seed (Rust only).
 gomoku play --black random --white random --seed 42
@@ -66,7 +70,7 @@ gomoku play --black random --white random --seed 42
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--black SPEC`, `--white SPEC` | `keyboard`, `random` | `NAME[,KEY=VALUE...]`: `keyboard`, a brain (`random`, `minimax`, `negamax`) or a `[brains.<alias>]` from `gomoku.toml`; values are TOML values or plain words |
+| `--black SPEC`, `--white SPEC` | `keyboard`, `random` | `NAME[,KEY=VALUE...]`: `keyboard`, a brain (`random`, `minimax`, `negamax`, `alphabeta_basic`) or a `[brains.<alias>]` from `gomoku.toml`; values are TOML values or plain words |
 | `--board-size N` | `[game] board_size` (15) | 5-25 |
 | `--config PATH` | `gomoku.toml` found from the current directory, or `GOMOKU_CONFIG` | Settings file |
 | `--record` / `--no-record` | `[recording] enabled` (off) | Write a JSON recording and its `.md5sum` |

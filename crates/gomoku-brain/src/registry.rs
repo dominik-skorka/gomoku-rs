@@ -12,6 +12,7 @@ use gomoku_core::Player;
 use gomoku_core::settings::lax_usize;
 use toml::{Table, Value};
 
+use crate::alphabeta_basic::AlphaBetaBasicBrain;
 use crate::error::BrainError;
 use crate::minimax::MinimaxBrain;
 use crate::negamax::NegamaxBrain;
@@ -20,7 +21,7 @@ use crate::search::{DEPTH_RANGE, SearchSettings};
 use crate::strategies::{EvaluatorName, MoveGeneratorName};
 
 /// Brain types this crate provides.
-pub const AVAILABLE_TYPES: [&str; 3] = ["minimax", "negamax", "random"];
+pub const AVAILABLE_TYPES: [&str; 4] = ["alphabeta_basic", "minimax", "negamax", "random"];
 
 /// Python brain types planned for later phases.
 pub const PLANNED_TYPES: [&str; 3] = ["alphabeta", "mcts", "threat"];
@@ -28,6 +29,8 @@ pub const PLANNED_TYPES: [&str; 3] = ["alphabeta", "mcts", "threat"];
 /// A resolved brain: its type and validated settings, not built yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrainSpec {
+    /// `alphabeta_basic` (Rust only) with its settings.
+    AlphaBetaBasic(SearchSettings),
     /// `minimax` with its settings.
     Minimax(SearchSettings),
     /// `negamax` with its settings.
@@ -41,6 +44,7 @@ impl BrainSpec {
     #[must_use]
     pub fn brain_type(&self) -> &'static str {
         match self {
+            Self::AlphaBetaBasic(_) => "alphabeta_basic",
             Self::Minimax(_) => "minimax",
             Self::Negamax(_) => "negamax",
             Self::Random => "random",
@@ -52,6 +56,7 @@ impl BrainSpec {
     #[must_use]
     pub fn build(&self, seed: Option<u64>) -> Box<dyn Player> {
         match *self {
+            Self::AlphaBetaBasic(settings) => Box::new(AlphaBetaBasicBrain::new(settings)),
             Self::Minimax(settings) => Box::new(MinimaxBrain::new(settings)),
             Self::Negamax(settings) => Box::new(NegamaxBrain::new(settings)),
             Self::Random => Box::new(seed.map_or_else(RandomBrain::new, RandomBrain::with_seed)),
@@ -124,6 +129,9 @@ pub fn resolve_spec(name: &str, brains: &Table) -> Result<BrainSpec, BrainError>
     };
     let prefix = format!("brains.{name}");
     match brain_type {
+        "alphabeta_basic" => Ok(BrainSpec::AlphaBetaBasic(search_settings(
+            &prefix, &params,
+        )?)),
         "minimax" => Ok(BrainSpec::Minimax(search_settings(&prefix, &params)?)),
         "negamax" => Ok(BrainSpec::Negamax(search_settings(&prefix, &params)?)),
         "random" => no_settings(&prefix, &params).map(|()| BrainSpec::Random),

@@ -1,12 +1,12 @@
-//! Time of one depth-3 move of minimax and negamax on a 15x15 middle-game
-//! position (8 stones). Not a CI gate; run with
+//! Time of one depth-3 move of minimax, negamax and `alphabeta_basic` on a
+//! 15x15 middle-game position (8 stones), with the positions searched. Not a CI gate; run with
 //! `cargo run --release -p gomoku-brain --example bench_depth3`.
 //!
 //! The same position takes about 22 s a move in Python (JIT on), see #4.
 
 use std::time::Instant;
 
-use gomoku_brain::{MinimaxBrain, NegamaxBrain, SearchSettings};
+use gomoku_brain::{AlphaBetaBasicBrain, MinimaxBrain, NegamaxBrain, SearchSettings};
 use gomoku_core::{Board, Move, Stone};
 
 const OPENING: [(u8, u8); 8] = [
@@ -31,14 +31,26 @@ fn main() {
     }
     let settings = SearchSettings::with_depth(3).expect("3 is a valid depth");
     let runs = 5;
-    for name in ["minimax", "negamax"] {
+    for name in ["minimax", "negamax", "alphabeta_basic"] {
         let mut times = Vec::with_capacity(runs);
         let mut chosen = None;
+        let mut nodes = None;
         for _ in 0..runs {
             let start = Instant::now();
             let mv = match name {
                 "minimax" => MinimaxBrain::new(settings).choose(&board, stone),
-                _ => NegamaxBrain::new(settings).choose(&board, stone),
+                "negamax" => NegamaxBrain::new(settings)
+                    .search(&board, stone)
+                    .map(|outcome| {
+                        nodes = Some(outcome.nodes);
+                        outcome.best_move
+                    }),
+                _ => AlphaBetaBasicBrain::new(settings)
+                    .search(&board, stone)
+                    .map(|outcome| {
+                        nodes = Some(outcome.nodes);
+                        outcome.best_move
+                    }),
             }
             .expect("the board has free cells");
             times.push(start.elapsed().as_secs_f64());
@@ -46,8 +58,9 @@ fn main() {
         }
         times.sort_by(f64::total_cmp);
         let mv = chosen.expect("at least one run");
+        let nodes = nodes.map_or_else(String::new, |n| format!(", {n} nodes"));
         println!(
-            "{name} depth 3: move {} median {:.3} s (min {:.3} s, max {:.3} s, {runs} runs)",
+            "{name} depth 3: move {} median {:.3} s (min {:.3} s, max {:.3} s, {runs} runs{nodes})",
             mv.position(),
             times[runs / 2],
             times[0],

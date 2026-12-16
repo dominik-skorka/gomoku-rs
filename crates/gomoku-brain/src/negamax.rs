@@ -6,7 +6,7 @@
 use gomoku_core::{Board, Move, Player, Stone};
 
 use crate::error::BrainError;
-use crate::search::{SearchSettings, WIN, check_depth, check_side, play};
+use crate::search::{SearchOutcome, SearchSettings, WIN, check_depth, check_side, play};
 use crate::strategies::{Evaluator, MoveGenerator, PatternEvaluator, RadiusGenerator};
 
 /// Negamax: minimax with the score negated at each ply.
@@ -77,13 +77,33 @@ impl<E: Evaluator, G: MoveGenerator> NegamaxBrain<E, G> {
     ///
     /// [`BrainError::NoMove`] when the board is full or `stone` is empty.
     pub fn choose(&self, board: &Board, stone: Stone) -> Result<Move, BrainError> {
-        check_side(board, stone)?;
-        self.negamax(board, self.depth, stone)
-            .1
-            .ok_or(BrainError::NoMove)
+        self.search(board, stone).map(|outcome| outcome.best_move)
     }
 
-    fn negamax(&self, board: &Board, depth: u8, stone: Stone) -> (i64, Option<Move>) {
+    /// The move negamax chooses, with its score and the node count.
+    ///
+    /// # Errors
+    ///
+    /// [`BrainError::NoMove`] when the board is full or `stone` is empty.
+    pub fn search(&self, board: &Board, stone: Stone) -> Result<SearchOutcome, BrainError> {
+        check_side(board, stone)?;
+        let mut nodes = 0;
+        let (score, best_move) = self.negamax(board, self.depth, stone, &mut nodes);
+        let best_move = best_move.ok_or(BrainError::NoMove)?;
+        Ok(SearchOutcome {
+            best_move,
+            score,
+            nodes,
+        })
+    }
+
+    fn negamax(
+        &self,
+        board: &Board,
+        depth: u8,
+        stone: Stone,
+        nodes: &mut u64,
+    ) -> (i64, Option<Move>) {
         let candidates = self.generator.candidates(board, stone);
         if candidates.is_empty() {
             return (0, None);
@@ -92,6 +112,7 @@ impl<E: Evaluator, G: MoveGenerator> NegamaxBrain<E, G> {
         let mut best_move = None;
         let opponent = stone.opponent().unwrap_or(Stone::Empty);
         for mv in candidates {
+            *nodes += 1;
             let (next, winner) = play(board, mv, stone);
             if let Some(winner) = winner {
                 let score = WIN + i64::from(depth);
@@ -100,7 +121,7 @@ impl<E: Evaluator, G: MoveGenerator> NegamaxBrain<E, G> {
             let score = if depth <= 1 {
                 self.evaluator.evaluate(&next, stone)
             } else {
-                -self.negamax(&next, depth - 1, opponent).0
+                -self.negamax(&next, depth - 1, opponent, nodes).0
             };
             if score > best_score {
                 best_score = score;

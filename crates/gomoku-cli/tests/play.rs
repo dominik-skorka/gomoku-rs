@@ -162,6 +162,67 @@ fn cli_games_match_python_and_record_like_python() {
     }
 }
 
+/// `alphabeta_basic` in place of negamax plays the same games, and its
+/// recording names it with negamax's settings.
+#[test]
+fn alphabeta_basic_replays_the_negamax_games() {
+    let games = fixture("brain_games.json");
+    for (index, game) in games["games"].as_array().unwrap().iter().enumerate() {
+        let dir = scratch_dir(&format!("alphabeta-basic-{index}"));
+        let cfg = config(&dir, "[brains.pruned]\ntype = \"alphabeta_basic\"\n");
+        let depth = game["depth"].as_u64().unwrap();
+        let spec = |side: &str| {
+            let brain = game[side].as_str().unwrap();
+            let brain = if brain == "negamax" {
+                "alphabeta_basic"
+            } else {
+                brain
+            };
+            format!("{brain},depth={depth}")
+        };
+        let (black, white) = (spec("black"), spec("white"));
+        let size = game["board_size"].as_u64().unwrap().to_string();
+        let output = play(
+            &dir,
+            &[
+                "--config",
+                cfg.to_str().unwrap(),
+                "--black",
+                &black,
+                "--white",
+                &white,
+                "--board-size",
+                &size,
+                "--record",
+                "--record-dir",
+                "rec",
+            ],
+            "",
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let record: Value =
+            serde_json::from_str(&fs::read_to_string(recording(&dir.join("rec"))).unwrap())
+                .unwrap();
+        let expected: Vec<(u64, u64)> = game["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m[0].as_u64().unwrap(), m[1].as_u64().unwrap()))
+            .collect();
+        assert_eq!(moves_of(&record), expected, "game {index}");
+        assert_eq!(record["result"]["winner"], game["result"]["winner"]);
+        let pruned = usize::from(game["black"] != "negamax");
+        assert_eq!(
+            record["players"][pruned]["provider"],
+            Value::from(format!("alphabeta_basic,depth={depth}"))
+        );
+        assert_eq!(
+            record["players"][pruned]["settings"],
+            serde_json::json!({"depth": depth, "evaluator": "pattern", "move_generator": "radius"})
+        );
+    }
+}
+
 #[test]
 fn output_shows_turns_board_and_win() {
     let dir = scratch_dir("keyboard-win");
@@ -296,7 +357,7 @@ fn player_spec_errors_are_usage_errors() {
     assert_usage_error(
         &["--black", "foo"],
         aliases,
-        "invalid value for '--black': Unknown provider 'foo'. Available: alphabeta, fast, keyboard, mcts, minimax, negamax, random, threat",
+        "invalid value for '--black': Unknown provider 'foo'. Available: alphabeta, alphabeta_basic, fast, keyboard, mcts, minimax, negamax, random, threat",
     );
     assert_usage_error(
         &["--white", "fast,dept=2"],
@@ -322,6 +383,16 @@ fn player_spec_errors_are_usage_errors() {
         &["--black", "minimax,depth"],
         "",
         "Invalid brain 'minimax,depth': expected KEY=VALUE, got 'depth'",
+    );
+    assert_usage_error(
+        &["--black", "alphabeta_basic,depth=11"],
+        "",
+        "--black alphabeta_basic: depth: must be 1-10",
+    );
+    assert_usage_error(
+        &["--black", "alphabeta_basic,time_limit_s=1"],
+        "",
+        "invalid value for '--black': --black alphabeta_basic: unknown setting 'time_limit_s'; valid here: depth, evaluator, move_generator",
     );
     assert_usage_error(
         &["--black", "threat"],
