@@ -260,10 +260,10 @@ At each gate or handoff, report briefly in Polish: issue and PR links, state, ta
 | `crates/gomoku-core/` | Board, rules, win detection, settings, game recordings | `packages/gomoku/` |
 | `crates/gomoku-brain/` | Brains, evaluation, move generation | `packages/gomoku-brain/` |
 | `crates/gomoku-cli/` | Binary `gomoku`: `play`, `playback` | `packages/gomoku-cli/` |
-| `tests/fixtures/parity/` | Golden parity fixtures exported from the Python implementation | none |
+| `tests/fixtures/parity/` | Golden parity fixtures exported from the Python implementation (created in #3) | none |
 | `docs/` | Architecture, parity verification, ADRs (`docs/adr/`) | `docs/` |
 
-Before changes, read `README.md`, `docs/ARCHITECTURE.md`, the relevant ADRs, root `Cargo.toml`, `rust-toolchain.toml` and `.github/workflows/`. For behaviour being ported, read the Python source at the reference commit recorded in `docs/PARITY.md` first; the Python code is the specification unless an issue says otherwise.
+Before changes, read `README.md`, `docs/ARCHITECTURE.md` (created in #5; until then the ADRs), the relevant ADRs, root `Cargo.toml`, `rust-toolchain.toml` and `.github/workflows/`. For behaviour being ported, read the Python source at the reference commit recorded in `docs/PARITY.md` (created in #3; until then the latest `master`) first; the Python code is the specification unless an issue says otherwise.
 
 ### Phases
 
@@ -316,7 +316,7 @@ If CI commands change, follow CI. If the pinned toolchain cannot be installed, r
 |---|---|---|
 | `ci.yml` | PR, push to `main`, manual | `fmt`, `clippy`, `test`, `doc` on Linux |
 
-Required checks: read them from the live ruleset (`gh api repos/{owner}/{repo}/rulesets`) and `.github/workflows/`; verify them for the exact accepted PR head and for the merge commit.
+Required checks: read them from the live ruleset (`gh api repos/{owner}/{repo}/rulesets`) and `.github/workflows/`; verify them for the exact accepted PR head and for the merge commit. If the rulesets and branch protection APIs are unavailable (HTTP 403 on a private repository without GitHub Pro), treat `fmt`, `clippy`, `test` and `doc` from `ci.yml` as required and verify them manually for the PR head and the merge commit; nothing enforces them, so never merge without checking.
 
 ## P4. Review checklist (in addition to section 6)
 
