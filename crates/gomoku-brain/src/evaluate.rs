@@ -106,7 +106,7 @@ impl PatternWeights {
 /// # Examples
 ///
 /// ```
-/// use gomoku_core::{BoardView, Stone};
+/// use gomoku_core::{Board, Stone};
 /// use gomoku_brain::evaluate::{evaluate, PatternWeights};
 ///
 /// let board = Board::new(15).unwrap();

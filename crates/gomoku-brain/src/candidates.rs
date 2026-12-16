@@ -14,7 +14,7 @@ pub const DEFAULT_RADIUS: usize = 2;
 /// # Examples
 ///
 /// ```
-/// use gomoku_core::{BoardView, Move};
+/// use gomoku_core::{Board, Move};
 /// use gomoku_brain::candidates::radius;
 ///
 /// let board = Board::new(15).unwrap();

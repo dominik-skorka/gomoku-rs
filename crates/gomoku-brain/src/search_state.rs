@@ -75,6 +75,11 @@ impl SearchState {
     }
 
     /// The current position as a [`Board`].
+    ///
+    /// # Panics
+    ///
+    /// Never: the size comes from a valid board and every cell is placed
+    /// once.
     #[must_use]
     pub fn to_board(&self) -> Board {
         let mut board = Board::new(self.size).expect("a search state has a valid board size");

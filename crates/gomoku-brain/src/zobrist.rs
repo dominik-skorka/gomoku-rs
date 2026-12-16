@@ -193,13 +193,12 @@ impl TranspositionTable {
     /// (Python's `probe_search`). Counts a probe, and a hit when found.
     pub fn probe_search(&mut self, key: u64) -> Option<Entry> {
         self.probes += 1;
-        let entry = match self.current.get(&key) {
-            Some(entry) => *entry,
-            None => {
-                let entry = self.old.get(&key).copied()?;
-                self.insert(key, entry);
-                entry
-            }
+        let entry = if let Some(entry) = self.current.get(&key) {
+            *entry
+        } else {
+            let entry = self.old.get(&key).copied()?;
+            self.insert(key, entry);
+            entry
         };
         if entry.key == key {
             self.hits += 1;
@@ -362,6 +361,7 @@ mod tests {
 
     // -- TranspositionTable (test_zobrist.py) ------------------------------
 
+    #[allow(clippy::unnecessary_wraps, reason = "stored best moves are optional")]
     fn mv(r: u8, c: u8) -> Option<Move> {
         Some(Move::new(r, c))
     }
