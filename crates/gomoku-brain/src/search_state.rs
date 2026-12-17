@@ -62,6 +62,29 @@ impl SearchState {
         self.zobrist
     }
 
+    /// Passes the turn: flips the side-to-move bit of the hash, nothing
+    /// else (the null move of the `alphabeta` search; Python's
+    /// `state.zobrist ^= SIDE_KEY`). A second call restores the state.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use gomoku_brain::SearchState;
+    /// use gomoku_brain::zobrist::hash_board;
+    /// use gomoku_core::{Board, Stone};
+    ///
+    /// let board = Board::new(9)?;
+    /// let mut state = SearchState::from_board(&board, Stone::Black);
+    /// state.pass_turn();
+    /// assert_eq!(state.zobrist(), hash_board(&board, Stone::White));
+    /// state.pass_turn();
+    /// assert_eq!(state.zobrist(), hash_board(&board, Stone::Black));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn pass_turn(&mut self) {
+        self.zobrist ^= SIDE_KEY;
+    }
+
     /// Moves made and not yet taken back.
     #[must_use]
     pub fn ply(&self) -> usize {
@@ -159,6 +182,24 @@ mod tests {
     }
 
     // test_search_state.py, the parts that apply without bitboards.
+
+    #[test]
+    fn passing_flips_only_the_side_to_move() {
+        let board = Board::new(15)
+            .unwrap()
+            .place_stone(Move::new(7, 7), Stone::Black)
+            .unwrap();
+        let mut s = SearchState::from_board(&board, Stone::White);
+        let before = s.clone();
+        s.pass_turn();
+        assert_eq!(s.zobrist(), zobrist::hash_board(&board, Stone::Black));
+        assert_eq!(
+            (s.cells(), s.ply(), s.stone_count()),
+            (before.cells(), 0, 1)
+        );
+        s.pass_turn();
+        assert_eq!(s, before);
+    }
 
     #[test]
     fn starts_at_ply_zero_without_a_last_move() {
