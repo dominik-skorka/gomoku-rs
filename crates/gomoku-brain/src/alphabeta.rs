@@ -1,0 +1,1067 @@
+//! The `alphabeta` brain: the search core of Python's `AlphaBetaBrain`.
+//!
+//! Port of `gomoku_brain/alphabeta.py` with time limit and VCF/PNS off
+//! (`time_limit_s = 0`, `vcf_depth = 0`, `qs_vcf_depth = 0`): opening
+//! book, then iterative deepening with aspiration windows over a negamax
+//! alpha-beta search with a transposition table, null-move pruning, late
+//! move reductions, futility pruning, threat extensions, killer and history
+//! move ordering, and quiescence at the leaves. With the same settings it
+//! chooses Python's moves (`docs/PARITY.md`).
+//!
+//! The registry, `gomoku.toml` settings and their validation come in #19,
+//! the time limit in #20, VCF and PNS with the `threat` brain.
+
+use std::collections::HashMap;
+
+use gomoku_core::{Board, BoardView, Move, Player, SearchBoard, Stone};
+
+use crate::alphabeta_ordering::{
+    check_win, find_urgent_move, is_four_threat_move, is_three_threat_move, makes_four_threat_move,
+    own_four_moves, split_threats,
+};
+use crate::alphabeta_quiescence::{
+    INFINITY, MAX_QS_DEPTH, MAX_QS_FORCED_PLIES, QuiesceCtx, WIN, quiesce,
+};
+use crate::error::BrainError;
+use crate::opening::{deduplicate_by_symmetry, lookup_opening_book};
+use crate::priors::compute_priors;
+use crate::search::{SearchOutcome, check_depth, check_side};
+use crate::search_state::SearchState;
+use crate::strategies::{
+    Evaluator, EvaluatorName, MoveGenerator, MoveGeneratorName, PatternEvaluator, RadiusGenerator,
+};
+use crate::threat_detect::find_winning_move;
+use crate::zobrist::{Bound, TranspositionTable};
+
+/// Killer moves kept per depth (Python's `_KILLER_SLOTS`).
+const KILLER_SLOTS: usize = 2;
+
+/// Half-width of the aspiration window (Python's `_ASPIRATION_WINDOW`).
+const ASPIRATION_WINDOW: i64 = 50;
+
+/// Scores at least this large (absolute) are wins or losses, searched with
+/// a full window.
+const ASPIRATION_LIMIT: u64 = 90_000;
+
+/// Candidate radius after the early game (Python's `_MIDGAME_RADIUS`).
+pub const MIDGAME_RADIUS: usize = 2;
+
+/// Stone counts up to which candidates are reduced by board symmetry.
+const SYMMETRY_MAX_STONES: usize = 8;
+
+/// Transposition table capacity per generation, as in Python.
+const TT_ENTRIES: usize = 500_000;
+
+/// Settings of the `alphabeta` search core (Python's
+/// `AlphaBetaBrainSettings` without the time limit, VCF, PNS and server
+/// fields), with Python's defaults.
+///
+/// A plain struct for now: Python's range checks come with the registry
+/// (#19). Out-of-range values do not panic; [`AlphaBetaBrain::search`]
+/// rejects a depth outside 1-10.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlphaBetaSettings {
+    /// Deepest iteration in plies (1-10, default 4).
+    pub depth: u8,
+    /// Order deep nodes' threats (fours, blocks, forks) before other moves
+    /// (default true).
+    pub threat_ordering: bool,
+    /// Extra plies allowed along one line for four-threat moves (default 0).
+    pub threat_extensions: u8,
+    /// Null-move pruning (default false).
+    pub null_move_pruning: bool,
+    /// Depth reduction of the null-move search (default 2).
+    pub null_move_reduction: u8,
+    /// Late move reductions (default false).
+    pub lmr: bool,
+    /// Move index from which late moves are reduced (default 3).
+    pub lmr_threshold: usize,
+    /// Smallest depth that reduces late moves after the early game
+    /// (default 3; 2 in the early game).
+    pub lmr_min_depth: u8,
+    /// Candidate radius in the early game (default 1).
+    pub early_game_radius: usize,
+    /// Stone count up to which the game is early (default 6).
+    pub early_game_threshold: usize,
+    /// Branching cap in the early game (default 10).
+    pub early_game_max_candidates: usize,
+    /// [`lmr_threshold`](Self::lmr_threshold) in the early game (default 2).
+    pub early_game_lmr_threshold: usize,
+    /// Futility margin in the early game (default 800).
+    pub early_game_futility_margin: i64,
+    /// Branching cap after the early game (default 20).
+    pub max_candidates: usize,
+    /// Futility margin after the early game (default 1500).
+    pub futility_margin: i64,
+    /// Nodes at least this deep order moves by evaluation, shallower ones
+    /// by pattern priors (default 3).
+    pub eval_ordering_depth: u8,
+    /// Static evaluation (default `pattern`).
+    pub evaluator: EvaluatorName,
+    /// Candidate moves (default `radius`), made at the early and the
+    /// midgame radius.
+    pub move_generator: MoveGeneratorName,
+}
+
+impl Default for AlphaBetaSettings {
+    fn default() -> Self {
+        Self {
+            depth: 4,
+            threat_ordering: true,
+            threat_extensions: 0,
+            null_move_pruning: false,
+            null_move_reduction: 2,
+            lmr: false,
+            lmr_threshold: 3,
+            lmr_min_depth: 3,
+            early_game_radius: 1,
+            early_game_threshold: 6,
+            early_game_max_candidates: 10,
+            early_game_lmr_threshold: 2,
+            early_game_futility_margin: 800,
+            max_candidates: 20,
+            futility_margin: 1500,
+            eval_ordering_depth: 3,
+            evaluator: EvaluatorName::default(),
+            move_generator: MoveGeneratorName::default(),
+        }
+    }
+}
+
+/// Alpha-beta search with Python's `alphabeta` enhancements.
+///
+/// `E` scores positions; `midgame` and `early` generate the candidates
+/// after and during the early game (Python makes its generator at radius
+/// 2 and at `early_game_radius`).
+///
+/// # Examples
+///
+/// ```
+/// use gomoku_brain::{AlphaBetaBrain, AlphaBetaSettings};
+/// use gomoku_core::{Board, Move, Stone};
+///
+/// let brain = AlphaBetaBrain::new(AlphaBetaSettings { depth: 2, ..AlphaBetaSettings::default() });
+/// let board = Board::new(15)?.place_stone(Move::new(7, 7), Stone::Black)?;
+/// // The opening book answers the centre diagonally.
+/// assert_eq!(brain.choose(&board, Stone::White)?, Move::new(6, 6));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Debug, Clone)]
+pub struct AlphaBetaBrain<E = PatternEvaluator, G = RadiusGenerator> {
+    settings: AlphaBetaSettings,
+    evaluator: E,
+    midgame: G,
+    early: G,
+}
+
+impl AlphaBetaBrain {
+    /// A brain with the strategies `settings` names.
+    #[must_use]
+    pub fn new(settings: AlphaBetaSettings) -> Self {
+        let generator = |radius| match settings.move_generator {
+            MoveGeneratorName::Radius => RadiusGenerator::new(radius),
+        };
+        Self {
+            settings,
+            evaluator: settings.evaluator.evaluator(),
+            midgame: generator(MIDGAME_RADIUS),
+            early: generator(settings.early_game_radius),
+        }
+    }
+}
+
+impl Default for AlphaBetaBrain {
+    fn default() -> Self {
+        Self::new(AlphaBetaSettings::default())
+    }
+}
+
+impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
+    /// A brain with any evaluator and move generators; the strategy names
+    /// in `settings` are not used.
+    ///
+    /// # Errors
+    ///
+    /// [`BrainError::InvalidSetting`] when `settings.depth` is outside 1-10.
+    pub fn with_strategies(
+        settings: AlphaBetaSettings,
+        evaluator: E,
+        midgame: G,
+        early: G,
+    ) -> Result<Self, BrainError> {
+        check_depth(settings.depth)?;
+        Ok(Self {
+            settings,
+            evaluator,
+            midgame,
+            early,
+        })
+    }
+
+    /// The settings in use.
+    #[must_use]
+    pub fn settings(&self) -> &AlphaBetaSettings {
+        &self.settings
+    }
+
+    /// The evaluator.
+    #[must_use]
+    pub fn evaluator(&self) -> &E {
+        &self.evaluator
+    }
+
+    /// The move chosen for `stone` on `board`.
+    ///
+    /// # Errors
+    ///
+    /// [`BrainError::NoMove`] when the board is full or `stone` is empty;
+    /// [`BrainError::InvalidSetting`] when the depth is outside 1-10.
+    ///
+    /// # Panics
+    ///
+    /// When a move generator breaks its contract by returning a cell that
+    /// is occupied or off the board.
+    pub fn choose(&self, board: &Board, stone: Stone) -> Result<Move, BrainError> {
+        self.search(board, stone).map(|outcome| outcome.best_move)
+    }
+
+    /// The move chosen, with the score of the last iteration and the
+    /// search nodes (Python's `node_count`: calls of the alpha-beta search,
+    /// root included, quiescence excluded). A book move has score and
+    /// nodes 0.
+    ///
+    /// # Errors
+    ///
+    /// [`BrainError::NoMove`] when the board is full or `stone` is empty;
+    /// [`BrainError::InvalidSetting`] when the depth is outside 1-10.
+    ///
+    /// # Panics
+    ///
+    /// When a move generator breaks its contract by returning a cell that
+    /// is occupied or off the board.
+    pub fn search(&self, board: &Board, stone: Stone) -> Result<SearchOutcome, BrainError> {
+        check_depth(self.settings.depth)?;
+        check_side(board, stone)?;
+        if let Some(best_move) = lookup_opening_book(board) {
+            return Ok(SearchOutcome {
+                best_move,
+                score: 0,
+                nodes: 0,
+            });
+        }
+        let mut search = Search::new(self, board, stone);
+        let (best_move, score) = search.iterate(stone);
+        debug_assert!(
+            search.state == SearchState::from_board(board, stone),
+            "the search restores its board and hash"
+        );
+        let best_move = best_move
+            .or_else(|| emergency_move(board, stone))
+            .ok_or(BrainError::NoMove)?;
+        Ok(SearchOutcome {
+            best_move,
+            score,
+            nodes: search.nodes,
+        })
+    }
+
+    /// The candidates of a node, reduced by symmetry on a sparse board
+    /// (Python's `_generate_candidates`).
+    fn candidates(&self, state: &SearchState, stone: Stone, is_early: bool) -> Vec<Move> {
+        let generator = if is_early { &self.early } else { &self.midgame };
+        let candidates = generator.candidates(state, stone);
+        if !candidates.is_empty() && state.stone_count() <= SYMMETRY_MAX_STONES {
+            deduplicate_by_symmetry(state, &candidates)
+        } else {
+            candidates
+        }
+    }
+}
+
+impl<E: Evaluator, G: MoveGenerator> Player for AlphaBetaBrain<E, G> {
+    fn name(&self) -> &'static str {
+        "alphabeta"
+    }
+
+    /// # Panics
+    ///
+    /// When the board is full, `stone` is empty or the depth is invalid:
+    /// [`Player::get_move`] is only called with a free cell and a side to
+    /// move, on a brain built with valid settings.
+    fn get_move(&mut self, board: &Board, stone: Stone) -> Move {
+        match self.choose(board, stone) {
+            Ok(mv) => mv,
+            Err(err) => panic!("alphabeta called outside its contract: {err}"),
+        }
+    }
+}
+
+/// The move when no iteration found one (Python's `_emergency_move`): an
+/// immediate win, else the block of the opponent's, else the free cell
+/// nearest the centre (the first in row-major order on ties).
+fn emergency_move(board: &Board, stone: Stone) -> Option<Move> {
+    let opponent = stone.opponent()?;
+    find_winning_move(board, stone)
+        .or_else(|| find_winning_move(board, opponent))
+        .or_else(|| {
+            let centre = i64::try_from(board.size() / 2).unwrap_or(0);
+            let size = u8::try_from(board.size()).unwrap_or(u8::MAX);
+            (0..size)
+                .flat_map(|r| (0..size).map(move |c| Move::new(r, c)))
+                .filter(|&mv| board.is_valid_move(mv))
+                .min_by_key(|mv| {
+                    let (dr, dc) = (i64::from(mv.row) - centre, i64::from(mv.col) - centre);
+                    dr * dr + dc * dc
+                })
+        })
+}
+
+/// History heuristic: `(stone, row, col)` to accumulated cut-off depths².
+type History = HashMap<(Stone, u8, u8), i64>;
+
+/// One move's search: the board, tables and counters Python keeps per
+/// `_iterative_search`.
+struct Search<'b, E: Evaluator, G> {
+    brain: &'b AlphaBetaBrain<E, G>,
+    state: SearchState,
+    tt: TranspositionTable,
+    /// Quiescence context; its evaluation cache is the search's.
+    qs: QuiesceCtx<'b, E>,
+    history: History,
+    /// Killer moves by remaining depth, most recent first; reset per
+    /// iteration.
+    killers: HashMap<i32, Vec<Move>>,
+    nodes: u64,
+}
+
+impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
+    fn new(brain: &'b AlphaBetaBrain<E, G>, board: &Board, stone: Stone) -> Self {
+        Self {
+            brain,
+            state: SearchState::from_board(board, stone),
+            tt: TranspositionTable::new(TT_ENTRIES),
+            qs: QuiesceCtx::new(&brain.evaluator),
+            history: History::new(),
+            killers: HashMap::new(),
+            nodes: 0,
+        }
+    }
+
+    /// Iterative deepening with aspiration windows: the best move of the
+    /// last iteration that found one, and the last score.
+    fn iterate(&mut self, stone: Stone) -> (Option<Move>, i64) {
+        let ext = self.brain.settings.threat_extensions;
+        let mut best_move = None;
+        let mut prev_score: Option<i64> = None;
+        for depth in 1..=i32::from(self.brain.settings.depth) {
+            self.killers.clear();
+            let (score, mv) = match prev_score {
+                Some(prev) if prev.unsigned_abs() < ASPIRATION_LIMIT => {
+                    let (a, b) = (prev - ASPIRATION_WINDOW, prev + ASPIRATION_WINDOW);
+                    let narrow = self.alphabeta(depth, a, b, stone, ext, true);
+                    if narrow.0 <= a || narrow.0 >= b {
+                        self.alphabeta(depth, -INFINITY, INFINITY, stone, ext, true)
+                    } else {
+                        narrow
+                    }
+                }
+                _ => self.alphabeta(depth, -INFINITY, INFINITY, stone, ext, true),
+            };
+            prev_score = Some(score);
+            if mv.is_some() {
+                best_move = mv;
+            }
+            if score >= WIN {
+                break;
+            }
+        }
+        (best_move, prev_score.unwrap_or(0))
+    }
+
+    fn play(&mut self, mv: Move, stone: Stone) {
+        self.state
+            .make(mv, stone)
+            .expect("the move generator returns empty cells on the board");
+    }
+
+    fn take_back(&mut self) {
+        let undone = self.state.unmake();
+        debug_assert!(undone.is_some(), "every take-back follows a play");
+    }
+
+    /// Static evaluation of the current position for `stone` to move,
+    /// cached by hash.
+    fn cached_eval(&mut self, stone: Stone) -> i64 {
+        let evaluator = &self.brain.evaluator;
+        let state = &self.state;
+        *self
+            .qs
+            .eval_cache
+            .entry(state.zobrist())
+            .or_insert_with(|| evaluator.evaluate(state, stone))
+    }
+
+    fn quiesce(&mut self, alpha: i64, beta: i64, stone: Stone) -> i64 {
+        quiesce(
+            &mut self.state,
+            alpha,
+            beta,
+            stone,
+            &mut self.qs,
+            MAX_QS_DEPTH,
+            MAX_QS_FORCED_PLIES,
+        )
+    }
+
+    /// Python's `_alphabeta`: the score of the position for `stone` to move
+    /// and its best move. Bounds below `-INFINITY` are read as `-INFINITY`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one function, like Python's, keeps the port reviewable side by side"
+    )]
+    fn alphabeta(
+        &mut self,
+        depth: i32,
+        alpha: i64,
+        beta: i64,
+        stone: Stone,
+        ext_left: u8,
+        allow_null: bool,
+    ) -> (i64, Option<Move>) {
+        self.nodes += 1;
+        let settings = self.brain.settings;
+        let (mut alpha, mut beta) = (alpha.max(-INFINITY), beta.max(-INFINITY));
+        let Some(opponent) = stone.opponent() else {
+            return (0, None);
+        };
+        let zh = self.state.zobrist();
+
+        // Transposition table: a different allowance of extensions can
+        // change even the direction of a cutoff.
+        let alpha_orig = alpha;
+        let entry = self.tt.probe_search(zh);
+        let tt_move = entry.and_then(|e| e.best_move);
+        if let Some(e) = entry
+            && i32::from(e.depth) >= depth
+            && e.ext_left == ext_left
+        {
+            match e.bound {
+                Bound::Exact => return (e.score, e.best_move),
+                Bound::Lower => alpha = alpha.max(e.score),
+                Bound::Upper => beta = beta.min(e.score),
+            }
+            if alpha >= beta {
+                return (e.score, e.best_move);
+            }
+        }
+
+        // Null move: pass, and prune if a reduced search still fails high.
+        if settings.null_move_pruning
+            && allow_null
+            && depth >= 3
+            && alpha.checked_add(1) == Some(beta)
+            && self.state.stone_count() >= 4
+            && self.cached_eval(stone) >= beta
+        {
+            let null_depth = (depth - 1 - i32::from(settings.null_move_reduction)).max(0);
+            self.state.pass_turn();
+            let null_score = if null_depth <= 0 {
+                -self.quiesce(-beta, -beta + 1, opponent)
+            } else {
+                -self
+                    .alphabeta(null_depth, -beta, -beta + 1, opponent, ext_left, false)
+                    .0
+            };
+            self.state.pass_turn();
+            if null_score >= beta {
+                return (beta, None);
+            }
+        }
+
+        let is_early = self.state.stone_count() <= settings.early_game_threshold;
+        let mut candidates = self.brain.candidates(&self.state, stone, is_early);
+        if candidates.is_empty() {
+            return (0, None);
+        }
+        let (futility_margin, lmr_threshold, lmr_min_depth, cap) = if is_early {
+            (
+                settings.early_game_futility_margin,
+                settings.early_game_lmr_threshold,
+                2,
+                settings.early_game_max_candidates,
+            )
+        } else {
+            (
+                settings.futility_margin,
+                settings.lmr_threshold,
+                i32::from(settings.lmr_min_depth),
+                settings.max_candidates,
+            )
+        };
+
+        // An instant win is played, a forced block searched first.
+        let mut fours = Vec::new();
+        if let Some(urgent) = find_urgent_move(&self.state, &candidates, stone) {
+            self.play(urgent, stone);
+            let is_win = check_win(&self.state, urgent);
+            self.take_back();
+            if is_win {
+                return (WIN + i64::from(depth), Some(urgent));
+            }
+            candidates.retain(|&mv| mv != urgent);
+            candidates.insert(0, urgent);
+        } else if depth >= i32::from(settings.eval_ordering_depth) {
+            candidates = self.order_moves(&candidates, stone, depth, tt_move);
+        } else {
+            fours = own_four_moves(&self.state, &candidates, stone);
+            candidates = self.prior_order(&candidates, stone, depth, tt_move, &fours);
+        }
+
+        // Branching cap; at prior-ordered nodes the mover's fours survive.
+        cap_candidates(&mut candidates, cap, &fours);
+
+        let mut best_score = -INFINITY;
+        let mut best_move = None;
+        let mut futility_eval = None;
+        for (i, &mv) in candidates.iter().enumerate() {
+            // Futility at the frontier; forcing moves are never skipped.
+            let mut four_threat = None;
+            if depth == 2 && i > 0 {
+                let eval = match futility_eval {
+                    Some(eval) => eval,
+                    None => *futility_eval.insert(self.cached_eval(stone)),
+                };
+                if eval.saturating_add(futility_margin) <= alpha {
+                    let four = is_four_threat_move(&self.state, mv, stone);
+                    four_threat = Some(four);
+                    if !(four
+                        || makes_four_threat_move(&self.state, mv, stone)
+                        || is_three_threat_move(&self.state, mv, stone))
+                    {
+                        continue;
+                    }
+                }
+            }
+
+            self.play(mv, stone);
+            if check_win(&self.state, mv) {
+                self.take_back();
+                let score = WIN + i64::from(depth);
+                self.tt
+                    .store(zh, tt_depth(depth), score, Bound::Exact, Some(mv), ext_left);
+                return (score, Some(mv));
+            }
+
+            // Threat extension: a four-threat move keeps the depth.
+            let mut child_depth = depth - 1;
+            let mut child_ext = ext_left;
+            let mut is_threat = false;
+            if (ext_left > 0 || settings.lmr) && depth >= 2 {
+                is_threat =
+                    four_threat.unwrap_or_else(|| is_four_threat_move(&self.state, mv, stone));
+                if is_threat && ext_left > 0 {
+                    child_depth = depth;
+                    child_ext = ext_left - 1;
+                }
+            }
+            let is_tactical = is_threat
+                || tt_move == Some(mv)
+                || self.killers.get(&depth).is_some_and(|k| k.contains(&mv));
+
+            let score = if depth <= 1 {
+                -self.quiesce(-beta, -alpha, opponent)
+            } else if i == 0 {
+                -self
+                    .alphabeta(child_depth, -beta, -alpha, opponent, child_ext, true)
+                    .0
+            } else {
+                // Late move reduction, then a zero-window scout (PVS).
+                let reduced =
+                    settings.lmr && depth >= lmr_min_depth && i >= lmr_threshold && !is_tactical;
+                let scout_depth = if reduced {
+                    (child_depth - 1).max(1)
+                } else {
+                    child_depth
+                };
+                let mut score = -self
+                    .alphabeta(scout_depth, -alpha - 1, -alpha, opponent, child_ext, true)
+                    .0;
+                if reduced && score > alpha {
+                    score = -self
+                        .alphabeta(child_depth, -alpha - 1, -alpha, opponent, child_ext, true)
+                        .0;
+                }
+                if alpha < score && score < beta {
+                    score = -self
+                        .alphabeta(child_depth, -beta, -score, opponent, child_ext, true)
+                        .0;
+                }
+                score
+            };
+            self.take_back();
+
+            if score > best_score {
+                best_score = score;
+                best_move = Some(mv);
+            }
+            alpha = alpha.max(score);
+            if alpha >= beta {
+                self.record_killer(depth, mv);
+                *self.history.entry((stone, mv.row, mv.col)).or_insert(0) +=
+                    i64::from(depth) * i64::from(depth);
+                break;
+            }
+        }
+
+        let bound = if best_score <= alpha_orig {
+            Bound::Upper
+        } else if best_score >= beta {
+            Bound::Lower
+        } else {
+            Bound::Exact
+        };
+        self.tt
+            .store(zh, tt_depth(depth), best_score, bound, best_move, ext_left);
+        (best_score, best_move)
+    }
+
+    /// Stores `mv` as a killer at `depth`: most recent first, no
+    /// duplicates, [`KILLER_SLOTS`] at most (Python's `_record_killer`).
+    fn record_killer(&mut self, depth: i32, mv: Move) {
+        let slots = self.killers.entry(depth).or_default();
+        if slots.contains(&mv) {
+            return;
+        }
+        slots.insert(0, mv);
+        slots.truncate(KILLER_SLOTS);
+    }
+
+    /// The TT move and the killers at `depth` that are candidates, in that
+    /// order and without repeats, and the other candidates in their order.
+    fn promote(
+        &self,
+        candidates: &[Move],
+        depth: i32,
+        tt_move: Option<Move>,
+    ) -> (Vec<Move>, Vec<Move>) {
+        let killers = self.killers.get(&depth).map_or(&[][..], Vec::as_slice);
+        let mut promoted = Vec::new();
+        for &mv in tt_move.iter().chain(killers) {
+            if candidates.contains(&mv) && !promoted.contains(&mv) {
+                promoted.push(mv);
+            }
+        }
+        let rest = candidates
+            .iter()
+            .copied()
+            .filter(|mv| !promoted.contains(mv))
+            .collect();
+        (promoted, rest)
+    }
+
+    /// Shallow-node ordering (Python's `_prior_order`): TT move and
+    /// killers, then the mover's `fours`, then the rest by descending
+    /// pattern prior; ties keep candidate order.
+    fn prior_order(
+        &self,
+        candidates: &[Move],
+        stone: Stone,
+        depth: i32,
+        tt_move: Option<Move>,
+        fours: &[Move],
+    ) -> Vec<Move> {
+        let (mut promoted, rest) = self.promote(candidates, depth, tt_move);
+        if rest.is_empty() {
+            return promoted;
+        }
+        let prior = compute_priors(&self.state, &rest, stone);
+        let mut order: Vec<usize> = (0..rest.len()).collect();
+        order.sort_by(|&i, &j| {
+            let not_four = |k: usize| !fours.contains(&rest[k]);
+            not_four(i)
+                .cmp(&not_four(j))
+                .then_with(|| prior[j].total_cmp(&prior[i]))
+        });
+        promoted.extend(order.into_iter().map(|k| rest[k]));
+        promoted
+    }
+
+    /// Deep-node ordering (Python's `_order_moves`): TT move and killers,
+    /// then threats, then the rest, each tier by descending evaluation
+    /// plus history; ties keep candidate order.
+    fn order_moves(
+        &mut self,
+        candidates: &[Move],
+        stone: Stone,
+        depth: i32,
+        tt_move: Option<Move>,
+    ) -> Vec<Move> {
+        let (mut promoted, rest) = self.promote(candidates, depth, tt_move);
+        let (threats, quiet) = if self.brain.settings.threat_ordering {
+            split_threats(&self.state, &rest, stone, true)
+        } else {
+            (Vec::new(), rest)
+        };
+        for tier in [threats, quiet] {
+            let mut scored: Vec<(i64, Move)> = tier
+                .into_iter()
+                .map(|mv| (self.score_move(mv, stone), mv))
+                .collect();
+            scored.sort_by_key(|&(score, _)| std::cmp::Reverse(score));
+            promoted.extend(scored.into_iter().map(|(_, mv)| mv));
+        }
+        promoted
+    }
+
+    /// The mover's evaluation after `mv` plus its history score. The cache
+    /// holds the evaluation for the side to move in the cached position,
+    /// here the opponent, so it is negated.
+    fn score_move(&mut self, mv: Move, stone: Stone) -> i64 {
+        let opponent = stone.opponent().unwrap_or(Stone::Empty);
+        self.play(mv, stone);
+        let score = -self.cached_eval(opponent);
+        self.take_back();
+        score
+            + self
+                .history
+                .get(&(stone, mv.row, mv.col))
+                .copied()
+                .unwrap_or(0)
+    }
+}
+
+/// Keeps the first `cap` candidates and any of `fours` after them
+/// (Python's branching cap).
+fn cap_candidates(candidates: &mut Vec<Move>, cap: usize, fours: &[Move]) {
+    if candidates.len() > cap {
+        let late_fours: Vec<Move> = candidates[cap..]
+            .iter()
+            .copied()
+            .filter(|mv| fours.contains(mv))
+            .collect();
+        candidates.truncate(cap);
+        candidates.extend(late_fours);
+    }
+}
+
+/// A remaining depth as stored in the transposition table.
+fn tt_depth(depth: i32) -> u8 {
+    u8::try_from(depth.max(0)).unwrap_or(u8::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use gomoku_core::Board;
+
+    use super::*;
+    use crate::zobrist::hash_board;
+
+    const X: Stone = Stone::Black;
+    const O: Stone = Stone::White;
+
+    fn board(stones: &[(u8, u8, Stone)]) -> Board {
+        stones
+            .iter()
+            .fold(Board::new(15).expect("valid size"), |b, &(r, c, s)| {
+                b.place_stone(Move::new(r, c), s).expect("empty cell")
+            })
+    }
+
+    fn settings(depth: u8) -> AlphaBetaSettings {
+        AlphaBetaSettings {
+            depth,
+            ..AlphaBetaSettings::default()
+        }
+    }
+
+    #[test]
+    fn defaults_are_pythons() {
+        let s = AlphaBetaSettings::default();
+        assert_eq!(s.depth, 4);
+        assert!(s.threat_ordering && !s.null_move_pruning && !s.lmr);
+        assert_eq!((s.threat_extensions, s.null_move_reduction), (0, 2));
+        assert_eq!((s.lmr_threshold, s.lmr_min_depth), (3, 3));
+        assert_eq!((s.early_game_radius, s.early_game_threshold), (1, 6));
+        assert_eq!(
+            (s.early_game_max_candidates, s.early_game_lmr_threshold),
+            (10, 2)
+        );
+        assert_eq!(
+            (s.early_game_futility_margin, s.futility_margin),
+            (800, 1500)
+        );
+        assert_eq!((s.max_candidates, s.eval_ordering_depth), (20, 3));
+    }
+
+    #[test]
+    fn the_opening_book_answers_without_searching() {
+        let brain = AlphaBetaBrain::new(settings(4));
+        let b = board(&[(7, 7, X), (6, 6, O)]);
+        let outcome = brain.search(&b, X).unwrap();
+        assert_eq!(outcome.best_move, Move::new(8, 8));
+        assert_eq!(outcome.nodes, 0);
+    }
+
+    #[test]
+    fn an_instant_win_at_the_root_is_played_at_once() {
+        // Black has four in a row open at both ends; White has a four too.
+        let b = board(&[
+            (3, 3, X),
+            (3, 4, X),
+            (3, 5, X),
+            (3, 6, X),
+            (10, 3, O),
+            (10, 4, O),
+            (10, 5, O),
+            (10, 6, O),
+            (0, 0, O),
+        ]);
+        let brain = AlphaBetaBrain::new(settings(4));
+        let outcome = brain.search(&b, X).unwrap();
+        // The first winning candidate in generator order: (3, 2) before (3, 7).
+        assert_eq!(outcome.best_move, Move::new(3, 2));
+        assert_eq!(outcome.score, WIN + 1);
+        assert_eq!(outcome.nodes, 1, "the depth-1 root returns, the loop stops");
+    }
+
+    #[test]
+    fn a_forced_block_is_chosen() {
+        // White threatens five at (5, 9) only; Black has nothing.
+        let b = board(&[
+            (5, 5, O),
+            (5, 6, O),
+            (5, 7, O),
+            (5, 8, O),
+            (5, 4, X),
+            (9, 9, X),
+            (11, 2, X),
+        ]);
+        for depth in 1..=3 {
+            let brain = AlphaBetaBrain::new(settings(depth));
+            assert_eq!(
+                brain.choose(&b, X).unwrap(),
+                Move::new(5, 9),
+                "depth {depth}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_depth_and_side_are_errors() {
+        let b = board(&[(7, 7, X), (7, 8, O), (9, 9, X), (2, 2, O), (12, 12, X)]);
+        assert!(matches!(
+            AlphaBetaBrain::new(settings(0)).choose(&b, O),
+            Err(BrainError::InvalidSetting { .. })
+        ));
+        assert!(matches!(
+            AlphaBetaBrain::new(settings(11)).choose(&b, O),
+            Err(BrainError::InvalidSetting { .. })
+        ));
+        assert_eq!(
+            AlphaBetaBrain::new(settings(2)).choose(&b, Stone::Empty),
+            Err(BrainError::NoMove)
+        );
+        assert!(
+            AlphaBetaBrain::with_strategies(
+                settings(0),
+                PatternEvaluator::pattern(),
+                RadiusGenerator::new(2),
+                RadiusGenerator::new(1)
+            )
+            .is_err()
+        );
+    }
+
+    fn search_on<'b>(
+        brain: &'b AlphaBetaBrain,
+        b: &Board,
+        stone: Stone,
+    ) -> Search<'b, PatternEvaluator, RadiusGenerator> {
+        Search::new(brain, b, stone)
+    }
+
+    #[test]
+    fn killers_keep_two_most_recent_first_without_repeats() {
+        let brain = AlphaBetaBrain::default();
+        let b = board(&[(7, 7, X)]);
+        let mut s = search_on(&brain, &b, O);
+        let (first, second, third) = (Move::new(1, 1), Move::new(2, 2), Move::new(3, 3));
+        s.record_killer(3, first);
+        s.record_killer(3, second);
+        s.record_killer(3, second);
+        assert_eq!(s.killers[&3], [second, first]);
+        s.record_killer(3, third);
+        assert_eq!(s.killers[&3], [third, second]);
+        s.record_killer(2, first);
+        assert_eq!(s.killers[&2], [first]);
+    }
+
+    #[test]
+    fn promotion_puts_tt_move_then_killers_first() {
+        let brain = AlphaBetaBrain::default();
+        let b = board(&[(7, 7, X)]);
+        let mut s = search_on(&brain, &b, O);
+        let moves: Vec<Move> = (0..5).map(|c| Move::new(6, c + 5)).collect();
+        s.record_killer(2, moves[3]);
+        s.record_killer(2, Move::new(0, 0)); // not a candidate
+        s.record_killer(2, moves[1]);
+        let (promoted, rest) = s.promote(&moves, 2, Some(moves[1]));
+        // Killers are [moves[1], (0,0)] after the third record; moves[3] fell out.
+        assert_eq!(promoted, [moves[1]]);
+        assert_eq!(rest, [moves[0], moves[2], moves[3], moves[4]]);
+    }
+
+    #[test]
+    fn a_cutoff_records_a_killer_and_history() {
+        // A zero window far below any score fails high on the first move.
+        let b = board(&[
+            (7, 7, X),
+            (7, 8, O),
+            (8, 8, X),
+            (6, 6, O),
+            (8, 7, X),
+            (9, 9, O),
+            (6, 8, X),
+            (8, 6, O),
+        ]);
+        let brain = AlphaBetaBrain::new(settings(3));
+        let mut s = search_on(&brain, &b, X);
+        let before = s.state.clone();
+        let (score, mv) = s.alphabeta(2, -90_000, -89_999, X, 0, true);
+        assert!(score >= -89_999);
+        let mv = mv.expect("a move");
+        assert_eq!(s.killers[&2], [mv]);
+        assert_eq!(s.history[&(X, mv.row, mv.col)], 4);
+        assert_eq!(s.state, before, "the search restores its board");
+    }
+
+    #[test]
+    fn the_null_move_restores_the_hash() {
+        let b = board(&[
+            (7, 7, X),
+            (7, 8, O),
+            (8, 8, X),
+            (6, 6, O),
+            (8, 7, X),
+            (9, 9, O),
+            (6, 8, X),
+            (8, 6, O),
+        ]);
+        let brain = AlphaBetaBrain::new(AlphaBetaSettings {
+            null_move_pruning: true,
+            ..settings(4)
+        });
+        let mut s = search_on(&brain, &b, X);
+        let hash = s.state.zobrist();
+        assert_eq!(hash, hash_board(&b, X));
+        // A zero window far below the evaluation passes and prunes.
+        let (score, mv) = s.alphabeta(3, -50_001, -50_000, X, 0, true);
+        assert_eq!((score, mv), (-50_000, None), "null move cut-off");
+        assert_eq!(s.state.zobrist(), hash);
+        assert_eq!(s.state.ply(), 0);
+        // Without null moves the same window searches a move.
+        let mut s = search_on(&brain, &b, X);
+        assert!(s.alphabeta(3, -50_001, -50_000, X, 0, false).1.is_some());
+    }
+
+    #[test]
+    fn a_tt_entry_counts_only_for_the_same_extension_allowance() {
+        let b = board(&[(7, 7, X), (7, 8, O), (8, 8, X), (6, 6, O), (9, 9, X)]);
+        let brain = AlphaBetaBrain::new(settings(3));
+        let fake = Move::new(0, 0);
+        let mut s = search_on(&brain, &b, O);
+        let zh = s.state.zobrist();
+        // An exact entry deep enough to answer, searched with 1 extension left.
+        s.tt.store(zh, 9, 12_345, Bound::Exact, Some(fake), 1);
+        assert_eq!(
+            s.alphabeta(3, -INFINITY, INFINITY, O, 1, true),
+            (12_345, Some(fake)),
+            "the same allowance uses the entry"
+        );
+        assert_eq!(s.nodes, 1);
+        let (score, mv) = s.alphabeta(3, -INFINITY, INFINITY, O, 0, true);
+        assert_ne!(score, 12_345, "another allowance searches");
+        assert_ne!(mv, Some(fake));
+        assert!(s.nodes > 2);
+    }
+
+    #[test]
+    fn the_cap_keeps_the_movers_fours() {
+        // Black's split three on row 7 makes fours at (7, 4) and (7, 8)..;
+        // a cap of 1 still searches every four after the first move.
+        let b = board(&[
+            (7, 5, X),
+            (7, 6, X),
+            (7, 7, X),
+            (2, 2, O),
+            (12, 12, O),
+            (2, 12, O),
+            (12, 2, O),
+        ]);
+        let brain = AlphaBetaBrain::new(AlphaBetaSettings {
+            max_candidates: 1,
+            eval_ordering_depth: 5,
+            ..settings(1)
+        });
+        let s = search_on(&brain, &b, X);
+        let state = s.state.clone();
+        let candidates = brain.candidates(&state, X, false);
+        let fours = own_four_moves(&state, &candidates, X);
+        assert!(fours.len() >= 2, "fours {fours:?}");
+        let mut ordered = s.prior_order(&candidates, X, 1, None, &fours);
+        let n = fours.len();
+        let mut head = ordered[..n].to_vec();
+        head.sort_unstable();
+        assert_eq!(head, fours, "fours first");
+        // The cap of 1 keeps the first move and every later four.
+        let first = ordered[0];
+        ordered.swap(0, n); // a quiet move first, fours behind the cap
+        let quiet = ordered[0];
+        cap_candidates(&mut ordered, 1, &fours);
+        assert_eq!(ordered[0], quiet);
+        let mut kept = ordered[1..].to_vec();
+        kept.sort_unstable();
+        assert_eq!(kept, fours, "first four was {first:?}");
+        // Without fours the cap cuts to one move.
+        let mut plain = candidates.clone();
+        cap_candidates(&mut plain, 1, &[]);
+        assert_eq!(plain, [candidates[0]]);
+    }
+
+    #[test]
+    fn extreme_windows_do_not_overflow() {
+        let b = board(&[(7, 7, X), (7, 8, O), (8, 8, X), (6, 6, O), (9, 9, X)]);
+        let brain = AlphaBetaBrain::new(AlphaBetaSettings {
+            lmr: true,
+            null_move_pruning: true,
+            threat_extensions: 2,
+            ..settings(3)
+        });
+        let mut s = search_on(&brain, &b, O);
+        for (a, z) in [
+            (i64::MIN, i64::MIN),
+            (i64::MAX, i64::MAX),
+            (i64::MIN, i64::MAX),
+        ] {
+            let _ = s.alphabeta(3, a, z, O, 2, true);
+            assert_eq!(s.state.ply(), 0);
+        }
+    }
+
+    #[test]
+    fn a_second_search_chooses_the_same_move() {
+        let b = board(&[(7, 7, X), (7, 8, O), (8, 8, X), (6, 6, O), (9, 9, X)]);
+        let brain = AlphaBetaBrain::new(settings(3));
+        assert_eq!(brain.search(&b, O), brain.search(&b, O));
+    }
+
+    #[test]
+    fn the_emergency_move_prefers_wins_blocks_then_the_centre() {
+        let b = board(&[(0, 0, X), (0, 1, X), (0, 2, X), (0, 3, X)]);
+        assert_eq!(emergency_move(&b, X), Some(Move::new(0, 4)));
+        assert_eq!(emergency_move(&b, O), Some(Move::new(0, 4)));
+        let b = board(&[(7, 7, X)]);
+        assert_eq!(emergency_move(&b, O), Some(Move::new(6, 7)));
+        assert_eq!(emergency_move(&b, Stone::Empty), None);
+    }
+}

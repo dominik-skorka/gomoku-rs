@@ -12,6 +12,9 @@
 //!   the strategy traits,
 //! - [`AlphaBetaBasicBrain`] (`alphabeta_basic`, Rust only): negamax with
 //!   plain alpha-beta pruning, same moves as [`NegamaxBrain`],
+//! - [`AlphaBetaBrain`] (`alphabeta`): the search core of Python's
+//!   alpha-beta brain (book, iterative deepening, TT, null move, LMR,
+//!   futility, extensions, quiescence) with [`AlphaBetaSettings`],
 //! - [`SearchOutcome`]: move, score and node count of one search,
 //! - [`SearchState`], [`zobrist`]: the make/unmake search board with its
 //!   Zobrist hash, and the transposition table (for `alphabeta`, ADR 0006),
@@ -27,6 +30,7 @@
 //! Python, and `alphabeta_basic` the same moves as negamax (see
 //! `docs/PARITY.md`).
 
+mod alphabeta;
 mod alphabeta_basic;
 pub mod alphabeta_ordering;
 pub mod alphabeta_quiescence;
@@ -47,6 +51,7 @@ mod strategies;
 pub mod threat_detect;
 pub mod zobrist;
 
+pub use alphabeta::{AlphaBetaBrain, AlphaBetaSettings, MIDGAME_RADIUS};
 pub use alphabeta_basic::AlphaBetaBasicBrain;
 pub use error::BrainError;
 pub use minimax::MinimaxBrain;

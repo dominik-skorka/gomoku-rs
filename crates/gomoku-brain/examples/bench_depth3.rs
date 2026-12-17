@@ -1,4 +1,5 @@
-//! Time of one depth-3 move of minimax, negamax and `alphabeta_basic` on a
+//! Time of one depth-3 move of minimax, negamax, `alphabeta_basic` and
+//! `alphabeta` (other settings default) on a
 //! 15x15 middle-game position (8 stones), with the positions searched. Not a CI gate; run with
 //! `cargo run --release -p gomoku-brain --example bench_depth3`.
 //!
@@ -6,7 +7,10 @@
 
 use std::time::Instant;
 
-use gomoku_brain::{AlphaBetaBasicBrain, MinimaxBrain, NegamaxBrain, SearchSettings};
+use gomoku_brain::{
+    AlphaBetaBasicBrain, AlphaBetaBrain, AlphaBetaSettings, MinimaxBrain, NegamaxBrain,
+    SearchSettings,
+};
 use gomoku_core::{Board, Move, Stone};
 
 const OPENING: [(u8, u8); 8] = [
@@ -31,7 +35,7 @@ fn main() {
     }
     let settings = SearchSettings::with_depth(3).expect("3 is a valid depth");
     let runs = 5;
-    for name in ["minimax", "negamax", "alphabeta_basic"] {
+    for name in ["minimax", "negamax", "alphabeta_basic", "alphabeta"] {
         let mut times = Vec::with_capacity(runs);
         let mut chosen = None;
         let mut nodes = None;
@@ -45,12 +49,21 @@ fn main() {
                         nodes = Some(outcome.nodes);
                         outcome.best_move
                     }),
-                _ => AlphaBetaBasicBrain::new(settings)
+                "alphabeta_basic" => AlphaBetaBasicBrain::new(settings)
                     .search(&board, stone)
                     .map(|outcome| {
                         nodes = Some(outcome.nodes);
                         outcome.best_move
                     }),
+                _ => AlphaBetaBrain::new(AlphaBetaSettings {
+                    depth: 3,
+                    ..AlphaBetaSettings::default()
+                })
+                .search(&board, stone)
+                .map(|outcome| {
+                    nodes = Some(outcome.nodes);
+                    outcome.best_move
+                }),
             }
             .expect("the board has free cells");
             times.push(start.elapsed().as_secs_f64());

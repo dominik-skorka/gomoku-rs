@@ -42,6 +42,7 @@ All in `tests/fixtures/parity/`, never edited by hand.
 | `symmetry.json` | `_board_symmetry_group` and `deduplicate_by_symmetry` (radius-2 candidates and all empty cells) on 20 crafted symmetric positions and every position with at most 8 stones | `parity_ordering.rs` |
 | `opening.json` | `lookup_opening_book` on the 3 book positions under all 8 symmetries, near misses (other size, colours, an extra stone, an occupied answer) and every position with at most 4 stones | `parity_ordering.rs` |
 | `quiescence.json` | `quiesce` (JIT on, `qs_vcf_depth = 0`) on every position that is not full, for both sides to move: `_find_winning_move`, the stand-pat score, and one call per `qs_depth` 0-4 and window (open, around the stand-pat score, null windows, near the win score; `null` is an infinite bound), plus `forced_left` 0-2 where the side to move must block; `pattern` evaluator, `pattern_open3` on every third position (#17). Scores are asserted; node counts are only printed on a mismatch (decision 2026-12-16) | `parity_quiescence.rs` |
+| `alphabeta.json` | Move chosen by `alphabeta` (JIT on, `time_limit_s = 0`, `vcf_depth = qs_vcf_depth = 0`; rows hold the settings that differ from the defaults): defaults at depths 1-4 and 15 option settings at depth 4 (threat ordering off, threat extensions 2, null move with reductions 1, 2 and 4, LMR with default and low thresholds, `eval_ordering_depth` 1 and 5, caps 5, futility margins 200, `early_game_radius` 2, `early_game_threshold` 2 and 15, `pattern_open3`) on every position that is not full; depths 5 and 6 and all options on together at depth 5 on the depth-3 subset and the endgames; 4,010 cases (#18). Only the move is asserted; every fifth case is also searched twice for determinism | `parity_alphabeta.rs` (four parts, run in parallel) |
 | `manifest.json` | Reference commit, generator version, playout seeds | (generator) |
 
 Rust must also re-serialize every fixture recording byte for byte; that is
@@ -89,11 +90,14 @@ git diff --exit-code tests/fixtures/parity
 ```
 
 At the reference commit the last command prints nothing: the generator is
-deterministic. It takes about 5 minutes, mostly the depth-3 searches.
+deterministic. It takes about 10 minutes: about 5 for the depth-3
+minimax and negamax searches and 5.5 for the 4,010 `alphabeta` cases.
 
 The brain parity tests search a few hundred positions; the workspace builds
 tests with `opt-level = 2` (`[profile.test]` in `Cargo.toml`) so that
-`cargo test` takes about a minute instead of more than ten.
+`cargo test` takes about a minute instead of more than ten. The
+`alphabeta` parity test is split into four test functions, which the test
+harness runs in parallel (about 45 s with four cores).
 
 ## Rust-to-Python recording round trip
 
@@ -158,12 +162,13 @@ diff /tmp/py-play.txt /tmp/rs-play.txt && echo identical
 | Integers above 2^64 in player settings | Exact | Read and written back as float, e.g. `1e+20` (no brain setting is that large) |
 | Wall clock stepping back between moves | Negative `think_time_ms` fails validation, `record_move` raises | `think_time_ms` written as 0 |
 | `[evaluation]`, `[bitboard]`, `[diagnostics]`, `[api]` | Validated | Accepted without validation (they switch between Python implementations with equal results, or configure later phases) |
-| `[brains.<alias>]` of type `alphabeta`, `threat`, `mcts` | Resolved | Error "not available in the Rust port yet" when used; the file still loads |
+| `[brains.<alias>]` of type `alphabeta`, `threat`, `mcts` | Resolved | Error "not available in the Rust port yet" when used; the file still loads (`alphabeta` is built in code only until #19) |
 | Brain type `alphabeta_basic` | Unknown | Rust only (decision 2026-12-16, #12): plain alpha-beta, checked against negamax (and so transitively against Python's negamax), not against Python's `alphabeta`. Python loads its recordings; it cannot replay the game with that brain |
 | Zobrist keys (`zobrist.py`) | `random.Random(0x60_0C0E_2026)` | Rust's own compile-time SplitMix64 table (decision 2026-12-16, #15, ADR 0006): hashes differ, TT rules are the same; moves can differ only on a 64-bit hash collision |
 | `_own_four_moves` | A set of cells | `own_four_moves` returns the cells in candidate order (only membership is used) |
 | `lookup_opening_book(board, stone)` | `stone` is accepted and not used | `lookup_opening_book(board)`: no `stone` parameter (the fixture checks that Python's answer never depends on it) |
 | Quiescence scores and windows (`alphabeta_quiescence`) | `float`, windows `±inf` | `i64` (every value is an integer: the win score, the clamped evaluation, 0); open bounds `±i64::MAX`. The evaluation cache is keyed by Rust's Zobrist hash, so it can differ only on a hash collision. The VCF probe (`qs_vcf_depth > 0`) and the time budget are not ported yet (#14, #20) |
+| `alphabeta` search (`AlphaBetaBrain`) | `float` scores and `±inf` windows; time limit, root VCF, selective PNS, `search_defence`, file opening book, diagnostics | `i64` scores, open bounds `±i64::MAX` (Python builds `-alpha - 1` and `-beta + 1` only from finite bounds, so the values agree). Time limit (#20), VCF, PNS and the file book (with the `threat` phase) are not ported yet; `AlphaBetaSettings` is a plain struct without Python's range checks until #19. `search` reports the last iteration's score and Python's `node_count`, which are not parity values |
 | `TranspositionTable(max_entries=0)` | `ValueError` | Capacity raised to 1 (no setting reaches it; the search uses the default 500,000) |
 | Evaluation scores | `float` (integer values) | `i64`; every term is an integer below 2^53, so comparisons and ties are identical |
 | `random` brain | Unseeded `random.choice` | Seeded `SplitMix64`; not part of move-for-move parity (decision 2026-12-16) |
