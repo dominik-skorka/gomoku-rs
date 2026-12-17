@@ -1881,8 +1881,9 @@ ALPHABETA_DEFENCE_PLANS: tuple[dict[str, Any], ...] = (
     {"depth": 3},
     {"depth": 4},
     {"depth": 4, **ALPHABETA_ALL_ON},
+    {"depth": 3, "max_candidates": 5, "early_game_max_candidates": 5},
 )
-"""``search_defence`` settings with an unlimited budget."""
+"""``search_defence`` settings with an unlimited budget; the last caps below the 8-move lists."""
 
 
 def alphabeta_defence_fixture(defence_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1893,7 +1894,8 @@ def alphabeta_defence_fixture(defence_rows: list[dict[str, Any]]) -> list[dict[s
     candidates, and the same list reversed. Each row holds:
 
     * ``defence``: ``search_defence`` with ``ALPHABETA_DEFENCE_PLANS`` on both
-      lists with an unlimited budget (the move);
+      lists with an unlimited budget (the move); the last plan caps the
+      candidates at 5, below the lists, so the uncapped root is tested;
     * ``clock``: at depth 3 on a ``CountingClock``, ``search_defence`` on the
       list and ``choose_move`` with ``parent_budget``, each with
       ``time_limit_s`` 0 and a positive one (half the far run's reads): a

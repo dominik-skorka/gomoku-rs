@@ -18,8 +18,8 @@ const TICK_S: f64 = 1.0 / 4096.0;
 /// Parts the positions are split into, run in parallel by the test harness.
 const PARTS: usize = 4;
 
-/// Cases per part, from the fixture (1,024 defence and 3,031 clock cases).
-const PART_CASES: [usize; PARTS] = [1_007, 1_020, 1_012, 1_016];
+/// Cases per part, from the fixture (1,280 defence and 3,031 clock cases).
+const PART_CASES: [usize; PARTS] = [1_071, 1_084, 1_076, 1_080];
 
 fn stone_of(value: &Value) -> Stone {
     Stone::from_code(value.as_u64().expect("stone")).expect("stone code")
@@ -146,7 +146,7 @@ fn check_part(part: usize) -> usize {
 
 #[test]
 fn the_parts_cover_every_case() {
-    assert_eq!(PART_CASES.iter().sum::<usize>(), 4_055);
+    assert_eq!(PART_CASES.iter().sum::<usize>(), 4_311);
 }
 
 #[test]

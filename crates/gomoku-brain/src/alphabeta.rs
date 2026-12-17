@@ -371,6 +371,11 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
     /// is [`search_with_clock`](Self::search_with_clock): opening book,
     /// three budget checks, iterative deepening.
     ///
+    /// Rust's [`SearchBudget::UNLIMITED`] has a clock that never moves, so
+    /// a child of it never expires and `time_limit_s` is not kept there
+    /// (Python's `UNLIMITED` reads `time.monotonic`); pass
+    /// `SearchBudget::start(0.0, &clock)` to keep it.
+    ///
     /// # Errors
     ///
     /// [`BrainError::Timeout`] when no iteration found a move on a budget
@@ -406,7 +411,9 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
     /// Returns the first move at once when there is only one or `budget`
     /// has expired (one clock read if it has a deadline), and also when no
     /// iteration completes. With `time_limit_s > 0` the search runs on
-    /// `budget.child(time_limit_s)`.
+    /// `budget.child(time_limit_s)`, which, as for
+    /// [`search_on_budget`](Self::search_on_budget), never expires on
+    /// [`SearchBudget::UNLIMITED`].
     ///
     /// Moves that cannot be played (off the board or occupied) are left
     /// out first; Python's callers never pass one. `None` when no move is
@@ -1626,19 +1633,22 @@ mod tests {
         let reads = std::cell::Cell::new(0);
         let clock = counting(&reads);
         // Deadline 1 read after the start: the first precheck times out.
-        let parent = SearchBudget::start(1.0, &clock);
+        let parent = SearchBudget::start(1.0, &clock); // read 1: deadline 2
         assert_eq!(
             brain.search_on_budget(&b, X, parent),
             Err(BrainError::Timeout)
         );
+        assert_eq!(reads.get(), 2, "the first precheck times out");
         // search_defence returns its first move instead (the first root
         // check is the first read after the expiry test).
-        let parent = SearchBudget::start(2.0, &clock);
+        let parent = SearchBudget::start(2.0, &clock); // read 3: deadline 5
         let list = [Move::new(3, 3), Move::new(7, 9)];
         assert_eq!(
             brain.search_defence(&b, X, &list, parent),
             Some(Move::new(3, 3))
         );
+        // Read 4 is the expiry test, read 5 the root checkpoint of depth 1.
+        assert_eq!(reads.get(), 5);
     }
 
     #[test]
@@ -1660,7 +1670,9 @@ mod tests {
             .search_on_budget(&b, X, parent)
             .expect("a far deadline");
         assert_eq!(outcome.best_move, Move::new(7, 9));
-        assert!(reads.get() > 1);
+        // One read for the child deadline, three prechecks, one per node.
+        let nodes = u32::try_from(outcome.nodes).expect("few nodes");
+        assert!(reads.get() >= 1 + 3 + nodes, "reads {}", reads.get());
         // The same position on the brain's own clock gives the same move
         // and nodes.
         let own = brain.search(&b, X).expect("a legal position");
@@ -1677,12 +1689,28 @@ mod tests {
     }
 
     #[test]
-    fn the_emergency_move_wins_blocks_or_takes_the_centre() {
+    fn a_root_list_longer_than_the_cap_is_searched() {
+        // The block is the last of six root moves with a cap of 5. Here the
+        // urgent-move promotion puts it first anyway; that no cap applies
+        // at a constrained root is pinned by the `alphabeta_defence.json`
+        // plan with caps of 5 (dropping the guard fails it).
         let b = four_to_block();
-        assert_eq!(emergency_move(&b, X), Some(Move::new(7, 9)), "block");
-        assert_eq!(emergency_move(&b, O), Some(Move::new(7, 9)), "win");
-        let empty = Board::new(15).expect("valid size");
-        assert_eq!(emergency_move(&empty, X), Some(Move::new(7, 7)));
-        assert_eq!(emergency_move(&empty, Stone::Empty), None);
+        let brain = AlphaBetaBrain::new(AlphaBetaSettings {
+            max_candidates: 5,
+            early_game_max_candidates: 5,
+            ..settings(2)
+        });
+        let list = [
+            Move::new(0, 14),
+            Move::new(14, 0),
+            Move::new(14, 14),
+            Move::new(1, 13),
+            Move::new(13, 1),
+            Move::new(7, 9),
+        ];
+        assert_eq!(
+            brain.search_defence(&b, X, &list, SearchBudget::UNLIMITED),
+            Some(Move::new(7, 9))
+        );
     }
 }
