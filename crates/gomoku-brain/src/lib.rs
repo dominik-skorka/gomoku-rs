@@ -25,6 +25,8 @@
 //! - [`threat_detect`], [`threat_space`], [`evaluate::find_fork_cells`]: the
 //!   threat scans (wins, fours, threes, fork cells) of the forced-win
 //!   searches and the threat space they search in,
+//! - [`threat_search`]: VCF and VCT, the forced-win searches by fours and
+//!   threats, with their caches and the VCF breaker classification,
 //! - [`RandomBrain`]: a seeded random candidate,
 //! - [`resolve_brain`]: brains by name or `[brains.<alias>]` table.
 //!
@@ -52,6 +54,7 @@ pub mod search_budget;
 mod search_state;
 mod strategies;
 pub mod threat_detect;
+pub mod threat_search;
 pub mod threat_space;
 pub mod zobrist;
 

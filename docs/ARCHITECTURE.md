@@ -122,7 +122,11 @@ the `Evaluator` through its `QuiesceCtx`. The threat scans of the
 threes with their defences, the short-circuit checks and
 `probe_immediate`, ported from the JIT kernels; `evaluate::find_fork_cells`
 finds the opponent's fork cells and `threat_space.rs` holds the
-`ThreatSpace` the forced-win searches will take.
+`ThreatSpace` the forced-win searches take. `threat_search.rs` (#29)
+holds the VCF and VCT searches on a `SearchState` with make/unmake, the
+VCT defence moves and the classification of VCF breakers; a
+`ThreatSearch` value carries what one decision shares between them, the
+VCF and VCT caches and the `SearchBudget`.
 Evaluators and move generators read
 any `&dyn BoardView`, so a search evaluates its own board without copying
 it. The `alphabeta` brain (`alphabeta.rs`, #18) puts these together: the
@@ -162,6 +166,7 @@ Python makes its generator at both radii. minimax, negamax and
 | `threat_detect::{find_winning_move, find_four_threats, find_three_threats, has_any_four_threat, has_unblockable_four, count_distinct_three_cells, line_cells, probe_immediate, Immediate}` | brain | Threat scans over the radius-2 cells: the first cell making five, fours with their defence (unblockable first), threes with their defences (most lines first), short-circuit checks, the immediate win or block | `gomoku_brain.threat_detect`, `evaluate_jit` kernels |
 | `evaluate::find_fork_cells` | brain | Empty cells where two or more threat lines of a side meet, split threes and fours optionally counted | `gomoku_brain.evaluate.find_fork_cells` |
 | `threat_space::{ThreatSpace, DEFAULT_THREAT_SPACE, RUNS_ONLY_THREAT_SPACE}` | brain | The attack threats and defence replies a forced-win search considers | `gomoku_brain.threat_space` |
+| `threat_search::{ThreatSearch, ThreatCache, CacheEntry, Breakers, BreakerTimeout}` | brain | VCF (`vcf`) and VCT (`vct`) forced-win searches in a `ThreatSpace` with shared caches and a time budget, `vct_defence_moves`, `classify_vcf_breakers` (durable and all breakers of the opponent's VCF) | `gomoku_brain.threat_search` (`_vcf`, `_vct`, `_vct_defence_moves_state`, `classify_vcf_breakers`) |
 | `PatternEvaluator`, `RadiusGenerator` | brain | Phase 1 implementations of the two traits | `gomoku_brain.evaluate`, `candidates` |
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
