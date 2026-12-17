@@ -342,8 +342,9 @@ impl ThreatBrain {
     /// # Errors
     ///
     /// [`BrainError::NoMove`] when the board is full or `stone` is empty;
-    /// [`BrainError::InvalidSetting`] (field `fallback.depth`) when the
-    /// fallback depth is outside 1-10, before any search.
+    /// [`BrainError::InvalidSetting`] (field `fallback.depth`, or `depth`
+    /// without a `fallback` table) when the fallback depth is outside 1-10,
+    /// before any search.
     ///
     /// # Panics
     ///
@@ -377,7 +378,12 @@ impl ThreatBrain {
         // here keeps every path (also the defence searches) failing alike.
         check_depth(self.settings.fallback_settings().depth).map_err(|err| match err {
             BrainError::InvalidSetting { reason, .. } => BrainError::InvalidSetting {
-                field: "fallback.depth".to_owned(),
+                field: if self.settings.fallback.is_some() {
+                    "fallback.depth"
+                } else {
+                    "depth"
+                }
+                .to_owned(),
                 reason,
             },
             other => other,
@@ -1129,6 +1135,15 @@ mod tests {
             ));
             assert_eq!(reads.get(), 0);
         }
+        // Without a fallback table the top-level depth is the fallback's.
+        let top = ThreatBrain::new(ThreatSettings {
+            depth: 11,
+            ..ThreatSettings::default()
+        });
+        assert!(matches!(
+            top.choose(&quiet, Stone::Black),
+            Err(BrainError::InvalidSetting { field, .. }) if field == "depth"
+        ));
     }
 
     #[test]
