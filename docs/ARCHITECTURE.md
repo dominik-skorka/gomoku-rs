@@ -141,7 +141,7 @@ Python makes its generator at both radii. minimax, negamax and
 | `GameObserver` (trait) | core | `on_move`, `on_game_end` | `interfaces.GameObserver` |
 | `Game` | core | Alternates two players, checks moves, notifies observers; `play_turn` / `play` | `gomoku.game.Game` |
 | `GameRecorder`, `GameRecord` | core | Writes the recording after every move and its `.md5sum` at the end; `load_record` reads one | `gomoku.recorder` |
-| `Settings` | core | `[game]`, `[recording]`, raw `[brains]` from `gomoku.toml` | `gomoku.settings.GomokuSettings` |
+| `Settings` | core | `[game]`, `[recording]`, `[diagnostics] top_candidates`, raw `[brains]` from `gomoku.toml` | `gomoku.settings.GomokuSettings` |
 | `BoardView`, `SearchBoard` (traits) | core | Read a position (`size`, row-major `cells`, `stone_count`); change it in place (`make`, `unmake`) ([ADR 0006](adr/0006-search-board.md)) | `interfaces.BoardView`, `SearchBoard` |
 | `Evaluator` (trait) | brain | `evaluate(&dyn BoardView, Stone) -> i64`, leaf score ([ADR 0005](adr/0005-strategy-traits.md)) | `interfaces.Evaluator` |
 | `MoveGenerator` (trait) | brain | `candidates(&dyn BoardView, Stone) -> Vec<Move>`, search order | `interfaces.MoveGenerator` |
@@ -156,10 +156,10 @@ Python makes its generator at both radii. minimax, negamax and
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
 | `AlphaBetaBasicBrain<E, G>` | brain | Rust only (`alphabeta_basic`): negamax with a fail-soft alpha-beta window, no move ordering or tables; same move and score as negamax, fewer positions | none |
-| `AlphaBetaBrain<E, G>`, `AlphaBetaSettings` | brain | `alphabeta` search core (time limit, VCF and PNS off): book, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions, quiescence; Python's moves (`alphabeta.json`); built in code until the registry (#19) | `gomoku_brain.alphabeta` |
+| `AlphaBetaBrain<E, G>`, `AlphaBetaSettings`, `DefencePolicy` | brain | `alphabeta` search core (time limit, VCF and PNS off): book, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions, quiescence; Python's moves (`alphabeta.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; the search ignores those of features not ported yet | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
 | `SearchOutcome` | brain | `search()` result of negamax, `alphabeta_basic` and `alphabeta`: move, score, positions searched | none |
 | `RandomBrain` | brain | Seeded `SplitMix64` | `gomoku_brain.random` |
-| `BrainSpec`, `resolve_spec` | brain | A brain name or `[brains.<alias>]` to a validated brain; `build(seed)` | `gomoku_brain.resolve_brain` |
+| `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`); `build(seed)`. Settings of `alphabeta` features not ported yet are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |
 | `PlayerSpec`, `Resolved` | cli | `NAME[,KEY=VALUE...]` on the command line; `keyboard` | `gomoku_cli.brain_spec` |
 | `KeyboardPlayer` | cli | Human `Player` reading `H8` | `gomoku_cli.keyboard` |
 
