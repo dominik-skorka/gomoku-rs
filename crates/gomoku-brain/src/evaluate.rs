@@ -4,7 +4,9 @@
 //! weights of `gomoku_brain/pattern_weights.py`. Python accumulates the
 //! same integer terms in a float; integers give identical comparisons.
 
-use gomoku_core::{BoardView, DIRECTIONS, Stone};
+use gomoku_core::{BoardView, DIRECTIONS, Move, Stone};
+
+use crate::line_patterns::{five_cells_through, three_defences};
 
 /// Score of a run of five or more neighbours, never tuned.
 const FIVE: i64 = 100_000;
@@ -138,6 +140,70 @@ pub fn evaluate(board: &(impl BoardView + ?Sized), stone: Stone, weights: &Patte
     score.clamp(-EVAL_CLAMP, EVAL_CLAMP)
 }
 
+/// The empty cells where two or more threat lines of `stone` meet (Python's
+/// `evaluate.find_fork_cells`, JIT `find_fork_cells_grid`, with the
+/// built-in weights).
+///
+/// A line through a cell counts when the run of `stone` it extends scores
+/// at least the fork threshold (a live two or better). With `split`, a line
+/// also counts when `stone` there makes a three or a four, split ones
+/// included (`XX_X`, `XXX_X`), which runs alone miss.
+///
+/// The cells tried are the empty cells within distance 2 of a stone,
+/// walking the stones in row-major order and each one's neighbourhood row
+/// by row; cells are returned in that walk order. Python walks a
+/// `SearchState`'s stones in the order they were placed, so after moves
+/// made on a state its order can differ (decision 2026-12-17, #28).
+///
+/// # Examples
+///
+/// ```
+/// use gomoku_brain::evaluate::find_fork_cells;
+/// use gomoku_core::{Board, Move, Stone};
+///
+/// // Two live twos meet at (7, 7): along row 7 and along column 7.
+/// let board = [(7, 5), (7, 6), (5, 7), (6, 7)].into_iter().fold(
+///     Board::new(15).unwrap(),
+///     |b, (r, c)| b.place_stone(Move::new(r, c), Stone::Black).unwrap(),
+/// );
+/// assert!(find_fork_cells(&board, Stone::Black, false).contains(&Move::new(7, 7)));
+/// assert!(find_fork_cells(&board, Stone::White, false).is_empty());
+/// ```
+#[must_use]
+pub fn find_fork_cells(board: &(impl BoardView + ?Sized), stone: Stone, split: bool) -> Vec<Move> {
+    let grid = Grid::new(board);
+    let weights = PatternWeights::default();
+    let code = stone.code();
+    let mut seen = vec![false; grid.cells.len()];
+    let mut forks = Vec::new();
+    grid.fork_walk(&mut seen, |p| {
+        let lines = if split {
+            let at = grid.cell(p);
+            grid.steps
+                .iter()
+                .zip(DIRECTIONS)
+                .filter(|&(&step, dir)| {
+                    grid.run_score(p, step, code, &weights) >= weights.fork_threshold
+                        || !three_defences(board, at, dir, stone).is_empty()
+                        || !five_cells_through(board, at, dir, stone, true).1.is_empty()
+                })
+                .count()
+        } else {
+            usize::try_from(grid.threat_lines(p, code, &weights)).unwrap_or(0)
+        };
+        if lines >= 2 {
+            let (r, c) = grid.cell(p);
+            forks.push(Move::new(to_u8(r), to_u8(c)));
+        }
+    });
+    forks
+}
+
+/// Board coordinates fit in `u8` (boards are at most 25 cells wide).
+fn to_u8(value: usize) -> u8 {
+    u8::try_from(value).unwrap_or(u8::MAX)
+}
+
 /// Cell code of the ring around the board: stops every scan.
 const BORDER: u8 = u8::MAX;
 
@@ -209,11 +275,11 @@ impl Grid {
         weights.pattern(count, open_ends)
     }
 
-    /// Fork bonus of `stone`: empty cells within 2 of a stone where two
-    /// or more existing runs score at least the fork threshold (Python
-    /// `_fork_score` with `_threat_lines_at`).
-    fn fork_score(&self, stone: u8, weights: &PatternWeights, seen: &mut [bool]) -> i64 {
-        let mut bonus: i64 = 0;
+    /// Calls `visit` on each empty cell within distance 2 of a stone, once,
+    /// in the order of Python's fork walk: stones row-major, then their
+    /// neighbourhood row by row. `seen` must be all `false` and as long as
+    /// `cells`.
+    fn fork_walk(&self, seen: &mut [bool], mut visit: impl FnMut(usize)) {
         for &at in &self.occupied {
             let (row, col) = (at / self.width - 1, at % self.width - 1);
             for r in row.saturating_sub(2)..=(row + 2).min(self.size - 1) {
@@ -223,24 +289,42 @@ impl Grid {
                     {
                         continue;
                     }
-                    let lines: i64 = self
-                        .steps
-                        .iter()
-                        .map(|&step| {
-                            i64::from(
-                                self.run_score(p, step, stone, weights) >= weights.fork_threshold,
-                            )
-                        })
-                        .sum();
-                    if lines >= 2 {
-                        bonus = weights
-                            .fork_bonus
-                            .saturating_mul(lines - 1)
-                            .saturating_add(bonus);
-                    }
+                    visit(p);
                 }
             }
         }
+    }
+
+    /// Lines through `p` whose existing run of `stone` scores at least the
+    /// fork threshold (Python `_threat_lines_at`).
+    fn threat_lines(&self, p: usize, stone: u8, weights: &PatternWeights) -> i64 {
+        self.steps
+            .iter()
+            .map(|&step| {
+                i64::from(self.run_score(p, step, stone, weights) >= weights.fork_threshold)
+            })
+            .sum()
+    }
+
+    /// The board cell of grid index `p`.
+    fn cell(&self, p: usize) -> (usize, usize) {
+        (p / self.width - 1, p % self.width - 1)
+    }
+
+    /// Fork bonus of `stone`: empty cells within 2 of a stone where two
+    /// or more existing runs score at least the fork threshold (Python
+    /// `_fork_score` with `_threat_lines_at`).
+    fn fork_score(&self, stone: u8, weights: &PatternWeights, seen: &mut [bool]) -> i64 {
+        let mut bonus: i64 = 0;
+        self.fork_walk(seen, |p| {
+            let lines = self.threat_lines(p, stone, weights);
+            if lines >= 2 {
+                bonus = weights
+                    .fork_bonus
+                    .saturating_mul(lines - 1)
+                    .saturating_add(bonus);
+            }
+        });
         bonus
     }
 
@@ -302,5 +386,43 @@ mod tests {
         };
         assert_eq!(evaluate(&board, Stone::Black, &extreme), EVAL_CLAMP);
         assert_eq!(evaluate(&board, Stone::White, &extreme), -EVAL_CLAMP);
+    }
+
+    fn black(cells: &[(u8, u8)]) -> Board {
+        cells.iter().fold(Board::new(15).unwrap(), |b, &(r, c)| {
+            b.place_stone(Move::new(r, c), Stone::Black).unwrap()
+        })
+    }
+
+    #[test]
+    fn split_fork_lines_see_split_threes() {
+        // XX_(.) on row 7 and on column 7: no run reaches (7, 7), but a
+        // stone there makes a split three on both lines.
+        let board = black(&[(7, 4), (7, 5), (4, 7), (5, 7)]);
+        assert!(!find_fork_cells(&board, Stone::Black, false).contains(&Move::new(7, 7)));
+        assert!(find_fork_cells(&board, Stone::Black, true).contains(&Move::new(7, 7)));
+    }
+
+    #[test]
+    fn split_fork_lines_see_split_fours() {
+        // XXX_(.) on row 7 (a split four through the gap) and a live two
+        // on column 8: only the split rule sees the row.
+        let board = black(&[(7, 4), (7, 5), (7, 6), (5, 8), (6, 8)]);
+        assert!(!find_fork_cells(&board, Stone::Black, false).contains(&Move::new(7, 8)));
+        assert!(find_fork_cells(&board, Stone::Black, true).contains(&Move::new(7, 8)));
+    }
+
+    #[test]
+    fn fork_cells_follow_the_walk_order_and_skip_stones() {
+        let board = black(&[(7, 5), (7, 6), (5, 7), (6, 7)]);
+        let forks = find_fork_cells(&board, Stone::Black, false);
+        assert!(forks.iter().all(|&m| board.at(m) == Some(Stone::Empty)));
+        let mut unique = forks.clone();
+        unique.dedup();
+        assert_eq!(unique, forks);
+        assert_eq!(
+            find_fork_cells(&Board::new(15).unwrap(), Stone::Black, true),
+            Vec::new()
+        );
     }
 }

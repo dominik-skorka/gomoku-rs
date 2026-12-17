@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 7
+GENERATOR_VERSION = 8
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -1230,6 +1230,121 @@ def alphabeta_timeout_fixture(positions: list[dict[str, Any]]) -> list[dict[str,
 # ── main ────────────────────────────────────────────────────────────────────
 
 
+
+# ── threat detection (#28) ──────────────────────────────────────────────────
+
+THREAT_CAPS = [0, 1, 2, 3, 99]
+"""Caps for ``_count_distinct_three_cells`` (0 still reports the first cell)."""
+
+
+def game_prefixes(games: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every proper prefix of the ``alphabeta`` games: positions with real tactics."""
+    positions = []
+    for index, game in enumerate(games):
+        stone = Stone.BLACK
+        moves: list[list[int]] = []
+        for row, col in game["moves"]:
+            positions.append({"id": f"game {index} n{len(moves)}", "board_size": game["board_size"], "moves": list(moves)})
+            moves.append([int(stone), row, col])
+            stone = stone.opponent()
+    return positions
+
+
+def threats_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Threat-detection scans (JIT on) on a ``SearchState`` of every position that is not full.
+
+    For both stones and ``split`` off and on: ``_find_four_threats``,
+    ``_find_three_threats`` (lists in order), ``_has_any_four_threat``,
+    ``_has_unblockable_four``, ``_count_distinct_three_cells`` for
+    ``THREAT_CAPS`` and ``find_fork_cells`` (in walk order); plus
+    ``probe_immediate``.  Every third position also gets fork cells after 1-3
+    extra moves made on the state (the first empty candidates, alternating
+    sides from the side to move), and every seventh ``_line_cells`` for each
+    candidate and direction.
+    """
+    from gomoku_brain.candidates import get_candidate_moves
+    from gomoku_brain.evaluate import _should_use_jit, find_fork_cells
+    from gomoku_brain.search_state import SearchState
+    from gomoku_brain.threat_detect import (
+        _count_distinct_three_cells,
+        _find_four_threats,
+        _find_three_threats,
+        _has_any_four_threat,
+        _has_unblockable_four,
+        _line_cells,
+        probe_immediate,
+    )
+
+    if not _should_use_jit():
+        msg = "generator check: the threats fixture needs Python's JIT kernels"
+        raise AssertionError(msg)
+
+    def cells(moves: list[Move]) -> list[list[int]]:
+        return [[m.row, m.col] for m in moves]
+
+    rows = []
+    for index, pos in enumerate(positions):
+        board = board_of(pos["board_size"], pos["moves"])
+        if board.is_full():
+            continue
+        side = to_move(pos["moves"])
+        state = SearchState.from_board(board, side)
+        before = state.zobrist
+        sides = {}
+        for stone in (Stone.BLACK, Stone.WHITE):
+            per_split = {}
+            for split in (False, True):
+                fours = _find_four_threats(state, stone, split=split)
+                threes = _find_three_threats(state, stone, split=split)
+                per_split["split" if split else "straight"] = {
+                    "fours": [[a.row, a.col, None if d is None else [d.row, d.col]] for a, d in fours],
+                    "threes": [[a.row, a.col, cells(d)] for a, d in threes],
+                    "has_four": _has_any_four_threat(state, stone, split=split),
+                    "has_unblockable": _has_unblockable_four(state, stone, split=split),
+                    "distinct_threes": [_count_distinct_three_cells(state, stone, cap, split=split) for cap in THREAT_CAPS],
+                    "forks": cells(find_fork_cells(state, stone, split=split)),
+                }
+            move, tag = probe_immediate(state, stone)
+            per_split["immediate"] = None if move is None else [tag, move.row, move.col]
+            sides[str(int(stone))] = per_split
+        row: dict[str, Any] = {"id": pos["id"], "board_size": pos["board_size"], "moves": pos["moves"], "sides": sides}
+        empty = get_candidate_moves(board)
+        if index % 3 == 0 and board.occupied and len(empty) > 3:
+            forks_after = []
+            extra: list[list[int]] = []
+            stone = side
+            for m in empty[:3]:
+                state.make(m.row, m.col, stone)
+                extra.append([int(stone), m.row, m.col])
+                stone = stone.opponent()
+                for target in (Stone.BLACK, Stone.WHITE):
+                    for split in (False, True):
+                        forks_after.append(
+                            {
+                                "extra": list(extra),
+                                "stone": int(target),
+                                "split": split,
+                                "cells": cells(find_fork_cells(state, target, split=split)),
+                            }
+                        )
+            for _ in extra:
+                state.unmake()
+            row["forks_after"] = forks_after
+        if index % 7 == 0 and board.occupied:
+            lines = []
+            for m in empty:
+                for d, (dr, dc) in enumerate(DIRECTIONS):
+                    for stone in (Stone.BLACK, Stone.WHITE):
+                        count, open_ends, ends = _line_cells(state, m.row, m.col, dr, dc, stone)
+                        lines.append([m.row, m.col, d, int(stone), count, open_ends, [list(e) for e in ends]])
+            row["line_cells"] = lines
+        if state.zobrist != before:
+            msg = f"generator check: the threat scans changed the state on {pos['id']}"
+            raise AssertionError(msg)
+        rows.append(row)
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="fixture directory (default: %(default)s)")
@@ -1283,8 +1398,11 @@ def main() -> int:
     write_json_rows(out / "quiescence.json", "positions", quiescence_fixture(positions))
     write_json_rows(out / "alphabeta.json", "cases", alphabeta_fixture(positions))
     write_json_rows(out / "alphabeta_settings.json", "cases", alphabeta_settings_fixture())
-    write_json_rows(out / "alphabeta_games.json", "games", alphabeta_games_fixture())
+    alphabeta_games = alphabeta_games_fixture()
+    write_json_rows(out / "alphabeta_games.json", "games", alphabeta_games)
     write_json_rows(out / "alphabeta_timeout.json", "cases", alphabeta_timeout_fixture(positions))
+    threat_positions = positions + game_prefixes(alphabeta_games)
+    write_json_rows(out / "threats.json", "positions", threats_fixture(threat_positions))
     write_json(
         manifest_path,
         {
