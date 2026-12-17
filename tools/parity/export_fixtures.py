@@ -55,11 +55,18 @@ def write_json(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def write_json_rows(path: Path, key: str, rows: list[Any]) -> None:
-    """``{key: rows}`` with one compact row per line: small, diffable, byte-stable."""
+def write_json_rows(path: Path, key: str, rows: list[Any], extra: dict[str, Any] | None = None) -> None:
+    """``{key: rows}`` with one compact row per line: small, diffable, byte-stable.
+
+    ``extra`` adds more top-level keys after the rows, one compact value per line.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     body = ",\n".join("  " + json.dumps(row, sort_keys=True, separators=(",", ":")) for row in rows)
-    path.write_text(f'{{"{key}": [\n{body}\n]}}\n', encoding="utf-8")
+    tail = "".join(
+        f',\n"{name}": ' + json.dumps(value, sort_keys=True, separators=(",", ":"))
+        for name, value in (extra or {}).items()
+    )
+    path.write_text(f'{{"{key}": [\n{body}\n]{tail}}}\n', encoding="utf-8")
 
 
 def status_json(result: GameResult | None) -> dict[str, Any] | None:
@@ -1227,14 +1234,24 @@ def alphabeta_timeout_fixture(positions: list[dict[str, Any]]) -> list[dict[str,
     return rows
 
 
-# ── main ────────────────────────────────────────────────────────────────────
-
-
-
 # ── threat detection (#28) ──────────────────────────────────────────────────
 
 THREAT_CAPS = [0, 1, 2, 3, 99]
 """Caps for ``_count_distinct_three_cells`` (0 still reports the first cell)."""
+
+
+def threat_spaces() -> dict[str, Any]:
+    """``ThreatSpace`` field names in order, its defaults and the two constants."""
+    from dataclasses import asdict, fields
+
+    from gomoku_brain.threat_space import DEFAULT_THREAT_SPACE, RUNS_ONLY_THREAT_SPACE, ThreatSpace
+
+    return {
+        "fields": [f.name for f in fields(ThreatSpace)],
+        "default": asdict(ThreatSpace()),
+        "DEFAULT_THREAT_SPACE": asdict(DEFAULT_THREAT_SPACE),
+        "RUNS_ONLY_THREAT_SPACE": asdict(RUNS_ONLY_THREAT_SPACE),
+    }
 
 
 def game_prefixes(games: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1345,6 +1362,9 @@ def threats_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+# ── main ────────────────────────────────────────────────────────────────────
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="fixture directory (default: %(default)s)")
@@ -1402,7 +1422,9 @@ def main() -> int:
     write_json_rows(out / "alphabeta_games.json", "games", alphabeta_games)
     write_json_rows(out / "alphabeta_timeout.json", "cases", alphabeta_timeout_fixture(positions))
     threat_positions = positions + game_prefixes(alphabeta_games)
-    write_json_rows(out / "threats.json", "positions", threats_fixture(threat_positions))
+    write_json_rows(
+        out / "threats.json", "positions", threats_fixture(threat_positions), {"threat_spaces": threat_spaces()}
+    )
     write_json(
         manifest_path,
         {

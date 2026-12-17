@@ -522,9 +522,10 @@ mod tests {
 
     #[test]
     fn a_three_needs_room_for_a_live_four() {
-        // O_XX__O: no move makes a three that can become _XXXX_.
+        // O_XX__O: (7, 7) makes O_XXX_O and (7, 4) OXXX__O, neither of
+        // which can become _XXXX_, so no move makes a three.
         let mut stones = row(&[5, 6], Stone::Black);
-        stones.extend([(7, 3, Stone::White), (7, 8, Stone::White)]);
+        stones.extend([(7, 3, Stone::White), (7, 9, Stone::White)]);
         let b = board(&stones);
         for split in [false, true] {
             assert_eq!(find_three_threats(&b, Stone::Black, split), Vec::new());

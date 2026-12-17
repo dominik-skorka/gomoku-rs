@@ -11,6 +11,7 @@ use gomoku_brain::threat_detect::{
     Immediate, count_distinct_three_cells, find_four_threats, find_three_threats,
     has_any_four_threat, has_unblockable_four, line_cells, probe_immediate,
 };
+use gomoku_brain::threat_space::{DEFAULT_THREAT_SPACE, RUNS_ONLY_THREAT_SPACE, ThreatSpace};
 use gomoku_core::{Board, BoardView, DIRECTIONS, Move, SearchBoard, Stone};
 use serde_json::Value;
 
@@ -197,4 +198,49 @@ fn threat_scans_match_python() {
     }
     assert!(lines > 1_000, "{lines} line_cells cases");
     assert!(after > 500, "{after} forks_after cases");
+}
+
+/// `ThreatSpace` as Python's `dataclasses.fields` order and `asdict`.
+fn space_fields(space: &ThreatSpace) -> Vec<(&'static str, bool)> {
+    vec![
+        ("fours", space.fours),
+        ("split_fours", space.split_fours),
+        ("threes", space.threes),
+        ("split_threes", space.split_threes),
+        ("block_fours", space.block_fours),
+        ("block_threes", space.block_threes),
+        ("counter_fours", space.counter_fours),
+        ("split_counter_fours", space.split_counter_fours),
+        ("counter_threes", space.counter_threes),
+        ("split_counter_threes", space.split_counter_threes),
+        ("unblockable_four_defences", space.unblockable_four_defences),
+    ]
+}
+
+#[test]
+fn threat_spaces_match_python() {
+    let fixture = common::load("threats.json");
+    let expected = &fixture["threat_spaces"];
+    let names: Vec<&str> = space_fields(&ThreatSpace::default())
+        .iter()
+        .map(|&(name, _)| name)
+        .collect();
+    let want: Vec<&str> = expected["fields"]
+        .as_array()
+        .expect("field names")
+        .iter()
+        .map(|v| v.as_str().expect("name"))
+        .collect();
+    assert_eq!(names, want, "fields and their order");
+    for (key, space) in [
+        ("default", ThreatSpace::default()),
+        ("DEFAULT_THREAT_SPACE", DEFAULT_THREAT_SPACE),
+        ("RUNS_ONLY_THREAT_SPACE", RUNS_ONLY_THREAT_SPACE),
+    ] {
+        let object = expected[key].as_object().expect("a threat space");
+        assert_eq!(object.len(), names.len(), "{key}: field count");
+        for (name, value) in space_fields(&space) {
+            assert_eq!(object[name], Value::Bool(value), "{key}.{name}");
+        }
+    }
 }
