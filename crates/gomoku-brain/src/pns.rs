@@ -67,7 +67,10 @@ pub struct PnsLimits {
     /// The most distinct positions the search creates (`max_nodes`).
     pub max_nodes: usize,
     /// Seconds within the caller's budget (`max_time_s`): the search runs
-    /// on `budget.child(max_time_s)`.
+    /// on `budget.child(max_time_s)`. It only limits a search whose budget
+    /// is on a real or counting clock, such as
+    /// `SearchBudget::start(0.0, &monotonic_clock())`; the clock of
+    /// [`SearchBudget::UNLIMITED`] never moves, so there it has no effect.
     pub max_time_s: f64,
     /// Depth of the defender's VCF checked at the root (`vcf_depth`).
     pub vcf_depth: u32,
@@ -149,11 +152,6 @@ fn with_move<R>(
     let undone = state.unmake();
     debug_assert_eq!(undone, Some((mv, stone)), "the move played is taken back");
     result
-}
-
-/// A board coordinate as `u8` (boards are at most 25 cells wide).
-fn coord(value: usize) -> u8 {
-    u8::try_from(value).unwrap_or(u8::MAX)
 }
 
 /// The space as the defender sees it for an incoming VCF (Python's
@@ -561,10 +559,10 @@ impl Search<'_, '_> {
         let mut defences = pns_defence_cells(state, attacker, self.space, &self.budget)?;
         if defences.is_empty() {
             // A quiet reply can still refute the attack: try them all.
-            let size = state.size();
-            defences = (0..size * size)
-                .filter(|&index| state.cells()[index] == Stone::Empty)
-                .map(|index| Move::new(coord(index / size), coord(index % size)))
+            let size = u8::try_from(state.size()).expect("boards are at most 25 cells wide");
+            defences = (0..size)
+                .flat_map(|row| (0..size).map(move |col| Move::new(row, col)))
+                .filter(|&mv| state.at(mv) == Some(Stone::Empty))
                 .collect();
             if defences.is_empty() {
                 self.nodes[id].mark(false);
@@ -662,7 +660,12 @@ impl Search<'_, '_> {
 /// Returns [`PnsStatus::Proved`] with the first winning move,
 /// [`PnsStatus::Disproved`] when no win exists in the threat space, or
 /// [`PnsStatus::Unknown`] when a limit or the time ran out first. `state`
-/// is the position, any side to move; it is restored.
+/// is the position, any side to move; it is restored. [`Stone::Empty`]
+/// as the attacker gives [`PnsStatus::Unknown`].
+///
+/// The time limit applies only on a budget with a moving clock (see
+/// [`PnsLimits::max_time_s`]); with [`SearchBudget::UNLIMITED`] only
+/// `limits.max_nodes` stops the search.
 ///
 /// # Examples
 ///
