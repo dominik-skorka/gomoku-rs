@@ -372,6 +372,8 @@ pub fn lax_usize(value: &Value) -> Option<usize> {
 }
 
 fn integral_float(f: f64) -> Option<usize> {
+    // `+ 0.0` turns `-0.0` into `0.0`, which pydantic reads as 0.
+    let f = f + 0.0;
     (f.fract() == 0.0 && (0.0..=1e15).contains(&f))
         .then(|| format!("{f:.0}").parse().ok())
         .flatten()
@@ -407,8 +409,11 @@ pub fn lax_bool(value: &Value) -> Option<bool> {
         Value::Boolean(b) => Some(*b),
         Value::Integer(0) => Some(false),
         Value::Integer(1) => Some(true),
-        Value::Float(f) if f.abs() < f64::EPSILON => Some(false),
-        Value::Float(f) if (f - 1.0).abs() < f64::EPSILON => Some(true),
+        // pydantic takes exactly 0.0 (also -0.0) and 1.0, nothing near them.
+        #[allow(clippy::float_cmp, reason = "pydantic compares exactly")]
+        Value::Float(f) if *f == 0.0 => Some(false),
+        #[allow(clippy::float_cmp, reason = "pydantic compares exactly")]
+        Value::Float(f) if *f == 1.0 => Some(true),
         Value::String(s) => match s.to_ascii_lowercase().as_str() {
             "1" | "on" | "t" | "true" | "y" | "yes" => Some(true),
             "0" | "off" | "f" | "false" | "n" | "no" => Some(false),
@@ -419,9 +424,8 @@ pub fn lax_bool(value: &Value) -> Option<bool> {
 }
 
 /// A float as pydantic's lax mode reads it: a float, an integer, a boolean
-/// (`1.0` or `0.0`), or a string that Python's `float()` accepts after
-/// trimming whitespace (`"2.5"`, `"1e3"`, `".5"`, `"inf"`, `"1_0.5"`).
-/// Range checks, which reject `nan`, are the caller's.
+/// (`1.0` or `0.0`), or a string (`"2.5"`, `" 1e3 "`, `".5"`, `"inf"`,
+/// `"1_0.5"`, `"1_e1"`). Range checks, which reject `nan`, are the caller's.
 #[must_use]
 pub fn lax_f64(value: &Value) -> Option<f64> {
     match value {
@@ -432,22 +436,21 @@ pub fn lax_f64(value: &Value) -> Option<f64> {
         )]
         Value::Integer(i) => Some(*i as f64),
         Value::Boolean(b) => Some(if *b { 1.0 } else { 0.0 }),
-        Value::String(s) => parse_python_float(s.trim()),
+        Value::String(s) => parse_pydantic_float(s),
         _ => None,
     }
 }
 
-/// Python's `float(text)` for trimmed text: Rust's grammar (which also
-/// takes `inf`, `nan`, `.5`, `3.`) plus single underscores between digits.
-fn parse_python_float(text: &str) -> Option<f64> {
-    let bytes = text.as_bytes();
-    let underscores_ok = bytes.iter().enumerate().all(|(i, &b)| {
-        b != b'_'
-            || (i > 0
-                && bytes[i - 1].is_ascii_digit()
-                && bytes.get(i + 1).is_some_and(u8::is_ascii_digit))
-    });
-    if !underscores_ok {
+/// pydantic-core's string-to-float rule: Rust's `f64` grammar (which also
+/// takes `inf`, `nan`, `.5`, `3.`) on the trimmed text; failing that, the
+/// untrimmed text with its single underscores removed, as long as it neither
+/// starts nor ends with `_` nor holds `__`. So `"1_.5"` is 1.5, but
+/// `" 1_0"` is rejected: underscores and surrounding whitespace never mix.
+fn parse_pydantic_float(text: &str) -> Option<f64> {
+    if let Ok(f) = text.trim().parse() {
+        return Some(f);
+    }
+    if text.starts_with('_') || text.ends_with('_') || text.contains("__") {
         return None;
     }
     text.replace('_', "").parse().ok()
@@ -619,12 +622,23 @@ mod tests {
             ("1e3", 1000.0),
             ("3.", 3.0),
             (".5", 0.5),
+            // pydantic drops single underscores anywhere, not only between digits.
+            ("1_.5", 1.5),
+            ("1_e1", 10.0),
+            ("1e_1", 10.0),
+            ("._5", 0.5),
+            ("+_1", 1.0),
+            ("-_1", -1.0),
         ] {
             assert_eq!(f(&format!("\"{text}\"")), Some(want), "{text}");
         }
         assert!(f("\"inf\"").is_some_and(f64::is_infinite));
+        assert!(f("\"in_f\"").is_some_and(f64::is_infinite));
         assert!(f("\"nan\"").is_some_and(f64::is_nan));
-        for bad in ["0x10", "", "abc", "1__0", "_1", "1_", "1_.5"] {
+        // ...but not next to surrounding whitespace, at either end, or doubled.
+        for bad in [
+            "0x10", "", "abc", "1__0", "_1", "1_", "_", "1.5_", " 1_0", "1_0 ", "1_ .5",
+        ] {
             assert_eq!(f(&format!("\"{bad}\"")), None, "{bad}");
         }
         assert_eq!(f("[1]"), None);
@@ -662,5 +676,26 @@ mod tests {
             assert_eq!(settings.recording.enabled, expected, "{text}");
         }
         assert!(Settings::from_toml_str("[recording]\nenabled = 2\n").is_err());
+        let b = |text: &str| lax_bool(&format!("v = {text}").parse::<Table>().unwrap()["v"]);
+        assert_eq!(b("1.0"), Some(true));
+        assert_eq!(b("0.0"), Some(false));
+        assert_eq!(b("-0.0"), Some(false));
+        for near in ["1e-20", "0.9999999999999999", "1.0000000000000002"] {
+            assert_eq!(
+                b(near),
+                None,
+                "pydantic takes only exactly 0.0 or 1.0: {near}"
+            );
+        }
+    }
+
+    #[test]
+    fn lax_integers_read_negative_zero_as_zero() {
+        let u = |text: &str| lax_usize(&format!("v = {text}").parse::<Table>().unwrap()["v"]);
+        assert_eq!(u("-0.0"), Some(0));
+        assert_eq!(u("0.0"), Some(0));
+        assert_eq!(u("\"-0\""), Some(0));
+        assert_eq!(u("3.0"), Some(3));
+        assert_eq!(u("-1.0"), None);
     }
 }
