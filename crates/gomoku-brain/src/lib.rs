@@ -46,6 +46,7 @@ mod random;
 mod registry;
 pub mod rng;
 mod search;
+pub mod search_budget;
 mod search_state;
 mod strategies;
 pub mod threat_detect;

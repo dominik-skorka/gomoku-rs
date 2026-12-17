@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use gomoku_brain::{AlphaBetaSettings, EvaluatorName};
 use gomoku_core::{Board, Move, Stone};
 use serde_json::Value;
 
@@ -73,4 +74,43 @@ pub fn rows<'a>(fixture: &'a Value, key: &str) -> &'a Vec<Value> {
     fixture[key]
         .as_array()
         .unwrap_or_else(|| panic!("{key} array"))
+}
+
+/// `alphabeta` settings from a fixture row: the defaults with the row's
+/// fields.
+pub fn alphabeta_settings(row: &Value) -> AlphaBetaSettings {
+    let mut s = AlphaBetaSettings::default();
+    for (key, value) in row.as_object().expect("settings object") {
+        let small = || u8::try_from(num(value)).expect("fits u8");
+        let flag = || value.as_bool().expect("bool");
+        let margin = || value.as_i64().expect("integer");
+        match key.as_str() {
+            "depth" => s.depth = small(),
+            "threat_ordering" => s.threat_ordering = flag(),
+            "threat_extensions" => s.threat_extensions = small(),
+            "null_move_pruning" => s.null_move_pruning = flag(),
+            "null_move_reduction" => s.null_move_reduction = small(),
+            "lmr" => s.lmr = flag(),
+            "lmr_threshold" => s.lmr_threshold = num(value),
+            "lmr_min_depth" => s.lmr_min_depth = small(),
+            "early_game_radius" => s.early_game_radius = num(value),
+            "early_game_threshold" => s.early_game_threshold = num(value),
+            "early_game_max_candidates" => s.early_game_max_candidates = num(value),
+            "early_game_lmr_threshold" => s.early_game_lmr_threshold = num(value),
+            "early_game_futility_margin" => s.early_game_futility_margin = margin(),
+            "max_candidates" => s.max_candidates = num(value),
+            "futility_margin" => s.futility_margin = margin(),
+            "eval_ordering_depth" => s.eval_ordering_depth = small(),
+            "time_limit_s" => s.time_limit_s = value.as_f64().expect("seconds"),
+            "evaluator" => {
+                s.evaluator = value
+                    .as_str()
+                    .expect("name")
+                    .parse::<EvaluatorName>()
+                    .expect("known evaluator");
+            }
+            other => panic!("unknown setting {other}"),
+        }
+    }
+    s
 }

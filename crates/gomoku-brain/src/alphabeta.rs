@@ -1,15 +1,18 @@
 //! The `alphabeta` brain: the search core of Python's `AlphaBetaBrain`.
 //!
-//! Port of `gomoku_brain/alphabeta.py` with time limit and VCF/PNS off
-//! (`time_limit_s = 0`, `vcf_depth = 0`, `qs_vcf_depth = 0`): opening
-//! book, then iterative deepening with aspiration windows over a negamax
+//! Port of `gomoku_brain/alphabeta.py` with VCF/PNS off (`vcf_depth = 0`,
+//! `qs_vcf_depth = 0`): opening book, then iterative deepening with aspiration windows over a negamax
 //! alpha-beta search with a transposition table, null-move pruning, late
 //! move reductions, futility pruning, threat extensions, killer and history
 //! move ordering, and quiescence at the leaves. With the same settings it
 //! chooses Python's moves (`docs/PARITY.md`).
 //!
-//! The registry validates its settings (`registry.rs`, #19); the time
-//! limit comes in #20, VCF and PNS with the `threat` brain.
+//! With `time_limit_s > 0` the search checks a [`SearchBudget`] where
+//! Python does (#20): when it runs out, the move of the last completed
+//! iteration is played, or the emergency move if none completed.
+//!
+//! The registry validates its settings (`registry.rs`, #19); VCF and PNS
+//! come with the `threat` brain.
 
 use std::collections::HashMap;
 
@@ -26,6 +29,7 @@ use crate::error::BrainError;
 use crate::opening::{deduplicate_by_symmetry, lookup_opening_book};
 use crate::priors::compute_priors;
 use crate::search::{SearchOutcome, check_depth, check_side};
+use crate::search_budget::{Clock, SearchBudget, SearchTimeout, monotonic_clock};
 use crate::search_state::SearchState;
 use crate::strategies::{
     Evaluator, EvaluatorName, MoveGenerator, MoveGeneratorName, PatternEvaluator, RadiusGenerator,
@@ -98,13 +102,14 @@ impl DefencePolicy {
 /// Settings of the `alphabeta` brain: Python's `AlphaBetaBrainSettings`,
 /// with Python's defaults.
 ///
-/// The search uses the core fields. The fields of features not ported yet
-/// (`defence_policy`, `top_candidates`, `vcf_depth`, `qs_vcf_depth`,
-/// `time_limit_s`, `selective_pns_nodes`, `vcf_breaker_pns_nodes`,
-/// `vcf_breaker_time_s`, `probe_threads`) are kept so that settings are
-/// validated and recorded like Python's; the search ignores them, and the
-/// registry ([`crate::resolve_spec`]) rejects a non-default `vcf_depth`,
-/// `qs_vcf_depth`, `time_limit_s` or `selective_pns_nodes` (#19). Python's
+/// The search uses the core fields and `time_limit_s` (#20). The fields of
+/// features not ported yet (`defence_policy`, `top_candidates`,
+/// `vcf_depth`, `qs_vcf_depth`, `selective_pns_nodes`,
+/// `vcf_breaker_pns_nodes`, `vcf_breaker_time_s`, `probe_threads`) are
+/// kept so that settings are validated and recorded like Python's; the
+/// search ignores them, and the registry ([`crate::resolve_spec`]) rejects
+/// a non-default `vcf_depth`, `qs_vcf_depth` or `selective_pns_nodes`
+/// (#19). Python's
 /// `opening_book` path is not stored: only its default `""` is accepted.
 ///
 /// The fields are public; [`crate::resolve_spec`] checks Python's ranges.
@@ -158,7 +163,7 @@ pub struct AlphaBetaSettings {
     /// Nodes at least this deep order moves by evaluation, shallower ones
     /// by pattern priors (1-11, default 3).
     pub eval_ordering_depth: u8,
-    /// Seconds per move (0-600, default 0 = no limit; not ported yet, #20).
+    /// Seconds per move (0-600, default 0 = no limit, #20).
     pub time_limit_s: f64,
     /// PNS budget for competing live threes (0-1,000,000, default 0;
     /// not ported yet).
@@ -308,10 +313,14 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
         self.search(board, stone).map(|outcome| outcome.best_move)
     }
 
-    /// The move chosen, with the score of the last iteration and the
-    /// search nodes (Python's `node_count`: calls of the alpha-beta search,
-    /// root included, quiescence excluded). A book move has score and
-    /// nodes 0.
+    /// The move chosen, with the score of the last completed iteration and
+    /// the search nodes (Python's `node_count`: calls of the alpha-beta
+    /// search, root included, quiescence excluded, the nodes of an
+    /// iteration cut by the time limit included). A book move has score
+    /// and nodes 0; an emergency move (no iteration completed, or none
+    /// found a move) has score 0.
+    ///
+    /// With `time_limit_s > 0` the limit is kept on a monotonic clock.
     ///
     /// # Errors
     ///
@@ -323,8 +332,34 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
     /// When a move generator breaks its contract by returning a cell that
     /// is occupied or off the board.
     pub fn search(&self, board: &Board, stone: Stone) -> Result<SearchOutcome, BrainError> {
+        let clock = monotonic_clock();
+        self.search_with_clock(board, stone, &clock)
+    }
+
+    /// [`search`](Self::search) with `time_limit_s` kept on `clock`
+    /// (seconds, never decreasing), which Python reads at the same places:
+    /// once to start the budget (before the opening book), three times
+    /// before iterative deepening, at every alpha-beta and quiescence node
+    /// and for every move the evaluation ordering scores. A counting clock
+    /// makes timeouts reproducible; with `time_limit_s = 0` the clock is
+    /// never read.
+    ///
+    /// # Errors
+    ///
+    /// As [`search`](Self::search).
+    ///
+    /// # Panics
+    ///
+    /// As [`search`](Self::search).
+    pub fn search_with_clock(
+        &self,
+        board: &Board,
+        stone: Stone,
+        clock: Clock<'_>,
+    ) -> Result<SearchOutcome, BrainError> {
         check_depth(self.settings.depth)?;
         check_side(board, stone)?;
+        let budget = SearchBudget::start(self.settings.time_limit_s, clock);
         if let Some(best_move) = lookup_opening_book(board) {
             return Ok(SearchOutcome {
                 best_move,
@@ -332,15 +367,22 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
                 nodes: 0,
             });
         }
-        let mut search = Search::new(self, board, stone);
-        let (best_move, score) = search.iterate(stone);
+        let mut search = Search::new(self, board, stone, budget);
+        // Python's checkpoints around its (disabled) VCF and PNS stages.
+        let prechecks = (0..3).try_for_each(|_| budget.checkpoint());
+        let found = if prechecks.is_ok() {
+            search.iterate(stone)
+        } else {
+            None
+        };
         debug_assert!(
             search.state == SearchState::from_board(board, stone),
             "the search restores its board and hash"
         );
-        let best_move = best_move
-            .or_else(|| emergency_move(board, stone))
-            .ok_or(BrainError::NoMove)?;
+        let (best_move, score) = match found {
+            Some(found) => found,
+            None => (emergency_move(board, stone).ok_or(BrainError::NoMove)?, 0),
+        };
         Ok(SearchOutcome {
             best_move,
             score,
@@ -406,6 +448,7 @@ type History = HashMap<(Stone, u8, u8), i64>;
 /// `_iterative_search`.
 struct Search<'b, E: Evaluator, G> {
     brain: &'b AlphaBetaBrain<E, G>,
+    budget: SearchBudget<'b>,
     state: SearchState,
     tt: TranspositionTable,
     /// Quiescence context; its evaluation cache is the search's.
@@ -418,12 +461,18 @@ struct Search<'b, E: Evaluator, G> {
 }
 
 impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
-    fn new(brain: &'b AlphaBetaBrain<E, G>, board: &Board, stone: Stone) -> Self {
+    fn new(
+        brain: &'b AlphaBetaBrain<E, G>,
+        board: &Board,
+        stone: Stone,
+        budget: SearchBudget<'b>,
+    ) -> Self {
         Self {
             brain,
+            budget,
             state: SearchState::from_board(board, stone),
             tt: TranspositionTable::new(TT_ENTRIES),
-            qs: QuiesceCtx::new(&brain.evaluator),
+            qs: QuiesceCtx::with_budget(&brain.evaluator, budget),
             history: History::new(),
             killers: HashMap::new(),
             nodes: 0,
@@ -431,24 +480,16 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
     }
 
     /// Iterative deepening with aspiration windows: the best move of the
-    /// last iteration that found one, and the last score.
-    fn iterate(&mut self, stone: Stone) -> (Option<Move>, i64) {
-        let ext = self.brain.settings.threat_extensions;
+    /// last completed iteration that found one, and the last completed
+    /// iteration's score. An iteration cut by the time limit is dropped;
+    /// `None` when no completed iteration found a move.
+    fn iterate(&mut self, stone: Stone) -> Option<(Move, i64)> {
         let mut best_move = None;
         let mut prev_score: Option<i64> = None;
         for depth in 1..=i32::from(self.brain.settings.depth) {
             self.killers.clear();
-            let (score, mv) = match prev_score {
-                Some(prev) if prev.unsigned_abs() < ASPIRATION_LIMIT => {
-                    let (a, b) = (prev - ASPIRATION_WINDOW, prev + ASPIRATION_WINDOW);
-                    let narrow = self.alphabeta(depth, a, b, stone, ext, true);
-                    if narrow.0 <= a || narrow.0 >= b {
-                        self.alphabeta(depth, -INFINITY, INFINITY, stone, ext, true)
-                    } else {
-                        narrow
-                    }
-                }
-                _ => self.alphabeta(depth, -INFINITY, INFINITY, stone, ext, true),
+            let Ok((score, mv)) = self.iteration(depth, prev_score, stone) else {
+                break;
             };
             prev_score = Some(score);
             if mv.is_some() {
@@ -458,7 +499,30 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
                 break;
             }
         }
-        (best_move, prev_score.unwrap_or(0))
+        best_move.map(|mv| (mv, prev_score.unwrap_or(0)))
+    }
+
+    /// One iteration at `depth`: a window around `prev_score`, widened on
+    /// failure, or the full window.
+    fn iteration(
+        &mut self,
+        depth: i32,
+        prev_score: Option<i64>,
+        stone: Stone,
+    ) -> Result<(i64, Option<Move>), SearchTimeout> {
+        let ext = self.brain.settings.threat_extensions;
+        match prev_score {
+            Some(prev) if prev.unsigned_abs() < ASPIRATION_LIMIT => {
+                let (a, b) = (prev - ASPIRATION_WINDOW, prev + ASPIRATION_WINDOW);
+                let narrow = self.alphabeta(depth, a, b, stone, ext, true)?;
+                if narrow.0 <= a || narrow.0 >= b {
+                    self.alphabeta(depth, -INFINITY, INFINITY, stone, ext, true)
+                } else {
+                    Ok(narrow)
+                }
+            }
+            _ => self.alphabeta(depth, -INFINITY, INFINITY, stone, ext, true),
+        }
     }
 
     fn play(&mut self, mv: Move, stone: Stone) {
@@ -484,7 +548,7 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
             .or_insert_with(|| evaluator.evaluate(state, stone))
     }
 
-    fn quiesce(&mut self, alpha: i64, beta: i64, stone: Stone) -> i64 {
+    fn quiesce(&mut self, alpha: i64, beta: i64, stone: Stone) -> Result<i64, SearchTimeout> {
         quiesce(
             &mut self.state,
             alpha,
@@ -498,6 +562,8 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
 
     /// Python's `_alphabeta`: the score of the position for `stone` to move
     /// and its best move. Bounds below `-INFINITY` are read as `-INFINITY`.
+    /// The node is counted, then the budget checked, like Python; the
+    /// state is restored on every return, a timeout included.
     #[allow(
         clippy::too_many_lines,
         reason = "one function, like Python's, keeps the port reviewable side by side"
@@ -510,12 +576,13 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
         stone: Stone,
         ext_left: u8,
         allow_null: bool,
-    ) -> (i64, Option<Move>) {
+    ) -> Result<(i64, Option<Move>), SearchTimeout> {
         self.nodes += 1;
+        self.budget.checkpoint()?;
         let settings = self.brain.settings;
         let (mut alpha, mut beta) = (alpha.max(-INFINITY), beta.max(-INFINITY));
         let Some(opponent) = stone.opponent() else {
-            return (0, None);
+            return Ok((0, None));
         };
         let zh = self.state.zobrist();
 
@@ -529,12 +596,12 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
             && e.ext_left == ext_left
         {
             match e.bound {
-                Bound::Exact => return (e.score, e.best_move),
+                Bound::Exact => return Ok((e.score, e.best_move)),
                 Bound::Lower => alpha = alpha.max(e.score),
                 Bound::Upper => beta = beta.min(e.score),
             }
             if alpha >= beta {
-                return (e.score, e.best_move);
+                return Ok((e.score, e.best_move));
             }
         }
 
@@ -548,23 +615,22 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
         {
             let null_depth = (depth - 1 - i32::from(settings.null_move_reduction)).max(0);
             self.state.pass_turn();
-            let null_score = if null_depth <= 0 {
-                -self.quiesce(-beta, -beta + 1, opponent)
+            let null_child = if null_depth <= 0 {
+                self.quiesce(-beta, -beta + 1, opponent)
             } else {
-                -self
-                    .alphabeta(null_depth, -beta, -beta + 1, opponent, ext_left, false)
-                    .0
+                self.alphabeta(null_depth, -beta, -beta + 1, opponent, ext_left, false)
+                    .map(|(score, _)| score)
             };
             self.state.pass_turn();
-            if null_score >= beta {
-                return (beta, None);
+            if -null_child? >= beta {
+                return Ok((beta, None));
             }
         }
 
         let is_early = self.state.stone_count() <= settings.early_game_threshold;
         let mut candidates = self.brain.candidates(&self.state, stone, is_early);
         if candidates.is_empty() {
-            return (0, None);
+            return Ok((0, None));
         }
         let (futility_margin, lmr_threshold, lmr_min_depth, cap) = if is_early {
             (
@@ -589,12 +655,12 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
             let is_win = check_win(&self.state, urgent);
             self.take_back();
             if is_win {
-                return (WIN + i64::from(depth), Some(urgent));
+                return Ok((WIN + i64::from(depth), Some(urgent)));
             }
             candidates.retain(|&mv| mv != urgent);
             candidates.insert(0, urgent);
         } else if depth >= i32::from(settings.eval_ordering_depth) {
-            candidates = self.order_moves(&candidates, stone, depth, tt_move);
+            candidates = self.order_moves(&candidates, stone, depth, tt_move)?;
         } else {
             fours = own_four_moves(&self.state, &candidates, stone);
             candidates = self.prior_order(&candidates, stone, depth, tt_move, &fours);
@@ -632,7 +698,7 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
                 let score = WIN + i64::from(depth);
                 self.tt
                     .store(zh, tt_depth(depth), score, Bound::Exact, Some(mv), ext_left);
-                return (score, Some(mv));
+                return Ok((score, Some(mv)));
             }
 
             // Threat extension: a four-threat move keeps the depth.
@@ -651,37 +717,18 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
                 || tt_move == Some(mv)
                 || self.killers.get(&depth).is_some_and(|k| k.contains(&mv));
 
-            let score = if depth <= 1 {
-                -self.quiesce(-beta, -alpha, opponent)
-            } else if i == 0 {
-                -self
-                    .alphabeta(child_depth, -beta, -alpha, opponent, child_ext, true)
-                    .0
-            } else {
-                // Late move reduction, then a zero-window scout (PVS).
-                let reduced =
-                    settings.lmr && depth >= lmr_min_depth && i >= lmr_threshold && !is_tactical;
-                let scout_depth = if reduced {
-                    (child_depth - 1).max(1)
-                } else {
-                    child_depth
-                };
-                let mut score = -self
-                    .alphabeta(scout_depth, -alpha - 1, -alpha, opponent, child_ext, true)
-                    .0;
-                if reduced && score > alpha {
-                    score = -self
-                        .alphabeta(child_depth, -alpha - 1, -alpha, opponent, child_ext, true)
-                        .0;
-                }
-                if alpha < score && score < beta {
-                    score = -self
-                        .alphabeta(child_depth, -beta, -score, opponent, child_ext, true)
-                        .0;
-                }
-                score
-            };
+            let child = self.child_score(
+                depth,
+                child_depth,
+                (alpha, beta),
+                opponent,
+                child_ext,
+                i,
+                (lmr_min_depth, lmr_threshold),
+                is_tactical,
+            );
             self.take_back();
+            let score = child?;
 
             if score > best_score {
                 best_score = score;
@@ -705,7 +752,57 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
         };
         self.tt
             .store(zh, tt_depth(depth), best_score, bound, best_move, ext_left);
-        (best_score, best_move)
+        Ok((best_score, best_move))
+    }
+
+    /// The score of the `i`-th candidate, already played, for the mover
+    /// (`opponent` is now to move): quiescence at the frontier, a full window for the first
+    /// move, else late move reduction and a zero-window scout (PVS) with
+    /// re-searches. The caller takes the move back, also on a timeout.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the loop state of Python's `_alphabeta` that this part of it reads"
+    )]
+    fn child_score(
+        &mut self,
+        depth: i32,
+        child_depth: i32,
+        (alpha, beta): (i64, i64),
+        opponent: Stone,
+        child_ext: u8,
+        i: usize,
+        (lmr_min_depth, lmr_threshold): (i32, usize),
+        is_tactical: bool,
+    ) -> Result<i64, SearchTimeout> {
+        if depth <= 1 {
+            return Ok(-self.quiesce(-beta, -alpha, opponent)?);
+        }
+        if i == 0 {
+            return Ok(-self
+                .alphabeta(child_depth, -beta, -alpha, opponent, child_ext, true)?
+                .0);
+        }
+        let settings = self.brain.settings;
+        let reduced = settings.lmr && depth >= lmr_min_depth && i >= lmr_threshold && !is_tactical;
+        let scout_depth = if reduced {
+            (child_depth - 1).max(1)
+        } else {
+            child_depth
+        };
+        let mut score = -self
+            .alphabeta(scout_depth, -alpha - 1, -alpha, opponent, child_ext, true)?
+            .0;
+        if reduced && score > alpha {
+            score = -self
+                .alphabeta(child_depth, -alpha - 1, -alpha, opponent, child_ext, true)?
+                .0;
+        }
+        if alpha < score && score < beta {
+            score = -self
+                .alphabeta(child_depth, -beta, -score, opponent, child_ext, true)?
+                .0;
+        }
+        Ok(score)
     }
 
     /// Stores `mv` as a killer at `depth`: most recent first, no
@@ -778,7 +875,7 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
         stone: Stone,
         depth: i32,
         tt_move: Option<Move>,
-    ) -> Vec<Move> {
+    ) -> Result<Vec<Move>, SearchTimeout> {
         let (mut promoted, rest) = self.promote(candidates, depth, tt_move);
         let (threats, quiet) = if self.brain.settings.threat_ordering {
             split_threats(&self.state, &rest, stone, true)
@@ -786,30 +883,32 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
             (Vec::new(), rest)
         };
         for tier in [threats, quiet] {
-            let mut scored: Vec<(i64, Move)> = tier
-                .into_iter()
-                .map(|mv| (self.score_move(mv, stone), mv))
-                .collect();
+            let mut scored = Vec::with_capacity(tier.len());
+            for mv in tier {
+                scored.push((self.score_move(mv, stone)?, mv));
+            }
             scored.sort_by_key(|&(score, _)| std::cmp::Reverse(score));
             promoted.extend(scored.into_iter().map(|(_, mv)| mv));
         }
-        promoted
+        Ok(promoted)
     }
 
     /// The mover's evaluation after `mv` plus its history score. The cache
     /// holds the evaluation for the side to move in the cached position,
     /// here the opponent, so it is negated.
-    fn score_move(&mut self, mv: Move, stone: Stone) -> i64 {
+    /// Checks the budget first, like Python's `_score_move`.
+    fn score_move(&mut self, mv: Move, stone: Stone) -> Result<i64, SearchTimeout> {
+        self.budget.checkpoint()?;
         let opponent = stone.opponent().unwrap_or(Stone::Empty);
         self.play(mv, stone);
         let score = -self.cached_eval(opponent);
         self.take_back();
-        score
+        Ok(score
             + self
                 .history
                 .get(&(stone, mv.row, mv.col))
                 .copied()
-                .unwrap_or(0)
+                .unwrap_or(0))
     }
 }
 
@@ -973,7 +1072,7 @@ mod tests {
         b: &Board,
         stone: Stone,
     ) -> Search<'b, PatternEvaluator, RadiusGenerator> {
-        Search::new(brain, b, stone)
+        Search::new(brain, b, stone, SearchBudget::UNLIMITED)
     }
 
     #[test]
@@ -1023,7 +1122,9 @@ mod tests {
         let brain = AlphaBetaBrain::new(settings(3));
         let mut s = search_on(&brain, &b, X);
         let before = s.state.clone();
-        let (score, mv) = s.alphabeta(2, -90_000, -89_999, X, 0, true);
+        let (score, mv) = s
+            .alphabeta(2, -90_000, -89_999, X, 0, true)
+            .expect("no time limit");
         assert!(score >= -89_999);
         let mv = mv.expect("a move");
         assert_eq!(s.killers[&2], [mv]);
@@ -1051,13 +1152,20 @@ mod tests {
         let hash = s.state.zobrist();
         assert_eq!(hash, hash_board(&b, X));
         // A zero window far below the evaluation passes and prunes.
-        let (score, mv) = s.alphabeta(3, -50_001, -50_000, X, 0, true);
+        let (score, mv) = s
+            .alphabeta(3, -50_001, -50_000, X, 0, true)
+            .expect("no time limit");
         assert_eq!((score, mv), (-50_000, None), "null move cut-off");
         assert_eq!(s.state.zobrist(), hash);
         assert_eq!(s.state.ply(), 0);
         // Without null moves the same window searches a move.
         let mut s = search_on(&brain, &b, X);
-        assert!(s.alphabeta(3, -50_001, -50_000, X, 0, false).1.is_some());
+        assert!(
+            s.alphabeta(3, -50_001, -50_000, X, 0, false)
+                .expect("no time limit")
+                .1
+                .is_some()
+        );
     }
 
     #[test]
@@ -1070,12 +1178,15 @@ mod tests {
         // An exact entry deep enough to answer, searched with 1 extension left.
         s.tt.store(zh, 9, 12_345, Bound::Exact, Some(fake), 1);
         assert_eq!(
-            s.alphabeta(3, -INFINITY, INFINITY, O, 1, true),
+            s.alphabeta(3, -INFINITY, INFINITY, O, 1, true)
+                .expect("no time limit"),
             (12_345, Some(fake)),
             "the same allowance uses the entry"
         );
         assert_eq!(s.nodes, 1);
-        let (score, mv) = s.alphabeta(3, -INFINITY, INFINITY, O, 0, true);
+        let (score, mv) = s
+            .alphabeta(3, -INFINITY, INFINITY, O, 0, true)
+            .expect("no time limit");
         assert_ne!(score, 12_345, "another allowance searches");
         assert_ne!(mv, Some(fake));
         assert!(s.nodes > 2);
@@ -1139,7 +1250,7 @@ mod tests {
             (i64::MAX, i64::MAX),
             (i64::MIN, i64::MAX),
         ] {
-            let _ = s.alphabeta(3, a, z, O, 2, true);
+            let _ = s.alphabeta(3, a, z, O, 2, true).expect("no time limit");
             assert_eq!(s.state.ply(), 0);
         }
     }
@@ -1159,5 +1270,116 @@ mod tests {
         let b = board(&[(7, 7, X)]);
         assert_eq!(emergency_move(&b, O), Some(Move::new(6, 7)));
         assert_eq!(emergency_move(&b, Stone::Empty), None);
+    }
+
+    /// A middle game on 15x15 with threats for both sides.
+    fn middle_game() -> Board {
+        board(&[
+            (7, 7, X),
+            (7, 8, O),
+            (8, 8, X),
+            (6, 6, O),
+            (9, 9, X),
+            (6, 8, O),
+            (8, 6, X),
+            (8, 7, O),
+            (6, 7, X),
+            (5, 8, O),
+            (9, 7, X),
+        ])
+    }
+
+    #[test]
+    fn a_timeout_at_any_node_restores_the_board_and_hash() {
+        // Null move, LMR and extensions on, so every take-back path runs.
+        let all_on = AlphaBetaSettings {
+            depth: 4,
+            threat_extensions: 2,
+            null_move_pruning: true,
+            null_move_reduction: 1,
+            lmr: true,
+            lmr_threshold: 2,
+            lmr_min_depth: 2,
+            eval_ordering_depth: 2,
+            ..AlphaBetaSettings::default()
+        };
+        let positions = [
+            (middle_game(), O),
+            (
+                board(&[(7, 7, X), (7, 8, O), (8, 8, X), (6, 6, O), (9, 9, X)]),
+                O,
+            ),
+        ];
+        for settings in [settings(4), all_on] {
+            let brain = AlphaBetaBrain::new(settings);
+            for (b, stone) in &positions {
+                let start = SearchState::from_board(b, *stone);
+                let (mut limit, mut completed) = (1_u32, false);
+                while !completed {
+                    let reads = std::cell::Cell::new(0_u32);
+                    let clock = || {
+                        reads.set(reads.get() + 1);
+                        f64::from(reads.get())
+                    };
+                    let budget = SearchBudget::start(f64::from(limit), &clock);
+                    let mut search = Search::new(&brain, b, *stone, budget);
+                    let found = search.iterate(*stone);
+                    assert!(search.state == start, "limit {limit}: state restored");
+                    assert_eq!(search.qs.budget.expired(), reads.get() > limit);
+                    completed = reads.get() <= limit;
+                    if completed {
+                        assert!(found.is_some(), "a completed search finds a move");
+                    }
+                    // Every read up to 300, then sparser.
+                    limit += if limit < 300 { 1 } else { limit / 7 };
+                }
+                assert!(limit > 300, "the sweep reached deep cuts");
+            }
+        }
+    }
+
+    #[test]
+    fn the_real_clock_keeps_the_time_limit() {
+        let brain = AlphaBetaBrain::new(AlphaBetaSettings {
+            depth: 10,
+            time_limit_s: 0.25,
+            ..AlphaBetaSettings::default()
+        });
+        let b = middle_game();
+        let start = std::time::Instant::now();
+        let outcome = brain.search(&b, O).unwrap();
+        let elapsed = start.elapsed().as_secs_f64();
+        assert!(
+            b.is_valid_move(outcome.best_move),
+            "{:?}",
+            outcome.best_move
+        );
+        assert!(elapsed < 0.5, "took {elapsed:.3} s for a 0.25 s limit");
+    }
+
+    #[test]
+    fn a_timeout_before_any_iteration_plays_the_emergency_move() {
+        // A clock reading 0, 1, 2, ... and a 1 s limit: the start reads 0,
+        // so the deadline is 1, and the first pre-search checkpoint (reading
+        // 1) times out before any node.
+        let b = middle_game();
+        let reads = std::cell::Cell::new(0_u32);
+        let clock = || {
+            let now = f64::from(reads.get());
+            reads.set(reads.get() + 1);
+            now
+        };
+        let brain = AlphaBetaBrain::new(AlphaBetaSettings {
+            time_limit_s: 1.0,
+            ..AlphaBetaSettings::default()
+        });
+        let outcome = brain.search_with_clock(&b, O, &clock).unwrap();
+        assert_eq!(outcome.best_move, emergency_move(&b, O).unwrap());
+        assert_eq!((outcome.score, outcome.nodes), (0, 0));
+        assert_eq!(
+            reads.get(),
+            2,
+            "the start and the first pre-search checkpoint"
+        );
     }
 }

@@ -664,14 +664,12 @@ mod tests {
             resolve_text("alphabeta,vcf_depth=0", &table).unwrap_err(),
             format!("brains.alphabeta.qs_vcf_depth: {NOT_PORTED}")
         );
-        assert_eq!(
-            resolve_text(
-                "alphabeta,vcf_depth=0,qs_vcf_depth=0,time_limit_s=4",
-                &table
-            )
-            .unwrap_err(),
-            format!("time_limit_s: {NOT_PORTED}")
-        );
+        let Ok(Resolved::Brain(BrainSpec::AlphaBeta(timed))) =
+            resolve_text("alphabeta,vcf_depth=0,qs_vcf_depth=0", &table)
+        else {
+            panic!("the time limit is ported (#20)");
+        };
+        assert_eq!(timed.time_limit_s, 120.0);
         let Ok(Resolved::Brain(BrainSpec::AlphaBeta(s))) = resolve_text(
             "alphabeta,vcf_depth=0,qs_vcf_depth=0,time_limit_s=0",
             &table,

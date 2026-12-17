@@ -347,7 +347,6 @@ fn alphabeta_settings(
     let not_ported = [
         ("vcf_depth", s.vcf_depth != 0),
         ("qs_vcf_depth", s.qs_vcf_depth != 0),
-        ("time_limit_s", s.time_limit_s != 0.0),
         ("opening_book", opening_book_set),
         ("selective_pns_nodes", s.selective_pns_nodes != 0),
     ];

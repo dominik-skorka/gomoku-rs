@@ -301,6 +301,33 @@ fn python_alphabeta_alias_needs_its_vcf_turned_off() {
     assert_eq!(settings["time_limit_s"], 0.0);
 }
 
+/// A time limit is ported (#20): the game is played and the limit
+/// recorded.
+#[test]
+fn alphabeta_plays_with_a_time_limit() {
+    let dir = scratch_dir("alphabeta-time-limit");
+    let args = [
+        "--board-size",
+        "9",
+        "--black",
+        "alphabeta,time_limit_s=0.2",
+        "--white",
+        "negamax",
+        "--record",
+        "--record-dir",
+        "rec",
+    ];
+    let output = play(&dir, &args, "");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let record: Value =
+        serde_json::from_str(&fs::read_to_string(recording(&dir.join("rec"))).unwrap()).unwrap();
+    assert!(
+        moves_of(&record).len() >= 9,
+        "a game needs at least 9 moves to end"
+    );
+    assert_eq!(record["players"][0]["settings"]["time_limit_s"], 0.2);
+}
+
 /// `alphabeta_basic` in place of negamax plays the same games, and its
 /// recording names it with negamax's settings.
 #[test]

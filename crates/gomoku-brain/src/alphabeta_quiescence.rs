@@ -2,7 +2,7 @@
 //!
 //! Port of `gomoku_brain/alphabeta_quiescence.py` at Python `57bead3`,
 //! without its VCF branch (`qs_vcf_depth = 0`, Python's default; the VCF
-//! probe comes with the `threat` phase) and without the time budget (#20).
+//! probe comes with the `threat` phase).
 //!
 //! At the leaves of the main search, [`quiesce`] goes on along forcing
 //! lines only: immediate wins, mandatory blocks, and moves that make or
@@ -14,6 +14,7 @@ use gomoku_core::{BoardView, Move, SearchBoard, Stone};
 
 use crate::alphabeta_ordering::{check_win, split_threats};
 use crate::candidates;
+use crate::search_budget::{SearchBudget, SearchTimeout};
 use crate::search_state::SearchState;
 use crate::strategies::Evaluator;
 use crate::threat_detect::find_winning_move;
@@ -39,7 +40,7 @@ pub const INFINITY: i64 = i64::MAX;
 pub type EvalCache = ZobristMap<i64>;
 
 /// What one search's quiescence calls share (Python's `QuiesceCtx`
-/// without its VCF and budget fields).
+/// without its VCF fields).
 #[derive(Debug)]
 pub struct QuiesceCtx<'e, E: Evaluator + ?Sized> {
     /// The brain's static evaluation, for the stand-pat score.
@@ -49,16 +50,25 @@ pub struct QuiesceCtx<'e, E: Evaluator + ?Sized> {
     /// Calls of [`quiesce`] so far (Python's `nodes`), for diagnostics;
     /// not part of parity.
     pub nodes: u64,
+    /// The move's time budget, checked at every call.
+    pub budget: SearchBudget<'e>,
 }
 
 impl<'e, E: Evaluator + ?Sized> QuiesceCtx<'e, E> {
-    /// A context with an empty cache and no nodes counted.
+    /// A context with an empty cache, no nodes counted and no time limit.
     #[must_use]
     pub fn new(evaluator: &'e E) -> Self {
+        Self::with_budget(evaluator, SearchBudget::UNLIMITED)
+    }
+
+    /// A context with an empty cache, no nodes counted and `budget`.
+    #[must_use]
+    pub fn with_budget(evaluator: &'e E, budget: SearchBudget<'e>) -> Self {
         Self {
             evaluator,
             eval_cache: EvalCache::default(),
             nodes: 0,
+            budget,
         }
     }
 }
@@ -116,14 +126,18 @@ fn take_back(state: &mut SearchState) {
 /// Use [`INFINITY`] for an open window bound; bounds below `-INFINITY`
 /// are read as `-INFINITY`, so negating them cannot overflow. `state` is
 /// restored before
-/// every return; `ctx` counts the call and caches evaluations. A `stone`
-/// that is not a player scores 0.
+/// every return, a timeout included; `ctx` counts the call and caches
+/// evaluations. A `stone` that is not a player scores 0.
+///
+/// # Errors
+///
+/// [`SearchTimeout`] once `ctx.budget` has expired: each call checks it
+/// first, before counting itself, like Python.
 ///
 /// # Panics
 ///
 /// Only on a broken internal invariant: the search plays cells it found
 /// empty.
-#[must_use]
 pub fn quiesce<E: Evaluator + ?Sized>(
     state: &mut SearchState,
     alpha: i64,
@@ -132,26 +146,27 @@ pub fn quiesce<E: Evaluator + ?Sized>(
     ctx: &mut QuiesceCtx<'_, E>,
     qs_depth: i32,
     forced_left: u32,
-) -> i64 {
+) -> Result<i64, SearchTimeout> {
+    ctx.budget.checkpoint()?;
     ctx.nodes += 1;
     let (mut alpha, beta) = (alpha.max(-INFINITY), beta.max(-INFINITY));
     let child_depth = qs_depth.saturating_sub(1);
     let Some(opponent) = stone.opponent() else {
-        return 0;
+        return Ok(0);
     };
 
     // Mandatory defence: own win first, then the opponent's.
     if find_winning_move(state, stone).is_some() {
-        return WIN;
+        return Ok(WIN);
     }
     if let Some(threat) = find_winning_move(state, opponent) {
         play(state, threat, stone);
         let score = if find_winning_move(state, opponent).is_some() {
-            -WIN // a second winning cell: no single block stops both
+            Ok(-WIN) // a second winning cell: no single block stops both
         } else if forced_left == 0 {
-            -stand_pat(state, opponent, ctx)
+            Ok(-stand_pat(state, opponent, ctx))
         } else {
-            -quiesce(
+            quiesce(
                 state,
                 -beta,
                 -alpha,
@@ -160,12 +175,13 @@ pub fn quiesce<E: Evaluator + ?Sized>(
                 child_depth,
                 forced_left - 1,
             )
+            .map(|child| -child)
         };
         take_back(state);
         return score;
     }
     if state.is_full() {
-        return 0;
+        return Ok(0);
     }
 
     // Python's VCF probe would go here (qs_vcf_depth > 0 only).
@@ -173,25 +189,25 @@ pub fn quiesce<E: Evaluator + ?Sized>(
     // Standing pat: legal here, as no defence is mandatory.
     let stand = stand_pat(state, stone, ctx);
     if stand >= beta {
-        return stand;
+        return Ok(stand);
     }
     alpha = alpha.max(stand);
     if qs_depth <= 0 {
-        return stand;
+        return Ok(stand);
     }
 
     // Only forcing moves.
     let threats = get_threat_moves(state, stone);
     if threats.is_empty() {
-        return stand;
+        return Ok(stand);
     }
     for mv in threats {
         play(state, mv, stone);
         if check_win(state, mv) {
             take_back(state);
-            return WIN;
+            return Ok(WIN);
         }
-        let score = -quiesce(
+        let child = quiesce(
             state,
             -beta,
             -alpha,
@@ -201,12 +217,13 @@ pub fn quiesce<E: Evaluator + ?Sized>(
             forced_left,
         );
         take_back(state);
+        let score = -child?;
         if score >= beta {
-            return score;
+            return Ok(score);
         }
         alpha = alpha.max(score);
     }
-    alpha
+    Ok(alpha)
 }
 
 #[cfg(test)]
@@ -262,7 +279,8 @@ mod tests {
             &mut ctx,
             qs_depth,
             forced_left,
-        );
+        )
+        .expect("no time limit");
         assert_eq!(
             (state.cells().to_vec(), state.ply(), state.zobrist()),
             before,
@@ -346,7 +364,7 @@ mod tests {
                 MAX_QS_DEPTH,
                 8
             ),
-            50
+            Ok(50)
         );
         assert_eq!(ctx.nodes, 1);
         assert_eq!(ctx.eval_cache.get(&s.zobrist()), Some(&50));
@@ -412,12 +430,46 @@ mod tests {
                 i32::MIN,
                 1
             ),
-            14
+            Ok(14)
         );
         assert_eq!(
             quiesce(&mut s, i64::MIN, i64::MIN, Stone::Black, &mut ctx, 4, 1),
-            14
+            Ok(14)
         );
+    }
+
+    #[test]
+    fn a_timeout_anywhere_restores_the_state_and_counts_python_s_nodes() {
+        // The open-three search of `an_open_four_found_by_the_threat_search_wins`
+        // visits several nodes; cut it after each clock read in turn.
+        let start = state(&row(7, &[5, 6, 7], Stone::Black), Stone::Black);
+        let before = (start.cells().to_vec(), start.ply(), start.zobrist());
+        let evaluator = Fixed(7);
+        let mut full = None;
+        for limit in 1_u32..200 {
+            let reads = std::cell::Cell::new(0_u32);
+            let clock = || {
+                reads.set(reads.get() + 1);
+                f64::from(reads.get())
+            };
+            let budget = SearchBudget::start(f64::from(limit), &clock);
+            let mut ctx = QuiesceCtx::with_budget(&evaluator, budget);
+            let mut s = start.clone();
+            let result = quiesce(&mut s, -INFINITY, INFINITY, Stone::Black, &mut ctx, 1, 8);
+            assert_eq!((s.cells().to_vec(), s.ply(), s.zobrist()), before);
+            // Each call reads once, before counting itself; read 1 started
+            // the budget, so `limit` reads end it.
+            match result {
+                Err(SearchTimeout) => assert_eq!(ctx.nodes, u64::from(limit) - 1),
+                Ok(score) => {
+                    full = Some((score, ctx.nodes, limit));
+                    break;
+                }
+            }
+        }
+        let (score, nodes, limit) = full.expect("the search ends within 200 reads");
+        assert_eq!(score, WIN);
+        assert_eq!(u64::from(limit), nodes + 1, "the first limit that suffices");
     }
 
     #[test]

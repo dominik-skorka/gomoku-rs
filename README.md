@@ -28,7 +28,7 @@ brain: negamax with plain alpha-beta pruning, checked to choose the same moves
 as negamax while searching fewer positions (see
 [docs/PARITY.md](docs/PARITY.md)). `alphabeta` (parent issue
 [#14](https://github.com/dominik-skorka/gomoku-rs/issues/14)) is the port of
-Python's alpha-beta brain without its time limit, VCF and PNS searches yet;
+Python's alpha-beta brain without its VCF and PNS searches yet;
 it chooses Python's moves. The `gomoku` binary plays and replays
 games in the terminal. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the
 crates and types onto the Python packages.
@@ -68,9 +68,12 @@ gomoku play --black keyboard --white negamax,depth=3,evaluator=pattern_open3
 gomoku play --black alphabeta_basic,depth=3 --white negamax,depth=3 --board-size 15
 gomoku play --black alphabeta,depth=4,lmr=true --white negamax,depth=2
 
-# Python's gomoku.toml aliases of alphabeta switch on VCF and a time limit,
-# which are not ported yet; turn them off to play the alias.
-gomoku play --black alphabeta,vcf_depth=0,qs_vcf_depth=0,selective_pns_nodes=0,time_limit_s=0
+# A time limit per move: the deepest completed iteration within 0.5 s.
+gomoku play --black alphabeta,depth=10,time_limit_s=0.5 --white negamax,depth=2
+
+# Python's gomoku.toml aliases of alphabeta switch on VCF, which is not
+# ported yet; turn it off to play the alias.
+gomoku play --black alphabeta,vcf_depth=0,qs_vcf_depth=0,selective_pns_nodes=0
 
 # Random players repeat the same game with the same seed (Rust only).
 gomoku play --black random --white random --seed 42
@@ -89,9 +92,10 @@ Type moves as a column letter and a row number, e.g. `H8` or `h8`.
 Brain settings: `depth` (1-10, default 3), `evaluator` (`pattern`,
 `pattern_open3`), `move_generator` (`radius`). `alphabeta` takes every
 setting of Python's `AlphaBetaBrainSettings` (default depth 4) with Python's
-ranges; a non-default `vcf_depth`, `qs_vcf_depth`, `selective_pns_nodes`,
-`opening_book` or `time_limit_s` is an error ("not available in the Rust
-port yet"). As in Python, `[diagnostics] top_candidates` is recorded as the
+ranges; a non-default `vcf_depth`, `qs_vcf_depth`, `selective_pns_nodes`
+or `opening_book` is an error ("not available in the Rust port yet").
+`time_limit_s` (seconds, 0 = none) stops the search when it runs out and
+plays the move of the last completed iteration. As in Python, `[diagnostics] top_candidates` is recorded as the
 `alphabeta` setting of that name unless the alias sets it.
 
 ### Playback

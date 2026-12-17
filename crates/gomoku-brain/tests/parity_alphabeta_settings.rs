@@ -70,7 +70,6 @@ fn first_not_ported(valid: &Json) -> Option<&'static str> {
     [
         "vcf_depth",
         "qs_vcf_depth",
-        "time_limit_s",
         "opening_book",
         "selective_pns_nodes",
     ]
@@ -134,5 +133,7 @@ fn alphabeta_settings_verdicts_match_python() {
         }
     }
     println!("{accepted} accepted, {not_ported} not ported, {rejected} rejected");
-    assert!(accepted > 40 && not_ported >= 10 && rejected > 40);
+    // Exact counts: a case changing category shows. The three tables with
+    // only `time_limit_s` not ported moved to "accepted" with #20.
+    assert_eq!((accepted, not_ported, rejected), (79, 7, 61));
 }

@@ -78,13 +78,14 @@ fn alphabeta_aliases_are_validated() {
     let brains = table(
         "[ab]\ntype = \"alphabeta\"\ndepth = \"6\"\nlmr = \"yes\"\nnull_move_pruning = 1\n\
          vcf_breaker_time_s = \"0.5\"\ndefence_policy = \"fixed\"\nprobe_threads = 4\n\
-         evaluator = \"pattern_open3\"\nopening_book = \"\"\ntime_limit_s = 0\n",
+         evaluator = \"pattern_open3\"\nopening_book = \"\"\ntime_limit_s = \"0.4\"\n",
     );
     let Ok(BrainSpec::AlphaBeta(s)) = resolve_spec("ab", &brains) else {
         panic!("alphabeta alias");
     };
     assert_eq!((s.depth, s.lmr, s.null_move_pruning), (6, true, true));
     assert_eq!((s.vcf_breaker_time_s, s.probe_threads), (0.5, 4));
+    assert_eq!(s.time_limit_s, 0.4, "the time limit is ported (#20)");
     assert_eq!(s.defence_policy, gomoku_brain::DefencePolicy::Fixed);
     assert_eq!(s.evaluator, gomoku_brain::EvaluatorName::PatternOpen3);
     assert_eq!(
@@ -94,7 +95,6 @@ fn alphabeta_aliases_are_validated() {
     for (setting, message) in [
         ("vcf_depth = 20", format!("vcf_depth: {NOT_PORTED}")),
         ("qs_vcf_depth = 1", format!("qs_vcf_depth: {NOT_PORTED}")),
-        ("time_limit_s = 0.4", format!("time_limit_s: {NOT_PORTED}")),
         (
             "opening_book = \"book.json\"",
             format!("opening_book: {NOT_PORTED}"),
