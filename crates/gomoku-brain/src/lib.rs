@@ -27,6 +27,7 @@
 //!   searches and the threat space they search in,
 //! - [`threat_search`]: VCF and VCT, the forced-win searches by fours and
 //!   threats, with their caches and the VCF breaker classification,
+//! - [`pns`]: proof-number search in threat space,
 //! - [`RandomBrain`]: a seeded random candidate,
 //! - [`resolve_brain`]: brains by name or `[brains.<alias>]` table.
 //!
@@ -45,6 +46,7 @@ pub mod line_patterns;
 mod minimax;
 mod negamax;
 pub mod opening;
+pub mod pns;
 pub mod priors;
 mod random;
 mod registry;

@@ -19,7 +19,7 @@ use crate::line_patterns::{
 
 /// The cells a scan tries: empty cells within distance 2 of a stone,
 /// row-major; none on an empty board.
-fn scan_cells(board: &(impl BoardView + ?Sized)) -> Vec<Move> {
+pub(crate) fn scan_cells(board: &(impl BoardView + ?Sized)) -> Vec<Move> {
     if board.stone_count() == 0 {
         return Vec::new();
     }
@@ -257,7 +257,7 @@ pub fn has_any_four_threat(board: &(impl BoardView + ?Sized), stone: Stone, spli
 /// Whether `stone` on the empty `mv` could not be blocked (JIT
 /// `is_unblockable_four_at`): five or more, a live four, or fours on two
 /// lines with different completion cells.
-fn is_unblockable_four_at(
+pub(crate) fn is_unblockable_four_at(
     board: &(impl BoardView + ?Sized),
     mv: Move,
     stone: Stone,
