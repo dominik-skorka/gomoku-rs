@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 11
+GENERATOR_VERSION = 12
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -1874,6 +1874,98 @@ def defence_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+# ── alphabeta constrained root and parent budget (#39) ─────────────────────
+
+ALPHABETA_DEFENCE_PLANS: tuple[dict[str, Any], ...] = (
+    {"depth": 2},
+    {"depth": 3},
+    {"depth": 4},
+    {"depth": 4, **ALPHABETA_ALL_ON},
+)
+"""``search_defence`` settings with an unlimited budget."""
+
+
+def alphabeta_defence_fixture(defence_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``search_defence`` and ``choose_move(parent_budget=...)`` (JIT on) on the ``defence.json`` positions.
+
+    Each position (side to move as in the game) gets a root list: its VCF
+    breakers where there are several, else its first 8 radius-2
+    candidates, and the same list reversed. Each row holds:
+
+    * ``defence``: ``search_defence`` with ``ALPHABETA_DEFENCE_PLANS`` on both
+      lists with an unlimited budget (the move);
+    * ``clock``: at depth 3 on a ``CountingClock``, ``search_defence`` on the
+      list and ``choose_move`` with ``parent_budget``, each with
+      ``time_limit_s`` 0 and a positive one (half the far run's reads): a
+      far deadline, then budgets of 1, 2, a quarter, half and three
+      quarters of the far run's reads. A row holds the kind, the
+      ``time_limit_s`` in reads, the budget in reads, the move or
+      ``"timeout"``, ``node_count`` (``choose_move`` only) and the reads.
+    """
+    from gomoku_brain import get_brain
+    from gomoku_brain.brain_base import brain_session
+    from gomoku_brain.evaluate import _should_use_jit
+    from gomoku_brain.search_budget import UNLIMITED, SearchBudget, SearchTimeout
+
+    if not _should_use_jit():
+        msg = "generator check: the alphabeta defence fixture needs Python's JIT kernels"
+        raise AssertionError(msg)
+    far = THREAT_SEARCH_FAR_TICKS
+
+    def cell(move: Move) -> list[int]:
+        return [move.row, move.col]
+
+    rows = []
+    for src in defence_rows:
+        board = board_of(src["board_size"], src["moves"])
+        side = to_move(src["moves"])
+        cells = src["breakers"] if len(src["breakers"]) > 1 else src["candidates"][:8]
+        forward = [Move(row=r, col=c) for r, c in cells]
+        lists = [forward, forward[::-1]]
+        defence = []
+        for plan in ALPHABETA_DEFENCE_PLANS:
+            brain = get_brain("alphabeta", **plan)
+            defence.append([plan, [cell(brain.search_defence(board, side, moves, UNLIMITED)) for moves in lists]])
+
+        def run(kind: str, limit_ticks: int, ticks: int) -> list[Any]:
+            brain = get_brain("alphabeta", depth=3, time_limit_s=limit_ticks * TICK_S)
+            clock = CountingClock()
+            budget = SearchBudget.start(ticks * TICK_S, clock)
+            nodes: int | None = None
+            if kind == "defence":
+                found: Any = cell(brain.search_defence(board, side, forward, budget))
+            else:
+                try:
+                    with brain_session("alphabeta") as session:
+                        found = cell(brain.choose_move(board, side, session, parent_budget=budget))
+                except SearchTimeout:
+                    found = "timeout"
+                nodes = brain.node_count
+            return [kind, limit_ticks, ticks, found, nodes, clock.reads]
+
+        clock_rows = []
+        for kind in ("defence", "parent"):
+            base = run(kind, 0, far)
+            total = base[5]
+            for limit_ticks in (0, max(total // 2, 1)):
+                first = base if limit_ticks == 0 else run(kind, limit_ticks, far)
+                clock_rows.append(first)
+                reads = first[5]
+                budgets = sorted({1, 2, reads // 4, reads // 2, 3 * reads // 4})
+                clock_rows += [run(kind, limit_ticks, t) for t in budgets if 0 < t < reads]
+        rows.append(
+            {
+                "id": src["id"],
+                "board_size": src["board_size"],
+                "moves": src["moves"],
+                "lists": [[cell(m) for m in moves] for moves in lists],
+                "defence": defence,
+                "clock": clock_rows,
+            }
+        )
+    return rows
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -1944,7 +2036,9 @@ def main() -> int:
         {"spaces": threat_search_spaces()},
     )
     write_json_rows(out / "pns.json", "positions", pns_fixture(threat_positions), {"spaces": pns_spaces()})
-    write_json_rows(out / "defence.json", "positions", defence_fixture(threat_positions))
+    defence_rows = defence_fixture(threat_positions)
+    write_json_rows(out / "defence.json", "positions", defence_rows)
+    write_json_rows(out / "alphabeta_defence.json", "positions", alphabeta_defence_fixture(defence_rows))
     write_json(
         manifest_path,
         {

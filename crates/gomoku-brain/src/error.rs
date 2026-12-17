@@ -54,4 +54,8 @@ pub enum BrainError {
     /// The board has no empty cell, or the side to move is `Stone::Empty`.
     #[error("no move to choose: the board is full or the side to move is empty")]
     NoMove,
+    /// The caller's budget ran out before the search found a move (Python
+    /// re-raises its `SearchTimeout` to the owner of the budget).
+    #[error("the search ran out of time before finding a move")]
+    Timeout,
 }
