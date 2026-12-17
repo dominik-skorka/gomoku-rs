@@ -67,7 +67,7 @@ fn quiescence_scores_match_python() {
                 let score = quiesce(&mut state, alpha, beta, stone, &mut ctx, depth, forced);
                 assert_eq!(
                     score,
-                    int(&case[4]),
+                    Ok(int(&case[4])),
                     "{id} {stone:?} depth {depth} forced {forced} window ({alpha}, {beta}); nodes {} vs Python {}",
                     ctx.nodes,
                     int(&case[5])
