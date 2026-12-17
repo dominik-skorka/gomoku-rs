@@ -162,6 +162,145 @@ fn cli_games_match_python_and_record_like_python() {
     }
 }
 
+/// Python's `AlphaBetaBrainSettings` fields, in the order it records them.
+const ALPHABETA_FIELDS: [&str; 28] = [
+    "defence_policy",
+    "depth",
+    "top_candidates",
+    "vcf_depth",
+    "qs_vcf_depth",
+    "threat_ordering",
+    "threat_extensions",
+    "null_move_pruning",
+    "null_move_reduction",
+    "lmr",
+    "lmr_threshold",
+    "lmr_min_depth",
+    "early_game_radius",
+    "early_game_threshold",
+    "early_game_max_candidates",
+    "early_game_lmr_threshold",
+    "early_game_futility_margin",
+    "max_candidates",
+    "futility_margin",
+    "eval_ordering_depth",
+    "time_limit_s",
+    "opening_book",
+    "selective_pns_nodes",
+    "vcf_breaker_pns_nodes",
+    "vcf_breaker_time_s",
+    "probe_threads",
+    "evaluator",
+    "move_generator",
+];
+
+/// The `alphabeta` games of Python, played through the CLI: same moves,
+/// and each player's recorded settings equal Python's `model_dump()`, in
+/// Python's field order.
+#[test]
+fn cli_alphabeta_games_match_python() {
+    let games = fixture("alphabeta_games.json");
+    for (index, game) in games["games"].as_array().unwrap().iter().enumerate() {
+        let dir = scratch_dir(&format!("alphabeta-{index}"));
+        let cfg = config(&dir, "");
+        let spec = |side: &str| {
+            format!(
+                "{},depth={}",
+                game[side]["brain"].as_str().unwrap(),
+                game[side]["depth"]
+            )
+        };
+        let (black, white) = (spec("black"), spec("white"));
+        let size = game["board_size"].as_u64().unwrap().to_string();
+        let output = play(
+            &dir,
+            &[
+                "--config",
+                cfg.to_str().unwrap(),
+                "--black",
+                &black,
+                "--white",
+                &white,
+                "--board-size",
+                &size,
+                "--record",
+                "--record-dir",
+                "rec",
+            ],
+            "",
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let record: Value =
+            serde_json::from_str(&fs::read_to_string(recording(&dir.join("rec"))).unwrap())
+                .unwrap();
+        let expected: Vec<(u64, u64)> = game["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m[0].as_u64().unwrap(), m[1].as_u64().unwrap()))
+            .collect();
+        assert_eq!(moves_of(&record), expected, "game {index}");
+        assert_eq!(record["result"]["winner"], game["result"]["winner"]);
+        for (player, side) in [(0, "black"), (1, "white")] {
+            let recorded = &record["players"][player]["settings"];
+            assert_eq!(recorded, &game[side]["settings"], "game {index} {side}");
+            if game[side]["brain"] == "alphabeta" {
+                let keys: Vec<&str> = recorded
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                assert_eq!(keys, ALPHABETA_FIELDS, "game {index} {side}");
+            }
+        }
+    }
+}
+
+/// Python's own `[brains.alphabeta]` alias sets features not ported yet:
+/// it is a usage error until overrides turn them off, and the recording
+/// then carries `[diagnostics] top_candidates`.
+#[test]
+fn python_alphabeta_alias_needs_its_vcf_turned_off() {
+    let dir = scratch_dir("alphabeta-alias");
+    let text = "[diagnostics]\ntop_candidates = 5\n\
+                [brains.alphabeta]\ntype = \"alphabeta\"\ndepth = 2\nvcf_depth = 20\n\
+                qs_vcf_depth = 12\ntime_limit_s = 120.0\n";
+    let cfg = config(&dir, text);
+    let base = [
+        "--config",
+        cfg.to_str().unwrap(),
+        "--board-size",
+        "9",
+        "--white",
+        "negamax,depth=1",
+    ];
+    let output = play(&dir, &[&base[..], &["--black", "alphabeta"]].concat(), "");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains(
+            "--black alphabeta: brains.alphabeta.vcf_depth: not available in the Rust port yet"
+        ),
+        "{}",
+        stderr(&output)
+    );
+    let on = "alphabeta,vcf_depth=0,qs_vcf_depth=0,time_limit_s=0";
+    let args = [
+        &base[..],
+        &["--black", on, "--record", "--record-dir", "rec"],
+    ]
+    .concat();
+    let output = play(&dir, &args, "");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let record: Value =
+        serde_json::from_str(&fs::read_to_string(recording(&dir.join("rec"))).unwrap()).unwrap();
+    let settings = &record["players"][0]["settings"];
+    assert_eq!(settings["depth"], 2);
+    assert_eq!(settings["top_candidates"], 5);
+    assert_eq!(settings["vcf_depth"], 0);
+    assert_eq!(settings["time_limit_s"], 0.0);
+}
+
 /// `alphabeta_basic` in place of negamax plays the same games, and its
 /// recording names it with negamax's settings.
 #[test]
