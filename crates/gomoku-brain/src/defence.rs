@@ -321,6 +321,7 @@ mod tests {
             never_ranked,
         );
         assert_eq!(adaptive, Some(FAR));
+        assert_eq!(state, open_three());
         let ranked = Cell::new(0);
         let chosen = run(DefencePolicy::Constrained, &|unknown| {
             ranked.set(ranked.get() + 1);
