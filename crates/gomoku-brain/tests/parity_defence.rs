@@ -231,27 +231,35 @@ fn check_part(part: usize) -> usize {
         .sum()
 }
 
+/// Cases per part, from the fixture (3,305 in all).
+const PART_CASES: [usize; PARTS] = [710, 685, 637, 650, 623];
+
+#[test]
+fn the_parts_cover_every_case() {
+    assert_eq!(PART_CASES.iter().sum::<usize>(), 3_305);
+}
+
 #[test]
 fn defence_matches_python_part_0() {
-    assert!(check_part(0) > 600);
+    assert_eq!(check_part(0), PART_CASES[0]);
 }
 
 #[test]
 fn defence_matches_python_part_1() {
-    assert!(check_part(1) > 600);
+    assert_eq!(check_part(1), PART_CASES[1]);
 }
 
 #[test]
 fn defence_matches_python_part_2() {
-    assert!(check_part(2) > 600);
+    assert_eq!(check_part(2), PART_CASES[2]);
 }
 
 #[test]
 fn defence_matches_python_part_3() {
-    assert!(check_part(3) > 600);
+    assert_eq!(check_part(3), PART_CASES[3]);
 }
 
 #[test]
 fn defence_matches_python_part_4() {
-    assert!(check_part(4) > 600);
+    assert_eq!(check_part(4), PART_CASES[4]);
 }

@@ -3,9 +3,10 @@
 //! Port of `gomoku_brain/defence.py` at Python `57bead3` (without the
 //! diagnostics notes). [`compare_breakers`] ranks every breaker, durable
 //! ones first, and probes each with the opponent's proof-number search:
-//! only a scoped proof removes a move. Both brains use it when their
-//! `defence_policy` is not `baseline` (the `threat` brain in #32, the
-//! `alphabeta` root in #33).
+//! only a scoped proof removes a move. Both brains use it when, among
+//! other conditions, their `defence_policy` is not `baseline` and there is
+//! more than one breaker (the `threat` brain in #32, the `alphabeta` root
+//! in #33).
 
 use gomoku_core::{Move, SearchBoard, Stone};
 
@@ -60,8 +61,9 @@ impl DefenceLimits {
 }
 
 /// The breaker to play against the opponent's VCF (Python's
-/// `compare_breakers`), or `None` when `breakers.all` is empty (Python
-/// fails there; its callers never pass an empty list).
+/// `compare_breakers`), or `None` when no breaker can be played, for
+/// example when `breakers.all` is empty (Python fails there; its callers
+/// never pass an empty list).
 ///
 /// In Python's order:
 ///
@@ -84,7 +86,9 @@ impl DefenceLimits {
 /// 7. Otherwise return the first unknown.
 ///
 /// `state` is left as it was. A breaker that cannot be played is left out
-/// by the scoring, as in [`scored_moves`].
+/// by the scoring, as in [`scored_moves`]; only the scoring-timeout
+/// fallback of step 1 returns the first durable breaker or breaker
+/// without checking it.
 ///
 /// # Examples
 ///
@@ -303,11 +307,20 @@ mod tests {
         };
         let first = run(DefencePolicy::Baseline, &|_| panic!("not ranked"));
         assert!(first == Some(LEFT) || first == Some(RIGHT));
-        // adaptive needs a node budget for its second probe.
-        assert_eq!(
-            run(DefencePolicy::Adaptive, &|_| panic!("not ranked")),
-            first
+        // adaptive needs a node budget for its second probe: with the far
+        // move first (durable), that probe would prove White's win and
+        // switch to the block.
+        let mut state = open_three();
+        let adaptive = compare_breakers(
+            &mut state,
+            Stone::Black,
+            &breakers(&[FAR], &all),
+            SearchBudget::UNLIMITED,
+            DefencePolicy::Adaptive,
+            &limits,
+            never_ranked,
         );
+        assert_eq!(adaptive, Some(FAR));
         let ranked = Cell::new(0);
         let chosen = run(DefencePolicy::Constrained, &|unknown| {
             ranked.set(ranked.get() + 1);
