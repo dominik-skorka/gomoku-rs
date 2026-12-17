@@ -102,13 +102,14 @@ impl DefencePolicy {
 /// Settings of the `alphabeta` brain: Python's `AlphaBetaBrainSettings`,
 /// with Python's defaults.
 ///
-/// The search uses the core fields. The fields of features not ported yet
-/// (`defence_policy`, `top_candidates`, `vcf_depth`, `qs_vcf_depth`,
-/// `time_limit_s`, `selective_pns_nodes`, `vcf_breaker_pns_nodes`,
-/// `vcf_breaker_time_s`, `probe_threads`) are kept so that settings are
-/// validated and recorded like Python's; the search ignores them, and the
-/// registry ([`crate::resolve_spec`]) rejects a non-default `vcf_depth`,
-/// `qs_vcf_depth`, `time_limit_s` or `selective_pns_nodes` (#19). Python's
+/// The search uses the core fields and `time_limit_s` (#20). The fields of
+/// features not ported yet (`defence_policy`, `top_candidates`,
+/// `vcf_depth`, `qs_vcf_depth`, `selective_pns_nodes`,
+/// `vcf_breaker_pns_nodes`, `vcf_breaker_time_s`, `probe_threads`) are
+/// kept so that settings are validated and recorded like Python's; the
+/// search ignores them, and the registry ([`crate::resolve_spec`]) rejects
+/// a non-default `vcf_depth`, `qs_vcf_depth` or `selective_pns_nodes`
+/// (#19). Python's
 /// `opening_book` path is not stored: only its default `""` is accepted.
 ///
 /// The fields are public; [`crate::resolve_spec`] checks Python's ranges.
