@@ -151,10 +151,12 @@ pub fn run(options: &PlayOptions) -> Result<(), CliError> {
         })?;
 
     let resolve = |spec: &PlayerSpec, option: &'static str| {
-        spec::resolve(spec, &settings.brains).map_err(|reason| CliError::Usage {
-            option,
-            message: format!("{option} {}: {reason}", spec.name),
-        })
+        spec::resolve(spec, &settings.brains, settings.diagnostics.top_candidates).map_err(
+            |reason| CliError::Usage {
+                option,
+                message: format!("{option} {}: {reason}", spec.name),
+            },
+        )
     };
     let black_resolved = resolve(&black_spec, "--black")?;
     let white_resolved = resolve(&white_spec, "--white")?;

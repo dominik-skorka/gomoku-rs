@@ -26,7 +26,10 @@ checked against fixtures exported from Python. `alphabeta_basic` (issue
 [#12](https://github.com/dominik-skorka/gomoku-rs/issues/12)) is a Rust-only
 brain: negamax with plain alpha-beta pruning, checked to choose the same moves
 as negamax while searching fewer positions (see
-[docs/PARITY.md](docs/PARITY.md)). The `gomoku` binary plays and replays
+[docs/PARITY.md](docs/PARITY.md)). `alphabeta` (parent issue
+[#14](https://github.com/dominik-skorka/gomoku-rs/issues/14)) is the port of
+Python's alpha-beta brain without its time limit, VCF and PNS searches yet;
+it chooses Python's moves. The `gomoku` binary plays and replays
 games in the terminal. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the
 crates and types onto the Python packages.
 
@@ -63,6 +66,11 @@ gomoku play --black minimax,depth=2 --white negamax,depth=2 --board-size 9 --rec
 # Settings changed for one game; an alias from gomoku.toml works the same way.
 gomoku play --black keyboard --white negamax,depth=3,evaluator=pattern_open3
 gomoku play --black alphabeta_basic,depth=3 --white negamax,depth=3 --board-size 15
+gomoku play --black alphabeta,depth=4,lmr=true --white negamax,depth=2
+
+# Python's gomoku.toml aliases of alphabeta switch on VCF and a time limit,
+# which are not ported yet; turn them off to play the alias.
+gomoku play --black alphabeta,vcf_depth=0,qs_vcf_depth=0,selective_pns_nodes=0,time_limit_s=0
 
 # Random players repeat the same game with the same seed (Rust only).
 gomoku play --black random --white random --seed 42
@@ -70,7 +78,7 @@ gomoku play --black random --white random --seed 42
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--black SPEC`, `--white SPEC` | `keyboard`, `random` | `NAME[,KEY=VALUE...]`: `keyboard`, a brain (`random`, `minimax`, `negamax`, `alphabeta_basic`) or a `[brains.<alias>]` from `gomoku.toml`; values are TOML values or plain words |
+| `--black SPEC`, `--white SPEC` | `keyboard`, `random` | `NAME[,KEY=VALUE...]`: `keyboard`, a brain (`random`, `minimax`, `negamax`, `alphabeta_basic`, `alphabeta`) or a `[brains.<alias>]` from `gomoku.toml`; values are TOML values or plain words |
 | `--board-size N` | `[game] board_size` (15) | 5-25 |
 | `--config PATH` | `gomoku.toml` found from the current directory, or `GOMOKU_CONFIG` | Settings file |
 | `--record` / `--no-record` | `[recording] enabled` (off) | Write a JSON recording and its `.md5sum` |
@@ -79,7 +87,12 @@ gomoku play --black random --white random --seed 42
 
 Type moves as a column letter and a row number, e.g. `H8` or `h8`.
 Brain settings: `depth` (1-10, default 3), `evaluator` (`pattern`,
-`pattern_open3`), `move_generator` (`radius`).
+`pattern_open3`), `move_generator` (`radius`). `alphabeta` takes every
+setting of Python's `AlphaBetaBrainSettings` (default depth 4) with Python's
+ranges; a non-default `vcf_depth`, `qs_vcf_depth`, `selective_pns_nodes`,
+`opening_book` or `time_limit_s` is an error ("not available in the Rust
+port yet"). As in Python, `[diagnostics] top_candidates` is recorded as the
+`alphabeta` setting of that name unless the alias sets it.
 
 ### Playback
 

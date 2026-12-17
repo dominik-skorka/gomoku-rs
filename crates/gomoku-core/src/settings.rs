@@ -6,9 +6,10 @@
 //! (an integer may be written as `9`, `9.0` or `"9"`; a boolean as `true`
 //! or `1`). Unknown keys inside a table are ignored and unknown top-level
 //! keys are errors, as in Python. The `[brains]` table is kept as raw TOML
-//! for `gomoku-brain`, which resolves brain aliases from it. The other
-//! tables Python knows (`evaluation`, `bitboard`, `diagnostics`, `api`) are
-//! accepted and not interpreted.
+//! for `gomoku-brain`, which resolves brain aliases from it. Of
+//! `[diagnostics]` only `top_candidates` is read (the CLI gives it to
+//! `alphabeta` brains). The other tables Python knows (`evaluation`,
+//! `bitboard`, `api`) are accepted and not interpreted.
 
 use std::env;
 use std::fs;
@@ -29,7 +30,7 @@ pub const CONFIG_ENV: &str = "GOMOKU_CONFIG";
 const PROJECT_ROOT_MARKERS: [&str; 2] = ["pyproject.toml", ".git"];
 
 /// Top-level tables Python defines that this crate does not interpret (yet).
-const OTHER_PYTHON_TABLES: [&str; 4] = ["evaluation", "bitboard", "diagnostics", "api"];
+const OTHER_PYTHON_TABLES: [&str; 3] = ["evaluation", "bitboard", "api"];
 
 /// `[game]`: board geometry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +87,9 @@ pub struct Settings {
     pub game: GameSettings,
     /// `[recording]`.
     pub recording: RecordingSettings,
+    /// `[diagnostics] top_candidates`; the rest of `[diagnostics]` is not
+    /// interpreted.
+    pub diagnostics: DiagnosticsSettings,
     /// `[brains]` as written: one `[brains.<alias>]` table per alias, not
     /// validated here (Python validates an alias only when it is used).
     pub brains: Table,
@@ -291,6 +295,9 @@ impl Settings {
                     settings.recording = parse_recording(sub_table(value, "recording")?)?;
                 }
                 "brains" => settings.brains = sub_table(value, "brains")?.clone(),
+                "diagnostics" => {
+                    settings.diagnostics = parse_diagnostics(sub_table(value, "diagnostics")?)?;
+                }
                 other if OTHER_PYTHON_TABLES.contains(&other) => {}
                 other => return Err(invalid(other, "unknown setting")),
             }
@@ -365,6 +372,8 @@ pub fn lax_usize(value: &Value) -> Option<usize> {
 }
 
 fn integral_float(f: f64) -> Option<usize> {
+    // `+ 0.0` turns `-0.0` into `0.0`, which pydantic reads as 0.
+    let f = f + 0.0;
     (f.fract() == 0.0 && (0.0..=1e15).contains(&f))
         .then(|| format!("{f:.0}").parse().ok())
         .flatten()
@@ -392,13 +401,19 @@ fn parse_python_int(s: &str) -> Option<usize> {
 }
 
 /// A boolean written as a boolean, `0`/`1`, or one of pydantic's boolean words.
-fn lax_bool(value: &Value) -> Option<bool> {
+///
+/// Public so that `gomoku-brain` coerces brain settings with the same rules.
+#[must_use]
+pub fn lax_bool(value: &Value) -> Option<bool> {
     match value {
         Value::Boolean(b) => Some(*b),
         Value::Integer(0) => Some(false),
         Value::Integer(1) => Some(true),
-        Value::Float(f) if f.abs() < f64::EPSILON => Some(false),
-        Value::Float(f) if (f - 1.0).abs() < f64::EPSILON => Some(true),
+        // pydantic takes exactly 0.0 (also -0.0) and 1.0, nothing near them.
+        #[allow(clippy::float_cmp, reason = "pydantic compares exactly")]
+        Value::Float(f) if *f == 0.0 => Some(false),
+        #[allow(clippy::float_cmp, reason = "pydantic compares exactly")]
+        Value::Float(f) if *f == 1.0 => Some(true),
         Value::String(s) => match s.to_ascii_lowercase().as_str() {
             "1" | "on" | "t" | "true" | "y" | "yes" => Some(true),
             "0" | "off" | "f" | "false" | "n" | "no" => Some(false),
@@ -406,6 +421,82 @@ fn lax_bool(value: &Value) -> Option<bool> {
         },
         _ => None,
     }
+}
+
+/// A float as pydantic's lax mode reads it: a float, an integer, a boolean
+/// (`1.0` or `0.0`), or a string (`"2.5"`, `" 1e3 "`, `".5"`, `"inf"`,
+/// `"1_0.5"`, `"1_e1"`). Range checks, which reject `nan`, are the caller's.
+#[must_use]
+pub fn lax_f64(value: &Value) -> Option<f64> {
+    match value {
+        Value::Float(f) => Some(*f),
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "pydantic converts integers to the nearest float too"
+        )]
+        Value::Integer(i) => Some(*i as f64),
+        Value::Boolean(b) => Some(if *b { 1.0 } else { 0.0 }),
+        Value::String(s) => parse_pydantic_float(s),
+        _ => None,
+    }
+}
+
+/// pydantic-core's string-to-float rule: Rust's `f64` grammar (which also
+/// takes `inf`, `nan`, `.5`, `3.`) on the trimmed text; failing that, the
+/// untrimmed text with its single underscores removed, as long as it neither
+/// starts nor ends with `_` nor holds `__`. So `"1_.5"` is 1.5, but
+/// `" 1_0"` is rejected: underscores and surrounding whitespace never mix.
+fn parse_pydantic_float(text: &str) -> Option<f64> {
+    if let Ok(f) = text.trim().parse() {
+        return Some(f);
+    }
+    if text.starts_with('_') || text.ends_with('_') || text.contains("__") {
+        return None;
+    }
+    text.replace('_', "").parse().ok()
+}
+
+/// `[diagnostics]`: the setting the CLI passes to brains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiagnosticsSettings {
+    /// Candidates a diagnostics ranking records per move (1-50), default
+    /// 10. The CLI gives it to `alphabeta` brains whose alias does not set
+    /// it, as Python does.
+    pub top_candidates: usize,
+}
+
+impl Default for DiagnosticsSettings {
+    fn default() -> Self {
+        Self { top_candidates: 10 }
+    }
+}
+
+/// Smallest and largest `[diagnostics] top_candidates`.
+pub const TOP_CANDIDATES_RANGE: std::ops::RangeInclusive<usize> = 1..=50;
+
+fn parse_diagnostics(table: &Table) -> Result<DiagnosticsSettings, SettingsError> {
+    let mut diagnostics = DiagnosticsSettings::default();
+    if let Some(value) = table.get("top_candidates") {
+        let field = "diagnostics.top_candidates";
+        // pydantic's lax int also takes a boolean (`true` is 1).
+        let n = match value {
+            Value::Boolean(b) => Some(usize::from(*b)),
+            other => lax_usize(other),
+        }
+        .ok_or_else(|| invalid(field, "expected an integer"))?;
+        if !TOP_CANDIDATES_RANGE.contains(&n) {
+            return Err(invalid(
+                field,
+                format!(
+                    "must be {}-{}",
+                    TOP_CANDIDATES_RANGE.start(),
+                    TOP_CANDIDATES_RANGE.end()
+                ),
+            ));
+        }
+        diagnostics.top_candidates = n;
+    }
+    Ok(diagnostics)
 }
 
 #[cfg(test)]
@@ -518,6 +609,66 @@ mod tests {
     }
 
     #[test]
+    fn lax_floats_follow_pydantic() {
+        let f = |text: &str| lax_f64(&format!("v = {text}").parse::<Table>().unwrap()["v"]);
+        assert_eq!(f("true"), Some(1.0));
+        assert_eq!(f("2"), Some(2.0));
+        assert_eq!(f("2.5"), Some(2.5));
+        for (text, want) in [
+            ("1.5", 1.5),
+            (" 2.5 ", 2.5),
+            ("1_0.5", 10.5),
+            ("+3", 3.0),
+            ("1e3", 1000.0),
+            ("3.", 3.0),
+            (".5", 0.5),
+            // pydantic drops single underscores anywhere, not only between digits.
+            ("1_.5", 1.5),
+            ("1_e1", 10.0),
+            ("1e_1", 10.0),
+            ("._5", 0.5),
+            ("+_1", 1.0),
+            ("-_1", -1.0),
+        ] {
+            assert_eq!(f(&format!("\"{text}\"")), Some(want), "{text}");
+        }
+        assert!(f("\"inf\"").is_some_and(f64::is_infinite));
+        assert!(f("\"in_f\"").is_some_and(f64::is_infinite));
+        assert!(f("\"nan\"").is_some_and(f64::is_nan));
+        // ...but not next to surrounding whitespace, at either end, or doubled.
+        for bad in [
+            "0x10", "", "abc", "1__0", "_1", "1_", "_", "1.5_", " 1_0", "1_0 ", "1_ .5",
+        ] {
+            assert_eq!(f(&format!("\"{bad}\"")), None, "{bad}");
+        }
+        assert_eq!(f("[1]"), None);
+    }
+
+    #[test]
+    fn diagnostics_top_candidates() {
+        let s = Settings::from_toml_str("[diagnostics]\nenabled = true\ntop_candidates = \"5\"\n")
+            .unwrap();
+        assert_eq!(s.diagnostics.top_candidates, 5);
+        assert_eq!(
+            Settings::from_toml_str("")
+                .unwrap()
+                .diagnostics
+                .top_candidates,
+            10
+        );
+        let one = Settings::from_toml_str("[diagnostics]\ntop_candidates = true\n").unwrap();
+        assert_eq!(
+            one.diagnostics.top_candidates, 1,
+            "pydantic reads true as 1"
+        );
+        for bad in ["0", "51", "\"x\"", "false"] {
+            let err = Settings::from_toml_str(&format!("[diagnostics]\ntop_candidates = {bad}\n"))
+                .unwrap_err();
+            assert_eq!(err.field(), Some("diagnostics.top_candidates"), "{bad}");
+        }
+    }
+
+    #[test]
     fn lax_booleans() {
         for (text, expected) in [("\"yes\"", true), ("\"OFF\"", false), ("0", false)] {
             let settings =
@@ -525,5 +676,26 @@ mod tests {
             assert_eq!(settings.recording.enabled, expected, "{text}");
         }
         assert!(Settings::from_toml_str("[recording]\nenabled = 2\n").is_err());
+        let b = |text: &str| lax_bool(&format!("v = {text}").parse::<Table>().unwrap()["v"]);
+        assert_eq!(b("1.0"), Some(true));
+        assert_eq!(b("0.0"), Some(false));
+        assert_eq!(b("-0.0"), Some(false));
+        for near in ["1e-20", "0.9999999999999999", "1.0000000000000002"] {
+            assert_eq!(
+                b(near),
+                None,
+                "pydantic takes only exactly 0.0 or 1.0: {near}"
+            );
+        }
+    }
+
+    #[test]
+    fn lax_integers_read_negative_zero_as_zero() {
+        let u = |text: &str| lax_usize(&format!("v = {text}").parse::<Table>().unwrap()["v"]);
+        assert_eq!(u("-0.0"), Some(0));
+        assert_eq!(u("0.0"), Some(0));
+        assert_eq!(u("\"-0\""), Some(0));
+        assert_eq!(u("3.0"), Some(3));
+        assert_eq!(u("-1.0"), None);
     }
 }

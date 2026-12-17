@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 5
+GENERATOR_VERSION = 6
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -1043,6 +1043,117 @@ def alphabeta_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+# ── alphabeta registry and games (#19) ─────────────────────────────────────
+
+ALPHABETA_SETTINGS_CASES: list[dict[str, Any]] = [
+    {},
+    # Integer fields at their bounds and just outside.
+    *(
+        {field: value}
+        for field, low, high in [
+            ("depth", 1, 10),
+            ("top_candidates", 1, 50),
+            ("vcf_depth", 0, 40),
+            ("qs_vcf_depth", 0, 40),
+            ("threat_extensions", 0, 8),
+            ("null_move_reduction", 1, 4),
+            ("lmr_threshold", 2, 10),
+            ("lmr_min_depth", 2, 10),
+            ("early_game_radius", 1, 2),
+            ("early_game_threshold", 2, 15),
+            ("early_game_max_candidates", 5, 20),
+            ("early_game_lmr_threshold", 1, 10),
+            ("early_game_futility_margin", 200, 1500),
+            ("max_candidates", 5, 60),
+            ("futility_margin", 200, 5000),
+            ("eval_ordering_depth", 1, 11),
+            ("selective_pns_nodes", 0, 1_000_000),
+            ("vcf_breaker_pns_nodes", 0, 1_000_000),
+            ("probe_threads", 1, 64),
+        ]
+        for value in (low - 1, low, high, high + 1)
+    ),
+    # Float fields.
+    *({"time_limit_s": v} for v in [0, 0.0, -0.1, 0.5, 600, 600.5, "0", " 0.0 ", "nan", "inf", True, False]),
+    *({"vcf_breaker_time_s": v} for v in [0.1, 0.09, 60, 60.5, "2.5", "1_0.5", 1, True, "x", ""]),
+    # Lax integers and booleans.
+    *({"depth": v} for v in ["3", " 3 ", "+3", "3.0", 3.0, 3.5, True, "1_0", "x", [3]]),
+    *({"lmr": v} for v in [True, 1, 0, "yes", "off", "TRUE", 1.0, 0.5, 2, " yes ", "x"]),
+    *({"threat_ordering": v} for v in [False, "f", "n"]),
+    *({"null_move_pruning": v} for v in [True, "on"]),
+    # Strings.
+    *({"defence_policy": v} for v in ["baseline", "adaptive", "constrained", "fixed", "Baseline", "", 1]),
+    *({"opening_book": v} for v in ["", "book.json", 1]),
+    *({"evaluator": v} for v in ["pattern", "pattern_open3", "patern", 1]),
+    *({"move_generator": v} for v in ["radius", "all"]),
+    # Unknown keys and combinations.
+    {"deph": 3},
+    {"depth": 2, "lmr": True, "null_move_pruning": True, "threat_extensions": 2, "evaluator": "pattern_open3"},
+    {"vcf_depth": 20, "time_limit_s": 120.0},
+    {"vcf_breaker_pns_nodes": 10_000, "vcf_breaker_time_s": 2.0, "probe_threads": 4, "defence_policy": "fixed"},
+]
+"""Settings tables of type ``alphabeta``; the two shipped aliases are added from ``gomoku.toml``."""
+
+
+def alphabeta_settings_fixture() -> list[dict[str, Any]]:
+    """Python's verdict on each ``alphabeta`` settings table: ``model_dump()`` or the error fields."""
+    import tomllib
+
+    import gomoku_brain  # noqa: F401  (registers the evaluator and generator names)
+    from gomoku.settings import AlphaBetaBrainSettings
+    from pydantic import ValidationError
+
+    aliases = tomllib.loads((python_checkout() / "gomoku.toml").read_text(encoding="utf-8"))["brains"]
+    cases = list(ALPHABETA_SETTINGS_CASES)
+    for name in ("alphabeta", "alphabeta_depth_6"):
+        cases.append({k: v for k, v in aliases[name].items() if k != "type"})
+    rows = []
+    for settings in cases:
+        try:
+            row: dict[str, Any] = {"valid": AlphaBetaBrainSettings(**settings).model_dump(), "errors": None}
+        except ValidationError as exc:
+            fields = sorted({str(err["loc"][0]) for err in exc.errors()})
+            row = {"valid": None, "errors": fields}
+        rows.append({"settings": settings, **row})
+    return rows
+
+
+ALPHABETA_GAMES = [
+    (size, black, white)
+    for size in (9, 15)
+    for black, white in [
+        (("alphabeta", 2), ("negamax", 2)),
+        (("negamax", 2), ("alphabeta", 2)),
+        (("alphabeta", 3), ("negamax", 2)),
+        (("negamax", 2), ("alphabeta", 3)),
+        (("alphabeta", 3), ("alphabeta", 3)),
+    ]
+]
+"""(board size, (black brain, depth), (white brain, depth)); other settings default."""
+
+
+def alphabeta_games_fixture() -> list[dict[str, Any]]:
+    """Whole games with ``alphabeta`` through the Python Game loop (win length 5), with each player's settings."""
+    from gomoku_brain import get_brain
+
+    rows = []
+    for size, (black_name, black_depth), (white_name, white_depth) in ALPHABETA_GAMES:
+        black = get_brain(black_name, depth=black_depth)
+        white = get_brain(white_name, depth=white_depth)
+        game = Game(GameConfig(board_size=size, win_length=5), black, white)
+        result = game.play()
+        rows.append(
+            {
+                "board_size": size,
+                "black": {"brain": black_name, "depth": black_depth, "settings": black.settings.model_dump()},
+                "white": {"brain": white_name, "depth": white_depth, "settings": white.settings.model_dump()},
+                "moves": [[m.row, m.col] for _, m in game.move_history],
+                "result": status_json(result),
+            }
+        )
+    return rows
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -1098,6 +1209,8 @@ def main() -> int:
     write_json_rows(out / "opening.json", "cases", opening_fixture(positions))
     write_json_rows(out / "quiescence.json", "positions", quiescence_fixture(positions))
     write_json_rows(out / "alphabeta.json", "cases", alphabeta_fixture(positions))
+    write_json_rows(out / "alphabeta_settings.json", "cases", alphabeta_settings_fixture())
+    write_json_rows(out / "alphabeta_games.json", "games", alphabeta_games_fixture())
     write_json(
         manifest_path,
         {

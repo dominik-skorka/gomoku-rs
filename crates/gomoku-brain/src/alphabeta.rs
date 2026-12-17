@@ -8,8 +8,8 @@
 //! move ordering, and quiescence at the leaves. With the same settings it
 //! chooses Python's moves (`docs/PARITY.md`).
 //!
-//! The registry, `gomoku.toml` settings and their validation come in #19,
-//! the time limit in #20, VCF and PNS with the `threat` brain.
+//! The registry validates its settings (`registry.rs`, #19); the time
+//! limit comes in #20, VCF and PNS with the `threat` brain.
 
 use std::collections::HashMap;
 
@@ -52,50 +52,124 @@ const SYMMETRY_MAX_STONES: usize = 8;
 /// Transposition table capacity per generation, as in Python.
 const TT_ENTRIES: usize = 500_000;
 
-/// Settings of the `alphabeta` search core (Python's
-/// `AlphaBetaBrainSettings` without the time limit, VCF, PNS and server
-/// fields), with Python's defaults.
+/// How the root VCF check picks a defence (Python's `DefencePolicy`).
 ///
-/// A plain struct for now: Python's range checks come with the registry
-/// (#19). Out-of-range values do not panic; [`AlphaBetaBrain::search`]
+/// Validated and recorded only: the root VCF check is not ported yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DefencePolicy {
+    /// `baseline` (default).
+    #[default]
+    Baseline,
+    /// `adaptive`.
+    Adaptive,
+    /// `constrained`.
+    Constrained,
+    /// `fixed`.
+    Fixed,
+}
+
+impl DefencePolicy {
+    /// Every policy, in Python's order.
+    pub const ALL: [Self; 4] = [
+        Self::Baseline,
+        Self::Adaptive,
+        Self::Constrained,
+        Self::Fixed,
+    ];
+
+    /// Python's name of the policy.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Baseline => "baseline",
+            Self::Adaptive => "adaptive",
+            Self::Constrained => "constrained",
+            Self::Fixed => "fixed",
+        }
+    }
+
+    /// The policy called `name`, or `None`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.name() == name)
+    }
+}
+
+/// Settings of the `alphabeta` brain: Python's `AlphaBetaBrainSettings`,
+/// with Python's defaults.
+///
+/// The search uses the core fields. The fields of features not ported yet
+/// (`defence_policy`, `top_candidates`, `vcf_depth`, `qs_vcf_depth`,
+/// `time_limit_s`, `selective_pns_nodes`, `vcf_breaker_pns_nodes`,
+/// `vcf_breaker_time_s`, `probe_threads`) are kept so that settings are
+/// validated and recorded like Python's; the search ignores them, and the
+/// registry ([`crate::resolve_spec`]) rejects a non-default `vcf_depth`,
+/// `qs_vcf_depth`, `time_limit_s` or `selective_pns_nodes` (#19). Python's
+/// `opening_book` path is not stored: only its default `""` is accepted.
+///
+/// The fields are public; [`crate::resolve_spec`] checks Python's ranges.
+/// Out-of-range values set in code do not panic; [`AlphaBetaBrain::search`]
 /// rejects a depth outside 1-10.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AlphaBetaSettings {
+    /// Root VCF defence policy (default `baseline`; not ported yet).
+    pub defence_policy: DefencePolicy,
     /// Deepest iteration in plies (1-10, default 4).
     pub depth: u8,
+    /// Candidates a diagnostics ranking records (1-50, default 10;
+    /// diagnostics are not ported yet).
+    pub top_candidates: u8,
+    /// Root VCF search depth (0-40, default 0 = off; not ported yet).
+    pub vcf_depth: u8,
+    /// VCF depth inside quiescence (0-40, default 0 = off; not ported yet).
+    pub qs_vcf_depth: u8,
     /// Order deep nodes' threats (fours, blocks, forks) before other moves
     /// (default true).
     pub threat_ordering: bool,
-    /// Extra plies allowed along one line for four-threat moves (default 0).
+    /// Extra plies allowed along one line for four-threat moves (0-8,
+    /// default 0).
     pub threat_extensions: u8,
     /// Null-move pruning (default false).
     pub null_move_pruning: bool,
-    /// Depth reduction of the null-move search (default 2).
+    /// Depth reduction of the null-move search (1-4, default 2).
     pub null_move_reduction: u8,
     /// Late move reductions (default false).
     pub lmr: bool,
-    /// Move index from which late moves are reduced (default 3).
+    /// Move index from which late moves are reduced (2-10, default 3).
     pub lmr_threshold: usize,
-    /// Smallest depth that reduces late moves after the early game
-    /// (default 3; 2 in the early game).
+    /// Smallest depth that reduces late moves after the early game (2-10,
+    /// default 3; 2 in the early game).
     pub lmr_min_depth: u8,
-    /// Candidate radius in the early game (default 1).
+    /// Candidate radius in the early game (1-2, default 1).
     pub early_game_radius: usize,
-    /// Stone count up to which the game is early (default 6).
+    /// Stone count up to which the game is early (2-15, default 6).
     pub early_game_threshold: usize,
-    /// Branching cap in the early game (default 10).
+    /// Branching cap in the early game (5-20, default 10).
     pub early_game_max_candidates: usize,
-    /// [`lmr_threshold`](Self::lmr_threshold) in the early game (default 2).
+    /// [`lmr_threshold`](Self::lmr_threshold) in the early game (1-10,
+    /// default 2).
     pub early_game_lmr_threshold: usize,
-    /// Futility margin in the early game (default 800).
+    /// Futility margin in the early game (200-1500, default 800).
     pub early_game_futility_margin: i64,
-    /// Branching cap after the early game (default 20).
+    /// Branching cap after the early game (5-60, default 20).
     pub max_candidates: usize,
-    /// Futility margin after the early game (default 1500).
+    /// Futility margin after the early game (200-5000, default 1500).
     pub futility_margin: i64,
     /// Nodes at least this deep order moves by evaluation, shallower ones
-    /// by pattern priors (default 3).
+    /// by pattern priors (1-11, default 3).
     pub eval_ordering_depth: u8,
+    /// Seconds per move (0-600, default 0 = no limit; not ported yet, #20).
+    pub time_limit_s: f64,
+    /// PNS budget for competing live threes (0-1,000,000, default 0;
+    /// not ported yet).
+    pub selective_pns_nodes: u32,
+    /// PNS budget per VCF breaker (0-1,000,000, default 0; not ported yet).
+    pub vcf_breaker_pns_nodes: u32,
+    /// Time cap of the breaker probes in seconds (0.1-60, default 2.0;
+    /// not ported yet).
+    pub vcf_breaker_time_s: f64,
+    /// Threads of the breaker probes (1-64, default 1; not ported yet).
+    pub probe_threads: u8,
     /// Static evaluation (default `pattern`).
     pub evaluator: EvaluatorName,
     /// Candidate moves (default `radius`), made at the early and the
@@ -106,7 +180,11 @@ pub struct AlphaBetaSettings {
 impl Default for AlphaBetaSettings {
     fn default() -> Self {
         Self {
+            defence_policy: DefencePolicy::Baseline,
             depth: 4,
+            top_candidates: 10,
+            vcf_depth: 0,
+            qs_vcf_depth: 0,
             threat_ordering: true,
             threat_extensions: 0,
             null_move_pruning: false,
@@ -122,6 +200,11 @@ impl Default for AlphaBetaSettings {
             max_candidates: 20,
             futility_margin: 1500,
             eval_ordering_depth: 3,
+            time_limit_s: 0.0,
+            selective_pns_nodes: 0,
+            vcf_breaker_pns_nodes: 0,
+            vcf_breaker_time_s: 2.0,
+            probe_threads: 1,
             evaluator: EvaluatorName::default(),
             move_generator: MoveGeneratorName::default(),
         }
@@ -791,6 +874,19 @@ mod tests {
             (800, 1500)
         );
         assert_eq!((s.max_candidates, s.eval_ordering_depth), (20, 3));
+        assert_eq!(s.defence_policy, DefencePolicy::Baseline);
+        assert_eq!((s.top_candidates, s.vcf_depth, s.qs_vcf_depth), (10, 0, 0));
+        assert_eq!((s.selective_pns_nodes, s.vcf_breaker_pns_nodes), (0, 0));
+        assert_eq!((s.time_limit_s, s.vcf_breaker_time_s), (0.0, 2.0));
+        assert_eq!(s.probe_threads, 1);
+    }
+
+    #[test]
+    fn defence_policies_round_trip_by_name() {
+        for policy in DefencePolicy::ALL {
+            assert_eq!(DefencePolicy::from_name(policy.name()), Some(policy));
+        }
+        assert_eq!(DefencePolicy::from_name("Baseline"), None);
     }
 
     #[test]
