@@ -163,7 +163,7 @@ pub struct AlphaBetaSettings {
     /// Nodes at least this deep order moves by evaluation, shallower ones
     /// by pattern priors (1-11, default 3).
     pub eval_ordering_depth: u8,
-    /// Seconds per move (0-600, default 0 = no limit; not ported yet, #20).
+    /// Seconds per move (0-600, default 0 = no limit, #20).
     pub time_limit_s: f64,
     /// PNS budget for competing live threes (0-1,000,000, default 0;
     /// not ported yet).

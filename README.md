@@ -28,7 +28,7 @@ brain: negamax with plain alpha-beta pruning, checked to choose the same moves
 as negamax while searching fewer positions (see
 [docs/PARITY.md](docs/PARITY.md)). `alphabeta` (parent issue
 [#14](https://github.com/dominik-skorka/gomoku-rs/issues/14)) is the port of
-Python's alpha-beta brain without its time limit, VCF and PNS searches yet;
+Python's alpha-beta brain without its VCF and PNS searches yet;
 it chooses Python's moves. The `gomoku` binary plays and replays
 games in the terminal. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the
 crates and types onto the Python packages.
