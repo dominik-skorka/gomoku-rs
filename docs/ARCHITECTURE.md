@@ -117,8 +117,12 @@ cell), `alphabeta_ordering.rs` (wins, threats, forks, the urgent move),
 `priors.rs` (pattern priors, shared later with MCTS) and `opening.rs`
 (board symmetries and the opening book). The quiescence search is the
 free function `quiesce` in `alphabeta_quiescence.rs` (#17), generic over
-the `Evaluator` through its `QuiesceCtx`; `threat_detect.rs` holds
-`find_winning_move` and will take the threat scans of the `threat` phase.
+the `Evaluator` through its `QuiesceCtx`. The threat scans of the
+`threat` phase start in `threat_detect.rs` (#28): winning cells, fours and
+threes with their defences, the short-circuit checks and
+`probe_immediate`, ported from the JIT kernels; `evaluate::find_fork_cells`
+finds the opponent's fork cells and `threat_space.rs` holds the
+`ThreatSpace` the forced-win searches will take.
 Evaluators and move generators read
 any `&dyn BoardView`, so a search evaluates its own board without copying
 it. The `alphabeta` brain (`alphabeta.rs`, #18) puts these together: the
@@ -155,7 +159,9 @@ Python makes its generator at both radii. minimax, negamax and
 | `priors::compute_priors` | brain | Normalised pattern priors of candidates, bit-equal to Python's JIT kernel | `gomoku_brain.priors` |
 | `opening::{Symmetry, deduplicate_by_symmetry, lookup_opening_book}` | brain | The 8 board symmetries, symmetric duplicates removed, the 15x15 opening book | `gomoku_brain.opening` |
 | `alphabeta_quiescence::{quiesce, QuiesceCtx, get_threat_moves}` | brain | Quiescence search along forcing moves (wins, mandatory blocks, fours) on a `SearchState`, with a stand-pat evaluation cache | `gomoku_brain.alphabeta_quiescence` |
-| `threat_detect::find_winning_move` | brain | First radius-2 cell where a side makes five | `gomoku_brain.threat_detect._find_winning_move` |
+| `threat_detect::{find_winning_move, find_four_threats, find_three_threats, has_any_four_threat, has_unblockable_four, count_distinct_three_cells, line_cells, probe_immediate, Immediate}` | brain | Threat scans over the radius-2 cells: the first cell making five, fours with their defence (unblockable first), threes with their defences (most lines first), short-circuit checks, the immediate win or block | `gomoku_brain.threat_detect`, `evaluate_jit` kernels |
+| `evaluate::find_fork_cells` | brain | Empty cells where two or more threat lines of a side meet, split threes and fours optionally counted | `gomoku_brain.evaluate.find_fork_cells` |
+| `threat_space::{ThreatSpace, DEFAULT_THREAT_SPACE, RUNS_ONLY_THREAT_SPACE}` | brain | The attack threats and defence replies a forced-win search considers | `gomoku_brain.threat_space` |
 | `PatternEvaluator`, `RadiusGenerator` | brain | Phase 1 implementations of the two traits | `gomoku_brain.evaluate`, `candidates` |
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |

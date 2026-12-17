@@ -12,7 +12,7 @@ difference (AGENTS.md P2).
 |---|---|
 | Repository | <https://github.com/dominik-skorka/gomoku> |
 | Commit | `57bead3394ff23b77094419eebf1bc186292ae50` (2026-12-15) |
-| Generator | `tools/parity/export_fixtures.py`, `generator_version` 7 |
+| Generator | `tools/parity/export_fixtures.py`, `generator_version` 8 |
 
 The commit is also recorded in `tests/fixtures/parity/manifest.json`; the
 generator refuses to run against another commit unless given
@@ -46,6 +46,7 @@ All in `tests/fixtures/parity/`, never edited by hand.
 | `alphabeta_settings.json` | Python's verdict on 147 `alphabeta` settings tables: every integer field at its bounds and just outside, the float fields (`time_limit_s`, `vcf_breaker_time_s`) with lax forms, `nan` and `inf`, lax integers and booleans, `defence_policy`, `opening_book`, strategy names, an unknown key, combinations, and Python's two shipped aliases from `gomoku.toml`. Each row holds `model_dump()` or the error fields (#19) | `parity_alphabeta_settings.rs`: the same settings, or a "not available" error on the first not-ported field Python accepted, or an error on one of Python's error fields |
 | `alphabeta_games.json` | Whole games through Python's `Game` on 9x9 and 15x15: `alphabeta` (depth 2 and 3) against `negamax` (depth 2) in both colours and `alphabeta` against itself at depth 3, with each player's `model_dump()` (#19) | `parity_alphabeta_games.rs`; gomoku-cli `tests/play.rs` replays them through `gomoku play` and compares the recorded settings and their field order |
 | `alphabeta_timeout.json` | `alphabeta` with `time_limit_s` on a counting clock: the generator replaces `time.monotonic` in `gomoku_brain.alphabeta` (Python's code is unchanged) by a clock whose n-th read returns `n * 2^-12` s, so a budget of `ticks * 2^-12` s runs out on a fixed read. Depth 4 (defaults) and depth 5 (all options on) on the depth-3 subset and the endgames, each with 19 budgets from 1 to 20,000 reads: timeouts before the search, in every iteration, and completed searches; 494 cases. Each row holds the move, `node_count` and the number of clock reads (#20) | `parity_alphabeta_timeout.rs`: `search_with_clock` with the same counting clock gives the same move, nodes and clock reads, so the budget is checked at Python's places |
+| `threats.json` | The threat scans (JIT on) on a `SearchState` of every position that is not full, plus every proper prefix of the `alphabeta_games.json` games (523 positions): for both stones and `split` off and on, `_find_four_threats` and `_find_three_threats` (in order), `_has_any_four_threat`, `_has_unblockable_four`, `_count_distinct_three_cells` with caps 0, 1, 2, 3 and 99, `find_fork_cells` (in walk order), and `probe_immediate`; every third position also fork cells after 1-3 extra moves made on the state, every seventh `_line_cells` for each candidate, direction and stone; and, under `threat_spaces`, `ThreatSpace`'s field names in order, its defaults and the two constants (#28) | `parity_threats.rs`, on a `Board` and on a `SearchState`; fork cells after extra moves are compared as sets (see the differences below) |
 | `manifest.json` | Reference commit, generator version, playout seeds | (generator) |
 
 Rust must also re-serialize every fixture recording byte for byte; that is
@@ -58,7 +59,8 @@ that Python's default (Numba JIT) candidates and evaluation agree with its
 pure-Python fallback on every position; the Rust code ports the fallback.
 The brains use the default JIT path, as `gomoku play` does.
 
-The `alphabeta` helpers (`ordering.json`) are exported with JIT on and the
+The `alphabeta` helpers (`ordering.json`) and the threat scans
+(`threats.json`) are exported with JIT on and the
 Rust code ports the JIT kernels, which differ from Python's pure-Python
 fallbacks in places (the generator refuses to run without JIT):
 
@@ -172,6 +174,9 @@ diff /tmp/py-play.txt /tmp/rs-play.txt && echo identical
 | Brain type `alphabeta_basic` | Unknown | Rust only (decision 2026-12-16, #12): plain alpha-beta, checked against negamax (and so transitively against Python's negamax), not against Python's `alphabeta`. Python loads its recordings; it cannot replay the game with that brain |
 | Zobrist keys (`zobrist.py`) | `random.Random(0x60_0C0E_2026)` | Rust's own compile-time SplitMix64 table (decision 2026-12-16, #15, ADR 0006): hashes differ, TT rules are the same; moves can differ only on a 64-bit hash collision |
 | `_own_four_moves` | A set of cells | `own_four_moves` returns the cells in candidate order (only membership is used) |
+| `find_fork_cells` order after moves made on a `SearchState` | Stones walked in the order placed (row-major seed, then moves) | Stones walked row-major on every board (decision 2026-12-17, #28, option B: the more idiomatic choice where only an internal order is at stake). The same cells; their order differs only after moves made on a state. The `threat` brain calls it on a fresh root state, so its moves are not affected |
+| `line_cells` with a cell off the board, or a step that is not a unit direction | Not checked: counts the neighbours that are on the board; a `(0, 0)` step loops forever on a stone | `(0, 0, [])` (every Python caller passes a cell on the board and one of the 4 directions) |
+| `probe_immediate` | Returns `(move, "instant_win" \| "instant_block")` or `(None, None)`; `Stone.EMPTY` raises | `Option<Immediate>` with `Win(move)` or `Block(move)`; `Stone::Empty` gives `None` |
 | `lookup_opening_book(board, stone)` | `stone` is accepted and not used | `lookup_opening_book(board)`: no `stone` parameter (the fixture checks that Python's answer never depends on it) |
 | Quiescence scores and windows (`alphabeta_quiescence`) | `float`, windows `±inf` | `i64` (every value is an integer: the win score, the clamped evaluation, 0); open bounds `±i64::MAX`. The evaluation cache is keyed by Rust's Zobrist hash, so it can differ only on a hash collision. The VCF probe (`qs_vcf_depth > 0`) is not ported yet (#14); the time budget is checked at every call, as in Python (#20) |
 | `alphabeta` search (`AlphaBetaBrain`) | `float` scores and `±inf` windows; time limit, root VCF, selective PNS, `search_defence`, file opening book, diagnostics | `i64` scores, open bounds `±i64::MAX` (Python builds `-alpha - 1` and `-beta + 1` only from finite bounds, so the values agree). VCF, PNS and the file book (with the `threat` phase) are not ported yet; the time limit is (#20), without the budgets other brains hand down (`threat` phase); The registry checks Python's ranges (#19); `AlphaBetaSettings` set in code is not checked. `search` reports the last completed iteration's score (0 for an emergency move), which is not a parity value, and Python's `node_count`, which is one only on the counting clock (`alphabeta_timeout.json`) |
