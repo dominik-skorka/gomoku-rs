@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 9
+GENERATOR_VERSION = 10
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -1547,6 +1547,165 @@ def threat_search_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any
     return rows
 
 
+PNS_SPACES: dict[str, dict[str, bool]] = {
+    "default": {},
+    "runs_only": {"split_fours": False, "split_counter_fours": False},
+    "no_block_threes": {"block_threes": False},
+    "no_counter_fours": {"counter_fours": False},
+    "no_unblockable_four_defences": {"unblockable_four_defences": False},
+    "no_threes": {"threes": False},
+    "split_threes": {"split_threes": True},
+}
+"""``ThreatSpace`` variants of ``pns.json`` (field overrides of the default)."""
+
+PNS_NODE_LIMITS = (1, 2, 10, 100, 1_000)
+
+
+def pns_spaces() -> dict[str, Any]:
+    """The fields of each ``PNS_SPACES`` space, in Python's field order."""
+    from dataclasses import asdict
+
+    from gomoku_brain.threat_space import ThreatSpace
+
+    return {name: asdict(ThreatSpace(**fields)) for name, fields in PNS_SPACES.items()}
+
+
+def pns_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Proof-number search (JIT on) on every position that is not full.
+
+    Each search starts on a ``SearchState`` of the position (side to move as
+    in the game); a result is ``["proved", [row, col]]``, ``["disproved"]``
+    or ``["unknown"]``:
+
+    * ``status``: ``pns_threat_status`` for both attackers in the default
+      space with ``max_nodes`` 1, 2, 10, 100 and 1,000, 10,000 on every second
+      position, and 1,000 in the other spaces on every second position;
+    * ``counter``: where the opponent has a VCF at depth 20, the side to move
+      with ``check_root_counterattacks`` and ``vcf_depth`` 20 and 6 (1,000
+      nodes);
+    * ``cells`` (every third position): ``_attack_cells`` and
+      ``_pns_defence_cells`` for both attackers in four spaces, and
+      ``_unblockable_four_defences`` with split fours on and off;
+    * ``clock`` (every sixth position): 1,000 nodes for the side to move (and
+      the counter-attack search where the opponent has a VCF) on a
+      ``CountingClock``: a far deadline (the total reads), parent budgets of
+      1, 2, 3 and 5 reads, half the total and the total minus 1, and
+      ``max_time_s`` of 1, 3 and half the total reads under the far budget.
+    """
+    from gomoku_brain.evaluate import _should_use_jit
+    from gomoku_brain.pns import (
+        _attack_cells,
+        _pns_defence_cells,
+        _unblockable_four_defences,
+        pns_threat_status,
+    )
+    from gomoku_brain.search_budget import SearchBudget
+    from gomoku_brain.search_state import SearchState
+    from gomoku_brain.threat_detect import _scan_context
+    from gomoku_brain.threat_search import _vcf
+    from gomoku_brain.threat_space import ThreatSpace
+
+    if not _should_use_jit():
+        msg = "generator check: the PNS fixture needs Python's JIT kernels"
+        raise AssertionError(msg)
+    spaces = {name: ThreatSpace(**fields) for name, fields in PNS_SPACES.items()}
+    far_s = THREAT_SEARCH_FAR_TICKS * TICK_S
+
+    def result(found: Any) -> list[Any]:
+        status, move = found
+        if status.name == "PROVED":
+            return ["proved", [move.row, move.col]]
+        return [status.name.lower()]
+
+    def cells(found: Any) -> list[list[int]]:
+        return [[r, c] for r, c in sorted(found)] if isinstance(found, set) else [[r, c] for r, c in found]
+
+    rows = []
+    for index, pos in enumerate(positions):
+        board = board_of(pos["board_size"], pos["moves"])
+        if board.is_full():
+            continue
+        side = to_move(pos["moves"])
+        opp = side.opponent()
+        state = SearchState.from_board(board, side)
+        before = (state.zobrist, state.occ_count)
+
+        def check(what: str) -> None:
+            if (state.zobrist, state.occ_count) != before:
+                msg = f"generator check: {what} changed the state on {pos['id']}"
+                raise AssertionError(msg)
+
+        def pns(stone: Stone, nodes: int, name: str = "default", **kwargs: Any) -> list[Any]:
+            found = pns_threat_status(state, stone, max_nodes=nodes, max_time_s=far_s, space=spaces[name], **kwargs)
+            check("pns_threat_status")
+            return result(found)
+
+        plans = [("default", n) for n in PNS_NODE_LIMITS]
+        if index % 2 == 0:
+            plans.append(("default", 10_000))
+            plans += [(name, 1_000) for name in PNS_SPACES if name != "default"]
+        status_rows = [
+            [int(stone), name, nodes, pns(stone, nodes, name)] for stone in (Stone.BLACK, Stone.WHITE) for name, nodes in plans
+        ]
+        row: dict[str, Any] = {
+            "id": pos["id"],
+            "board_size": pos["board_size"],
+            "moves": pos["moves"],
+            "status": status_rows,
+        }
+        opp_has_vcf = _vcf(state, opp, 20, cache={}) is not None
+        check("_vcf")
+        if opp_has_vcf:
+            row["counter"] = [
+                [depth, pns(side, 1_000, vcf_depth=depth, check_root_counterattacks=True)] for depth in (20, 6)
+            ]
+        if index % 3 == 0:
+            cell_rows = []
+            for stone in (Stone.BLACK, Stone.WHITE):
+                for name in ("default", "runs_only", "no_counter_fours", "split_threes"):
+                    space = spaces[name]
+                    attacks = _attack_cells(state, stone, _scan_context(state), space)
+                    defences = _pns_defence_cells(state, stone, _scan_context(state), space)
+                    cell_rows.append([int(stone), name, cells(attacks), cells(defences)])
+                for split in (True, False):
+                    found = _unblockable_four_defences(state, stone, _scan_context(state), split)
+                    cell_rows.append([int(stone), f"unblockable split={split}", cells(found), []])
+            row["cells"] = cell_rows
+            check("the cell scans")
+        if index % 6 == 0:
+            runs = [False] + ([True] if opp_has_vcf else [])
+
+            def run(counter: bool, ticks: int, time_ticks: int) -> list[Any]:
+                clock = CountingClock()
+                budget = SearchBudget.start(ticks * TICK_S, clock)
+                found = pns_threat_status(
+                    state,
+                    side,
+                    max_nodes=1_000,
+                    max_time_s=time_ticks * TICK_S,
+                    check_root_counterattacks=counter,
+                    budget=budget,
+                )
+                check("pns_threat_status on a counting clock")
+                return [counter, ticks, time_ticks, result(found), clock.reads]
+
+            far = THREAT_SEARCH_FAR_TICKS
+            clock_rows = []
+            for counter in runs:
+                first = run(counter, far, far)
+                clock_rows.append(first)
+                total = first[4]
+                for ticks in sorted({1, 2, 3, 5, total // 2, total - 1}):
+                    if 0 < ticks < total:
+                        clock_rows.append(run(counter, ticks, far))
+                for time_ticks in sorted({1, 3, total // 2}):
+                    if 0 < time_ticks < total:
+                        clock_rows.append(run(counter, far, time_ticks))
+            row["clock"] = clock_rows
+        rows.append(row)
+    return rows
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -1616,6 +1775,7 @@ def main() -> int:
         threat_search_fixture(threat_positions),
         {"spaces": threat_search_spaces()},
     )
+    write_json_rows(out / "pns.json", "positions", pns_fixture(threat_positions), {"spaces": pns_spaces()})
     write_json(
         manifest_path,
         {

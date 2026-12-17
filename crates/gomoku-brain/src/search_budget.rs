@@ -1,8 +1,8 @@
 //! Cooperative wall-clock limit for one move.
 //!
 //! Port of `gomoku_brain/search_budget.py` at Python `57bead3`, without the
-//! parts only VCF, the `threat` brain and `probe_threads` use (child
-//! budgets and stop events). The search calls [`SearchBudget::checkpoint`]
+//! parts only parallel probes use (stop events, decision 2A in #27) and
+//! `remaining` (with its first caller, #31). The search calls [`SearchBudget::checkpoint`]
 //! at fixed places; once the deadline has passed, it returns
 //! [`SearchTimeout`] and the search unwinds with `?`.
 //!
@@ -66,6 +66,47 @@ impl<'c> SearchBudget<'c> {
     pub fn start(seconds: f64, clock: Clock<'c>) -> Self {
         let deadline = (seconds != 0.0).then(|| clock() + seconds);
         Self { deadline, clock }
+    }
+
+    /// A budget of at most `seconds` from now within this one (Python's
+    /// `child`): the deadline is `min(deadline, clock() + seconds)`.
+    ///
+    /// Reads the clock once, also on a budget without a deadline. A child
+    /// of [`UNLIMITED`](Self::UNLIMITED) reads its clock, which always
+    /// returns 0, so it never expires for a positive `seconds`. An infinite
+    /// or NaN `clock() + seconds` keeps the parent's deadline, as Python's
+    /// `min` does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::cell::Cell;
+    ///
+    /// use gomoku_brain::search_budget::SearchBudget;
+    ///
+    /// let reads = Cell::new(0_u32);
+    /// let clock = || {
+    ///     reads.set(reads.get() + 1);
+    ///     f64::from(reads.get())
+    /// };
+    /// let parent = SearchBudget::start(100.0, &clock); // read 1: deadline 101
+    /// let child = parent.child(2.0); // read 2: deadline 4
+    /// assert!(!child.expired()); // read 3
+    /// assert!(child.expired()); // read 4
+    /// assert!(!parent.expired()); // read 5
+    /// ```
+    #[must_use]
+    pub fn child(&self, seconds: f64) -> Self {
+        let candidate = (self.clock)() + seconds;
+        let deadline = match self.deadline {
+            Some(deadline) if candidate < deadline => Some(candidate),
+            None if candidate < f64::INFINITY => Some(candidate),
+            other => other,
+        };
+        Self {
+            deadline,
+            clock: self.clock,
+        }
     }
 
     /// Whether the deadline has passed (`clock() >= deadline`). Reads the
@@ -134,6 +175,31 @@ mod tests {
         assert_eq!(budget.checkpoint(), Err(SearchTimeout));
         assert!(budget.expired());
         assert_eq!(reads.get(), 5);
+    }
+
+    #[test]
+    fn a_child_takes_the_earlier_deadline() {
+        let reads = Cell::new(0);
+        let clock = counting(&reads);
+        let parent = SearchBudget::start(10.0, &clock); // deadline 11
+        let short = parent.child(3.0); // read 2: deadline 5
+        assert_eq!(short.deadline, Some(5.0));
+        let long = parent.child(100.0); // read 3: keeps 11
+        assert_eq!(long.deadline, Some(11.0));
+        assert_eq!(parent.child(f64::NAN).deadline, Some(11.0));
+        assert_eq!(reads.get(), 4);
+    }
+
+    #[test]
+    fn a_child_of_no_deadline_reads_the_clock() {
+        let reads = Cell::new(0);
+        let clock = counting(&reads);
+        let parent = SearchBudget::start(0.0, &clock);
+        assert_eq!(parent.child(2.0).deadline, Some(3.0));
+        assert_eq!(parent.child(f64::INFINITY).deadline, None);
+        assert_eq!(reads.get(), 2);
+        assert_eq!(SearchBudget::UNLIMITED.child(5.0).deadline, Some(5.0));
+        assert!(!SearchBudget::UNLIMITED.child(5.0).expired());
     }
 
     #[test]
