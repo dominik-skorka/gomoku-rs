@@ -132,7 +132,13 @@ indices) with a table from Zobrist hash to node, so transpositions share
 a node; one `SearchState` follows the selected path, replaying only its
 changed suffix. It runs on `SearchBudget::child(max_time_s)` of the
 caller's budget and returns `PnsStatus` (`Proved(move)`, `Disproved`,
-`Unknown`).
+`Unknown`). `probe.rs` (#31) runs the defence loop both brains end with:
+candidates played in order and handed to a probe closure until one
+leaves the opponent no win in scope. `defence.rs` (#31) chooses among
+the breakers of the opponent's VCF by the `DefencePolicy`, probing them
+with PNS and leaving the final ranking of `constrained` to a `rank`
+closure from the brain. Both take back every move on every exit,
+timeouts included.
 Evaluators and move generators read
 any `&dyn BoardView`, so a search evaluates its own board without copying
 it. The `alphabeta` brain (`alphabeta.rs`, #18) puts these together: the
@@ -174,12 +180,15 @@ Python makes its generator at both radii. minimax, negamax and
 | `threat_space::{ThreatSpace, DEFAULT_THREAT_SPACE, RUNS_ONLY_THREAT_SPACE}` | brain | The attack threats and defence replies a forced-win search considers | `gomoku_brain.threat_space` |
 | `threat_search::{ThreatSearch, ThreatCache, CacheEntry, Breakers, BreakerTimeout}` | brain | VCF (`vcf`) and VCT (`vct`) forced-win searches in a `ThreatSpace` with shared caches and a time budget, `vct_defence_moves`, `classify_vcf_breakers` (durable and all breakers of the opponent's VCF) | `gomoku_brain.threat_search` (`_vcf`, `_vct`, `_vct_defence_moves_state`, `classify_vcf_breakers`) |
 | `pns::{pns_threat_status, pns_threat_search, PnsStatus, PnsLimits, attack_cells, pns_defence_cells, unblockable_four_defences}` | brain | Proof-number search (PN1) for a forced win by threats within node and time limits, optionally replying at the root only with breakers of the defender's VCF; the attacker's threat cells and the defender's replies | `gomoku_brain.pns` |
+| `probe::{probe_in_order, Verdict, ProbeResult}` | brain | Candidates played in order and probed by a closure for the opponent's forced win, stopping at the first with no win in scope or when the budget has expired (serial only) | `gomoku_brain.probe` |
+| `defence::{compare_breakers, DefenceLimits}` | brain | The breaker to play against the opponent's VCF: durable first, probed with the opponent's PNS, the `DefencePolicy` deciding among the unknown ones (`constrained` through a `rank` closure) | `gomoku_brain.defence` |
+| `alphabeta_ordering::{scored_moves, ScoringTimeout}` | brain | Moves scored by the static evaluation after playing them, best first (stable); a timeout carries the best move scored so far | `gomoku_brain.alphabeta_ordering._scored_moves`, `ScoringTimeout` |
 | `PatternEvaluator`, `RadiusGenerator` | brain | Phase 1 implementations of the two traits | `gomoku_brain.evaluate`, `candidates` |
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
 | `AlphaBetaBasicBrain<E, G>` | brain | Rust only (`alphabeta_basic`): negamax with a fail-soft alpha-beta window, no move ordering or tables; same move and score as negamax, fewer positions | none |
 | `AlphaBetaBrain<E, G>`, `AlphaBetaSettings`, `DefencePolicy` | brain | `alphabeta` search core (VCF and PNS off) with its time limit: book, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions, quiescence; Python's moves (`alphabeta.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; the search ignores those of features not ported yet | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
-| `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock, never read without a limit; `checkpoint()` returns `Err(SearchTimeout)` once it has passed; `child(seconds)` a shorter deadline within it | `gomoku_brain.search_budget` |
+| `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock; `expired()` and `checkpoint()` never read it without a limit, `checkpoint()` returns `Err(SearchTimeout)` once it has passed; `child(seconds)` a shorter deadline within it; `remaining()` the seconds left | `gomoku_brain.search_budget` |
 | `SearchOutcome` | brain | `search()` result of negamax, `alphabeta_basic` and `alphabeta`: move, score, positions searched | none |
 | `RandomBrain` | brain | Seeded `SplitMix64` | `gomoku_brain.random` |
 | `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`); `build(seed)`. Settings of `alphabeta` features not ported yet are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |

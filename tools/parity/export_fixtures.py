@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 10
+GENERATOR_VERSION = 11
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -1706,6 +1706,174 @@ def pns_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+# ── defence probes (#31) ────────────────────────────────────────────────────
+
+DEFENCE_POLICIES = ("fixed", "adaptive", "constrained", "baseline")
+DEFENCE_PLANS = ((1_000, False), (10_000, False), (1_000, True))
+"""``compare_breakers`` runs with a far deadline: ``(nodes, counterattacks)``."""
+
+
+def defence_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Defence probes (JIT on) where the opponent of the side to move has a VCF at depth 20.
+
+    Each case starts on a ``SearchState`` of the position (side to move as in
+    the game, the defender). ``candidates`` are the radius-2 candidates,
+    ``durable`` and ``breakers`` the result of ``classify_vcf_breakers`` on
+    them (default space). Budgets run on a ``CountingClock``; each clock row
+    holds the budget in reads (``THREAT_SEARCH_FAR_TICKS`` for a far
+    deadline), the result and the reads:
+
+    * ``scored``: ``_scored_moves`` of the candidates (score, move);
+      ``scored_clock`` at the far deadline and at 1, a quarter, half and
+      three quarters of the scoring's reads (one per candidate plus the
+      start), and one read per candidate (the best move scored before the
+      timeout, or ``None``);
+    * ``probe``: ``probe_in_order`` over the scored candidates with the
+      ``threat`` brain's probe shape (the opponent's VCF at depth 20 with a
+      fresh cache, a checkpoint, then the opponent's PNS with 1,000 nodes and
+      ``max_time_s = stage.remaining()``), at the far deadline and at 1, a
+      quarter, half and three quarters of its reads;
+    * ``compare`` (more than one breaker): ``compare_breakers`` at the far
+      deadline with ``DEFENCE_PLANS`` for ``adaptive`` and ``constrained``,
+      only 1,000 nodes for ``fixed`` (it ignores ``nodes``) and only 1,000
+      nodes without counter-attacks for ``baseline`` (no caller uses it);
+      then with 1,000 nodes at 1, 2, a quarter and half of each policy's far
+      reads. ``rank`` returns the last move it is given, and its calls (the
+      moves) are recorded.
+    """
+    from gomoku_brain.alphabeta_ordering import ScoringTimeout, _scored_moves
+    from gomoku_brain.candidates import get_candidate_moves
+    from gomoku_brain.defence import compare_breakers
+    from gomoku_brain.evaluate import _should_use_jit
+    from gomoku_brain.pns import pns_threat_status
+    from gomoku_brain.probe import Verdict, probe_in_order
+    from gomoku_brain.search_budget import SearchBudget
+    from gomoku_brain.search_state import SearchState
+    from gomoku_brain.threat_search import _vcf, classify_vcf_breakers
+
+    if not _should_use_jit():
+        msg = "generator check: the defence fixture needs Python's JIT kernels"
+        raise AssertionError(msg)
+    far = THREAT_SEARCH_FAR_TICKS
+
+    def cell(move: Move | None) -> list[int] | None:
+        return None if move is None else [move.row, move.col]
+
+    def fractions(total: int, extra: tuple[int, ...] = ()) -> list[int]:
+        return [t for t in sorted({*extra, 1, total // 4, total // 2, 3 * total // 4}) if 0 < t < total]
+
+    rows = []
+    for pos in positions:
+        board = board_of(pos["board_size"], pos["moves"])
+        if board.is_full():
+            continue
+        side = to_move(pos["moves"])
+        opp = side.opponent()
+        state = SearchState.from_board(board, side)
+        if _vcf(state, opp, 20, cache={}) is None:
+            continue
+        before = (state.zobrist, state.occ_count)
+
+        def check(what: str) -> None:
+            if (state.zobrist, state.occ_count) != before:
+                msg = f"generator check: {what} changed the state on {pos['id']}"
+                raise AssertionError(msg)
+
+        candidates = get_candidate_moves(board)
+        durable, breakers = classify_vcf_breakers(state, candidates, side, 20)
+        check("classify_vcf_breakers")
+
+        scored = _scored_moves(state, candidates, side)
+        check("_scored_moves")
+        for score, _ in scored:
+            if score != int(score):
+                msg = f"generator check: a non-integer score {score} on {pos['id']}"
+                raise AssertionError(msg)
+
+        def scored_run(ticks: int) -> list[Any]:
+            clock = CountingClock()
+            budget = SearchBudget.start(ticks * TICK_S, clock)
+            try:
+                _scored_moves(state, candidates, side, budget)
+                best: Any = "complete"
+            except ScoringTimeout as exc:
+                best = cell(exc.best)
+            check("_scored_moves on a counting clock")
+            return [ticks, best, clock.reads]
+
+        n = len(candidates)
+        scored_clock = [scored_run(far)] + [scored_run(t) for t in fractions(n + 1, (n,))]
+
+        def probe(after: SearchState, stop: Any, *, budget: SearchBudget) -> Verdict:
+            if _vcf(after, opp, 20, cache={}, budget=budget) is not None:
+                return Verdict.LOST
+            budget.checkpoint()
+            status, _ = pns_threat_status(after, opp, max_nodes=1_000, max_time_s=budget.remaining(), budget=budget)
+            return Verdict.from_pns(status)
+
+        def probe_run(ticks: int) -> list[Any]:
+            clock = CountingClock()
+            budget = SearchBudget.start(ticks * TICK_S, clock)
+            result = probe_in_order(
+                state, side, scored, lambda after, stop: probe(after, stop, budget=budget), budget
+            )
+            check("probe_in_order")
+            found = {
+                "lost": [[r, c] for r, c in sorted(result.lost)],
+                "no_win_in_scope": cell(result.no_win_in_scope),
+                "unproven": cell(result.unproven),
+                "probed": result.probed,
+                "timed_out": result.timed_out,
+            }
+            return [ticks, found, clock.reads]
+
+        first = probe_run(far)
+        probes = [first] + [probe_run(t) for t in fractions(first[2])]
+
+        row: dict[str, Any] = {
+            "id": pos["id"],
+            "board_size": pos["board_size"],
+            "moves": pos["moves"],
+            "candidates": [[m.row, m.col] for m in candidates],
+            "durable": [[m.row, m.col] for m in durable],
+            "breakers": [[m.row, m.col] for m in breakers],
+            "scored": [[int(score), [m.row, m.col]] for score, m in scored],
+            "scored_clock": scored_clock,
+            "probe": probes,
+        }
+        if len(breakers) > 1:
+
+            def compare_run(policy: str, nodes: int, counter: bool, ticks: int) -> list[Any]:
+                calls: list[list[list[int]]] = []
+
+                def rank(moves: list[Move], _budget: SearchBudget) -> Move:
+                    calls.append([[m.row, m.col] for m in moves])
+                    return moves[-1]
+
+                clock = CountingClock()
+                budget = SearchBudget.start(ticks * TICK_S, clock)
+                choice = compare_breakers(
+                    state, side, durable, breakers, budget, policy, rank, nodes=nodes, counterattacks=counter
+                )
+                check("compare_breakers")
+                return [policy, nodes, counter, ticks, cell(choice), calls, clock.reads]
+
+            compare = []
+            for policy in DEFENCE_POLICIES:
+                for nodes, counter in DEFENCE_PLANS:
+                    if (policy == "fixed" and nodes != 1_000) or (policy == "baseline" and (nodes, counter) != (1_000, False)):
+                        continue
+                    base = compare_run(policy, nodes, counter, far)
+                    compare.append(base)
+                    if (nodes, counter) == (1_000, False):
+                        total = base[6]
+                        budgets = sorted({1, 2, total // 4, total // 2})
+                        compare += [compare_run(policy, nodes, counter, t) for t in budgets if 0 < t < total]
+            row["compare"] = compare
+        rows.append(row)
+    return rows
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -1776,6 +1944,7 @@ def main() -> int:
         {"spaces": threat_search_spaces()},
     )
     write_json_rows(out / "pns.json", "positions", pns_fixture(threat_positions), {"spaces": pns_spaces()})
+    write_json_rows(out / "defence.json", "positions", defence_fixture(threat_positions))
     write_json(
         manifest_path,
         {

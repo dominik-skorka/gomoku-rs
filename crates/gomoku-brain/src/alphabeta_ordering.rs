@@ -6,11 +6,17 @@
 //! JIT kernels Python runs by default (`check_winner_grid`,
 //! `is_four_threat`, `makes_four_threat`, `find_four_threats_grid`,
 //! `find_three_threats_grid`, `find_winning_move_grid`). The helpers read
-//! any [`BoardView`]; none changes it.
+//! any [`BoardView`]; none changes it, except [`scored_moves`], which plays
+//! each move on a [`SearchState`] and takes it back.
 
-use gomoku_core::{BoardView, DIRECTIONS, Move, Stone};
+use std::fmt;
 
+use gomoku_core::{BoardView, DIRECTIONS, Move, SearchBoard, Stone};
+
+use crate::evaluate::{PatternWeights, evaluate};
 use crate::line_patterns::{five_cells_through, stone_at, straight_three_defences};
+use crate::search_budget::SearchBudget;
+use crate::search_state::SearchState;
 
 /// Win length the search checks, whatever the game's (as Python).
 const WIN_LENGTH: usize = 5;
@@ -188,6 +194,90 @@ pub fn find_urgent_move(
         .or_else(|| winning_move(board, candidates, opponent(stone)))
 }
 
+/// [`scored_moves`] ran out of time (Python's `ScoringTimeout`): the
+/// ranking is incomplete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScoringTimeout {
+    /// The first move with the highest score among those scored before the
+    /// timeout, `None` if none was.
+    pub best: Option<Move>,
+}
+
+impl fmt::Display for ScoringTimeout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("scoring the moves ran out of time")
+    }
+}
+
+impl std::error::Error for ScoringTimeout {}
+
+/// Each move scored for `stone` by the static evaluation after playing it,
+/// best first (Python's `_scored_moves`).
+///
+/// The evaluation is [`evaluate`] with the default weights, as Python's
+/// JIT state evaluation, so scores are clamped to
+/// `±`[`EVAL_CLAMP`](crate::evaluate::EVAL_CLAMP). Equal scores keep the
+/// order of `moves` (a stable sort). `state` is left as it was.
+///
+/// Calls `budget.checkpoint()` before each move. A move that cannot be
+/// played (off the board or occupied, or `stone` is [`Stone::Empty`]) is
+/// left out; Python's callers never pass one.
+///
+/// # Errors
+///
+/// [`ScoringTimeout`] when the budget expires before every move is
+/// scored, carrying the best move scored so far.
+///
+/// # Examples
+///
+/// ```
+/// use gomoku_brain::SearchState;
+/// use gomoku_brain::alphabeta_ordering::scored_moves;
+/// use gomoku_brain::search_budget::SearchBudget;
+/// use gomoku_core::{Board, Move, Stone};
+///
+/// let board = Board::new(15)
+///     .unwrap()
+///     .place_stone(Move::new(7, 7), Stone::Black)
+///     .unwrap();
+/// let mut state = SearchState::from_board(&board, Stone::Black);
+/// let moves = [Move::new(0, 0), Move::new(7, 8)];
+/// let scored = scored_moves(&mut state, &moves, Stone::Black, SearchBudget::UNLIMITED).unwrap();
+/// assert_eq!(scored[0].1, Move::new(7, 8)); // next to the stone: a two
+/// assert!(scored[0].0 > scored[1].0);
+/// ```
+pub fn scored_moves(
+    state: &mut SearchState,
+    moves: &[Move],
+    stone: Stone,
+    budget: SearchBudget<'_>,
+) -> Result<Vec<(i64, Move)>, ScoringTimeout> {
+    let weights = PatternWeights::default();
+    let mut scored: Vec<(i64, Move)> = Vec::with_capacity(moves.len());
+    for &mv in moves {
+        if budget.checkpoint().is_err() {
+            let mut best: Option<(i64, Move)> = None;
+            for &(score, mv) in &scored {
+                if best.is_none_or(|(top, _)| score > top) {
+                    best = Some((score, mv));
+                }
+            }
+            return Err(ScoringTimeout {
+                best: best.map(|(_, mv)| mv),
+            });
+        }
+        if state.make(mv, stone).is_err() {
+            continue;
+        }
+        let score = evaluate(&*state, stone, &weights);
+        let undone = state.unmake();
+        debug_assert_eq!(undone, Some((mv, stone)), "the move played is taken back");
+        scored.push((score, mv));
+    }
+    scored.sort_by_key(|&(score, _)| std::cmp::Reverse(score));
+    Ok(scored)
+}
+
 #[cfg(test)]
 mod tests {
     use gomoku_core::Board;
@@ -299,5 +389,60 @@ mod tests {
             "block"
         );
         assert_eq!(find_urgent_move(&b, &[Move::new(9, 9)], X), None);
+    }
+
+    #[test]
+    fn scored_moves_are_best_first_and_stable() {
+        let b = board(&row(&[6, 7], X));
+        let mut state = SearchState::from_board(&b, X);
+        let before = state.clone();
+        // Two corners score the same; the extension of the two scores higher.
+        let moves = [
+            Move::new(0, 0),
+            Move::new(7, 8),
+            Move::new(14, 14),
+            Move::new(7, 7),
+        ];
+        let scored = scored_moves(&mut state, &moves, X, SearchBudget::UNLIMITED).unwrap();
+        let order: Vec<Move> = scored.iter().map(|&(_, m)| m).collect();
+        assert_eq!(
+            order,
+            [Move::new(7, 8), Move::new(0, 0), Move::new(14, 14)],
+            "occupied (7, 7) left out"
+        );
+        assert_eq!(scored[1].0, scored[2].0);
+        assert!(scored[0].0 > scored[1].0);
+        assert_eq!(state, before);
+        let empty = scored_moves(&mut state, &moves, Stone::Empty, SearchBudget::UNLIMITED);
+        assert_eq!(empty, Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_scoring_timeout_keeps_the_first_best_move() {
+        let reads = std::cell::Cell::new(0_u32);
+        let clock = || {
+            reads.set(reads.get() + 1);
+            f64::from(reads.get())
+        };
+        let b = board(&row(&[6, 7], X));
+        let mut state = SearchState::from_board(&b, X);
+        let moves = [
+            Move::new(0, 0),
+            Move::new(14, 14),
+            Move::new(7, 8),
+            Move::new(7, 9),
+        ];
+        // Read 1 starts the budget: deadline 1 + ticks; checkpoint k is read
+        // k + 1, so `ticks` moves are checked and `ticks - 1` scored.
+        let mut best = |ticks: u32| {
+            let budget = SearchBudget::start(f64::from(ticks), &clock);
+            scored_moves(&mut state, &moves, X, budget)
+                .unwrap_err()
+                .best
+        };
+        assert_eq!(best(1), None);
+        assert_eq!(best(3), Some(Move::new(0, 0)), "equal scores: the first");
+        assert_eq!(best(4), Some(Move::new(7, 8)));
+        assert_eq!(state.ply(), 0);
     }
 }
