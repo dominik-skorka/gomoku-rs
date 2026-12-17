@@ -965,6 +965,27 @@ mod tests {
     }
 
     #[test]
+    fn a_tt_entry_counts_only_for_the_same_extension_allowance() {
+        let b = board(&[(7, 7, X), (7, 8, O), (8, 8, X), (6, 6, O), (9, 9, X)]);
+        let brain = AlphaBetaBrain::new(settings(3));
+        let fake = Move::new(0, 0);
+        let mut s = search_on(&brain, &b, O);
+        let zh = s.state.zobrist();
+        // An exact entry deep enough to answer, searched with 1 extension left.
+        s.tt.store(zh, 9, 12_345, Bound::Exact, Some(fake), 1);
+        assert_eq!(
+            s.alphabeta(3, -INFINITY, INFINITY, O, 1, true),
+            (12_345, Some(fake)),
+            "the same allowance uses the entry"
+        );
+        assert_eq!(s.nodes, 1);
+        let (score, mv) = s.alphabeta(3, -INFINITY, INFINITY, O, 0, true);
+        assert_ne!(score, 12_345, "another allowance searches");
+        assert_ne!(mv, Some(fake));
+        assert!(s.nodes > 2);
+    }
+
+    #[test]
     fn the_cap_keeps_the_movers_fours() {
         // Black's split three on row 7 makes fours at (7, 4) and (7, 8)..;
         // a cap of 1 still searches every four after the first move.
