@@ -251,6 +251,10 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
         }
         let mut search = Search::new(self, board, stone);
         let (best_move, score) = search.iterate(stone);
+        debug_assert!(
+            search.state == SearchState::from_board(board, stone),
+            "the search restores its board and hash"
+        );
         let best_move = best_move
             .or_else(|| emergency_move(board, stone))
             .ok_or(BrainError::NoMove)?;

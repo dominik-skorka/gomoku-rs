@@ -20,7 +20,7 @@ flowchart TD
 | Crate | Responsibility | Python counterpart |
 |---|---|---|
 | `crates/gomoku-core` | `Board`, rules and win detection, `Game` loop, `Settings` from `gomoku.toml`, `GameRecorder` and recordings | `packages/gomoku` |
-| `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
+| `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only), `alphabeta` (search core, #18); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
 | `crates/gomoku-cli` | `gomoku play`, `gomoku playback` | `packages/gomoku-cli` |
 
 ## Interfaces
@@ -64,6 +64,7 @@ classDiagram
     class MinimaxBrain~E, G~
     class NegamaxBrain~E, G~
     class AlphaBetaBasicBrain~E, G~
+    class AlphaBetaBrain~E, G~
     class RandomBrain
     class KeyboardPlayer
     class GameRecorder
@@ -74,6 +75,7 @@ classDiagram
     Player <|.. MinimaxBrain
     Player <|.. NegamaxBrain
     Player <|.. AlphaBetaBasicBrain
+    Player <|.. AlphaBetaBrain
     Player <|.. RandomBrain
     Player <|.. KeyboardPlayer
     GameObserver <|.. GameRecorder
@@ -90,12 +92,15 @@ classDiagram
     NegamaxBrain --> MoveGenerator : G
     AlphaBetaBasicBrain --> Evaluator : E
     AlphaBetaBasicBrain --> MoveGenerator : G
+    AlphaBetaBrain --> Evaluator : E
+    AlphaBetaBrain --> MoveGenerator : midgame, early
+    AlphaBetaBrain ..> SearchState : searches on
     Game --> Player : black, white
     Game --> GameObserver : observers
 ```
 
 Each brain lives in its own module (`minimax.rs`, `negamax.rs`,
-`alphabeta_basic.rs`, `random.rs` in `crates/gomoku-brain/src/`), like
+`alphabeta_basic.rs`, `alphabeta.rs`, `random.rs` in `crates/gomoku-brain/src/`), like
 Python's `minimax.py` and `negamax.py`; what the searches share
 (`SearchSettings`, `SearchOutcome`, depth limits, win scores) is in
 `search.rs`, and the strategy traits with their implementations in
@@ -116,7 +121,14 @@ the `Evaluator` through its `QuiesceCtx`; `threat_detect.rs` holds
 `find_winning_move` and will take the threat scans of the `threat` phase.
 Evaluators and move generators read
 any `&dyn BoardView`, so a search evaluates its own board without copying
-it. minimax, negamax and `alphabeta_basic` still search on `&Board` copies.
+it. The `alphabeta` brain (`alphabeta.rs`, #18) puts these together: the
+opening book, then iterative deepening over one `SearchState` with a
+per-move transposition table, killer and history tables and a shared
+evaluation cache, ordering shallow nodes by priors and deep nodes by
+evaluation, and `quiesce` at the leaves. It takes two generator values,
+for the midgame (radius 2) and the early game (`early_game_radius`), as
+Python makes its generator at both radii. minimax, negamax and
+`alphabeta_basic` still search on `&Board` copies.
 
 ## Main types
 
@@ -143,8 +155,9 @@ it. minimax, negamax and `alphabeta_basic` still search on `&Board` copies.
 | `PatternEvaluator`, `RadiusGenerator` | brain | Phase 1 implementations of the two traits | `gomoku_brain.evaluate`, `candidates` |
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
-| `AlphaBetaBasicBrain<E, G>` | brain | Rust only (`alphabeta_basic`): negamax with a fail-soft alpha-beta window, no move ordering or tables; same move and score as negamax, fewer positions | none (Python's `alphabeta` is a later port) |
-| `SearchOutcome` | brain | `search()` result of negamax and `alphabeta_basic`: move, score, positions searched | none |
+| `AlphaBetaBasicBrain<E, G>` | brain | Rust only (`alphabeta_basic`): negamax with a fail-soft alpha-beta window, no move ordering or tables; same move and score as negamax, fewer positions | none |
+| `AlphaBetaBrain<E, G>`, `AlphaBetaSettings` | brain | `alphabeta` search core (time limit, VCF and PNS off): book, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions, quiescence; Python's moves (`alphabeta.json`); built in code until the registry (#19) | `gomoku_brain.alphabeta` |
+| `SearchOutcome` | brain | `search()` result of negamax, `alphabeta_basic` and `alphabeta`: move, score, positions searched | none |
 | `RandomBrain` | brain | Seeded `SplitMix64` | `gomoku_brain.random` |
 | `BrainSpec`, `resolve_spec` | brain | A brain name or `[brains.<alias>]` to a validated brain; `build(seed)` | `gomoku_brain.resolve_brain` |
 | `PlayerSpec`, `Resolved` | cli | `NAME[,KEY=VALUE...]` on the command line; `keyboard` | `gomoku_cli.brain_spec` |

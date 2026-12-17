@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 4
+GENERATOR_VERSION = 5
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -977,6 +977,72 @@ def quiescence_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+ALPHABETA_OPTIONS: list[dict[str, Any]] = [
+    {"threat_ordering": False},
+    {"threat_extensions": 2},
+    {"null_move_pruning": True},
+    {"null_move_pruning": True, "null_move_reduction": 1},
+    {"null_move_pruning": True, "null_move_reduction": 4},
+    {"lmr": True},
+    {"lmr": True, "lmr_threshold": 2, "lmr_min_depth": 2, "early_game_lmr_threshold": 1},
+    {"eval_ordering_depth": 1},
+    {"eval_ordering_depth": 5},
+    {"max_candidates": 5, "early_game_max_candidates": 5},
+    {"futility_margin": 200, "early_game_futility_margin": 200},
+    {"early_game_radius": 2},
+    {"early_game_threshold": 2},
+    {"early_game_threshold": 15},
+    {"evaluator": "pattern_open3"},
+]
+"""One option at a time (with what it needs) at depth 4; the other settings are Python's defaults."""
+
+ALPHABETA_ALL_ON: dict[str, Any] = {
+    "threat_extensions": 2,
+    "null_move_pruning": True,
+    "null_move_reduction": 1,
+    "lmr": True,
+    "lmr_threshold": 2,
+    "lmr_min_depth": 2,
+    "early_game_lmr_threshold": 1,
+    "max_candidates": 8,
+    "early_game_max_candidates": 6,
+    "futility_margin": 300,
+    "early_game_futility_margin": 300,
+    "eval_ordering_depth": 2,
+}
+"""Every search option on together, at depth 5 on the deep subset."""
+
+
+def alphabeta_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``alphabeta`` moves (JIT on, time limit and VCF off) for a settings matrix.
+
+    Every position that is not full gets the defaults at depths 1-4 and each
+    of ``ALPHABETA_OPTIONS`` at depth 4; the depth-3 subset and the endgames
+    also get depths 5 and 6 and ``ALPHABETA_ALL_ON`` at depth 5.  Each row
+    holds the settings that differ from the defaults and the chosen move.
+    """
+    from gomoku_brain import get_brain
+    from gomoku_brain.evaluate import _should_use_jit
+
+    if not _should_use_jit():
+        msg = "generator check: the alphabeta fixture needs Python's JIT kernels"
+        raise AssertionError(msg)
+    rows = []
+    for pos in positions:
+        board = board_of(pos["board_size"], pos["moves"])
+        if board.is_full():
+            continue
+        stone = to_move(pos["moves"])
+        plans: list[dict[str, Any]] = [{"depth": d} for d in (1, 2, 3, 4)]
+        plans += [{"depth": 4, **option} for option in ALPHABETA_OPTIONS]
+        if pos["id"] in DEPTH3_IDS or pos["id"].startswith("endgame"):
+            plans += [{"depth": 5}, {"depth": 6}, {"depth": 5, **ALPHABETA_ALL_ON}]
+        for settings in plans:
+            move = get_brain("alphabeta", **settings).get_move(board, stone)
+            rows.append({"id": pos["id"], "settings": settings, "move": [move.row, move.col]})
+    return rows
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -1031,6 +1097,7 @@ def main() -> int:
     write_json_rows(out / "symmetry.json", "cases", symmetry_fixture(positions))
     write_json_rows(out / "opening.json", "cases", opening_fixture(positions))
     write_json_rows(out / "quiescence.json", "positions", quiescence_fixture(positions))
+    write_json_rows(out / "alphabeta.json", "cases", alphabeta_fixture(positions))
     write_json(
         manifest_path,
         {
