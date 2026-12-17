@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 8
+GENERATOR_VERSION = 9
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -1362,6 +1362,191 @@ def threats_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+
+# ── VCF and VCT (#29) ───────────────────────────────────────────────────────
+
+THREAT_SEARCH_SPACES: dict[str, dict[str, bool]] = {
+    "default": {},
+    "runs_only": {"split_fours": False, "split_counter_fours": False},
+    "no_block_fours": {"block_fours": False},
+    "split_threes": {"split_threes": True},
+    "no_counter_fours": {"counter_fours": False},
+    "no_block_threes": {"block_threes": False},
+    "no_threes": {"threes": False},
+    "split_counter_threes": {"split_counter_threes": True, "split_threes": True},
+}
+"""Named ``ThreatSpace`` variants of ``threat_search.json``: the fields that differ from the default."""
+
+THREAT_SEARCH_FAR_TICKS = 10**9
+"""A deadline no search reaches: the run reports its total clock reads."""
+
+
+def threat_search_spaces() -> dict[str, Any]:
+    """Every named space as ``asdict`` (the fixture's ``spaces`` key)."""
+    from dataclasses import asdict
+
+    from gomoku_brain.threat_space import ThreatSpace
+
+    return {name: asdict(ThreatSpace(**fields)) for name, fields in THREAT_SEARCH_SPACES.items()}
+
+
+def threat_search_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """VCF, VCT, VCT defences and VCF breakers (JIT on) on every position that is not full.
+
+    Each search starts on a ``SearchState`` of the position (side to move as
+    in the game) with fresh caches unless a sequence shares them:
+
+    * ``vcf``: ``_vcf`` for both attackers at depths 2, 4, 8, 20 in the
+      default, runs-only and no-block-fours spaces;
+    * ``vct``: ``_vct`` for both attackers at depths 4 and 6, 8 on every third
+      position, 12 on every eighth (default space); depth 4 in the other
+      spaces on every second position;
+    * ``shared`` (every fourth position): one VCF and one VCT cache for the
+      opponent's VCF at 20, ours at 20 and 8, then our VCT at 6 and 4;
+    * ``breakers``: where the opponent has a VCF at depth 20,
+      ``classify_vcf_breakers`` on the radius-2 candidates (default and
+      no-counter-fours spaces);
+    * ``defences`` (every fifth position): ``_vct_defence_moves_state`` for
+      each three of both sides in the default, no-counter-fours and
+      no-block-threes spaces;
+    * ``clock`` (every sixth position): our VCF at 20, VCT at 6 and, where the
+      opponent has a VCF, the breakers, on a budget over a ``CountingClock``:
+      first with a far deadline (the total reads), then with budgets of 1, 2,
+      3 and 5 reads, half the total and the total minus 1.  Each row holds the
+      result or ``"timeout"`` (with ``BreakerTimeout.defence``) and the reads.
+    """
+    from gomoku_brain.candidates import get_candidate_moves
+    from gomoku_brain.evaluate import _should_use_jit
+    from gomoku_brain.search_budget import SearchBudget, SearchTimeout
+    from gomoku_brain.search_state import SearchState
+    from gomoku_brain.threat_search import (
+        BreakerTimeout,
+        _vcf,
+        _vct,
+        _vct_defence_moves_state,
+        _vct_three_replies,
+        classify_vcf_breakers,
+    )
+    from gomoku_brain.threat_space import ThreatSpace
+
+    if not _should_use_jit():
+        msg = "generator check: the threat search fixture needs Python's JIT kernels"
+        raise AssertionError(msg)
+    spaces = {name: ThreatSpace(**fields) for name, fields in THREAT_SEARCH_SPACES.items()}
+
+    def cell(move: Move | None) -> list[int] | None:
+        return None if move is None else [move.row, move.col]
+
+    def cells(moves: list[Move]) -> list[list[int]]:
+        return [[m.row, m.col] for m in moves]
+
+    rows = []
+    for index, pos in enumerate(positions):
+        board = board_of(pos["board_size"], pos["moves"])
+        if board.is_full():
+            continue
+        side = to_move(pos["moves"])
+        opp = side.opponent()
+        state = SearchState.from_board(board, side)
+        before = (state.zobrist, state.occ_count)
+
+        def check(what: str) -> None:
+            if (state.zobrist, state.occ_count) != before:
+                msg = f"generator check: {what} changed the state on {pos['id']}"
+                raise AssertionError(msg)
+
+        vcf_rows = []
+        for stone in (Stone.BLACK, Stone.WHITE):
+            for name in ("default", "runs_only", "no_block_fours"):
+                for depth in (2, 4, 8, 20):
+                    found = _vcf(state, stone, depth, cache={}, space=spaces[name])
+                    vcf_rows.append([int(stone), name, depth, cell(found)])
+        check("_vcf")
+        vct_plans = [("default", 4), ("default", 6)]
+        if index % 3 == 0:
+            vct_plans.append(("default", 8))
+        if index % 8 == 0:
+            vct_plans.append(("default", 12))
+        if index % 2 == 0:
+            vct_plans += [(name, 4) for name in THREAT_SEARCH_SPACES if name != "default"]
+        vct_rows = []
+        for stone in (Stone.BLACK, Stone.WHITE):
+            for name, depth in vct_plans:
+                found = _vct(state, stone, depth, vct_cache={}, vcf_cache={}, space=spaces[name])
+                vct_rows.append([int(stone), name, depth, cell(found)])
+        check("_vct")
+        row: dict[str, Any] = {
+            "id": pos["id"],
+            "board_size": pos["board_size"],
+            "moves": pos["moves"],
+            "vcf": vcf_rows,
+            "vct": vct_rows,
+        }
+        default = spaces["default"]
+        if index % 4 == 0:
+            vcf_cache: dict = {}
+            vct_cache: dict = {}
+            shared = [
+                ["vcf", int(opp), 20, cell(_vcf(state, opp, 20, cache=vcf_cache, space=default))],
+                ["vcf", int(side), 20, cell(_vcf(state, side, 20, cache=vcf_cache, space=default))],
+                ["vcf", int(side), 8, cell(_vcf(state, side, 8, cache=vcf_cache, space=default))],
+                ["vct", int(side), 6, cell(_vct(state, side, 6, vct_cache, vcf_cache, default))],
+                ["vct", int(side), 4, cell(_vct(state, side, 4, vct_cache, vcf_cache, default))],
+            ]
+            row["shared"] = shared
+            check("the shared sequence")
+        opp_has_vcf = _vcf(state, opp, 20, cache={}, space=default) is not None
+        candidates = get_candidate_moves(board)
+        if opp_has_vcf:
+            breakers = []
+            for name in ("default", "no_counter_fours"):
+                durable, everything = classify_vcf_breakers(state, candidates, side, 20, space=spaces[name])
+                breakers.append([name, cells(durable), cells(everything)])
+            row["breakers"] = breakers
+            check("classify_vcf_breakers")
+        if index % 5 == 0:
+            defences = []
+            for stone in (Stone.BLACK, Stone.WHITE):
+                for attack in _vct_three_replies(state, stone, None, default):
+                    for name in ("default", "no_counter_fours", "no_block_threes"):
+                        found = _vct_defence_moves_state(state, attack, stone, None, spaces[name])
+                        defences.append([int(stone), attack.row, attack.col, name, cells(found)])
+            row["defences"] = defences
+            check("_vct_defence_moves_state")
+        if index % 6 == 0:
+            ops = [("vcf", 20), ("vct", 6)] + ([("breakers", 20)] if opp_has_vcf else [])
+
+            def run(op: str, depth: int, ticks: int) -> list[Any]:
+                clock = CountingClock()
+                budget = SearchBudget.start(ticks * TICK_S, clock)
+                try:
+                    if op == "vcf":
+                        result: Any = cell(_vcf(state, side, depth, cache={}, budget=budget))
+                    elif op == "vct":
+                        result = cell(_vct(state, side, depth, budget=budget))
+                    else:
+                        durable, everything = classify_vcf_breakers(state, candidates, side, depth, budget=budget)
+                        result = [cells(durable), cells(everything)]
+                except BreakerTimeout as exc:
+                    result = ["timeout", cell(exc.defence)]
+                except SearchTimeout:
+                    result = ["timeout"]
+                check(f"{op} on a counting clock")
+                return [op, depth, ticks, result, clock.reads]
+
+            clock_rows = []
+            for op, depth in ops:
+                far = run(op, depth, THREAT_SEARCH_FAR_TICKS)
+                clock_rows.append(far)
+                total = far[4]
+                for ticks in sorted({1, 2, 3, 5, total // 2, total - 1}):
+                    if 0 < ticks < total:
+                        clock_rows.append(run(op, depth, ticks))
+            row["clock"] = clock_rows
+        rows.append(row)
+    return rows
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -1424,6 +1609,12 @@ def main() -> int:
     threat_positions = positions + game_prefixes(alphabeta_games)
     write_json_rows(
         out / "threats.json", "positions", threats_fixture(threat_positions), {"threat_spaces": threat_spaces()}
+    )
+    write_json_rows(
+        out / "threat_search.json",
+        "positions",
+        threat_search_fixture(threat_positions),
+        {"spaces": threat_search_spaces()},
     )
     write_json(
         manifest_path,
