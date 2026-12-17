@@ -18,6 +18,8 @@
 //! - [`alphabeta_ordering`], [`line_patterns`], [`priors`], [`opening`]: the
 //!   move ordering helpers of `alphabeta` (wins, threats, priors, board
 //!   symmetries, opening book), equal to Python's JIT kernels,
+//! - [`alphabeta_quiescence`], [`threat_detect`]: the quiescence search of
+//!   `alphabeta` and the winning-cell scan it uses,
 //! - [`RandomBrain`]: a seeded random candidate,
 //! - [`resolve_brain`]: brains by name or `[brains.<alias>]` table.
 //!
@@ -27,6 +29,7 @@
 
 mod alphabeta_basic;
 pub mod alphabeta_ordering;
+pub mod alphabeta_quiescence;
 pub mod candidates;
 mod error;
 pub mod evaluate;
@@ -41,6 +44,7 @@ pub mod rng;
 mod search;
 mod search_state;
 mod strategies;
+pub mod threat_detect;
 pub mod zobrist;
 
 pub use alphabeta_basic::AlphaBetaBasicBrain;

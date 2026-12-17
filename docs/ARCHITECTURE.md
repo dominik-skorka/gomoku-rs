@@ -110,7 +110,11 @@ the keys and the `TranspositionTable`. The move ordering of the
 Python's JIT kernels (#16): `line_patterns.rs` (fours and threes through a
 cell), `alphabeta_ordering.rs` (wins, threats, forks, the urgent move),
 `priors.rs` (pattern priors, shared later with MCTS) and `opening.rs`
-(board symmetries and the opening book). Evaluators and move generators read
+(board symmetries and the opening book). The quiescence search is the
+free function `quiesce` in `alphabeta_quiescence.rs` (#17), generic over
+the `Evaluator` through its `QuiesceCtx`; `threat_detect.rs` holds
+`find_winning_move` and will take the threat scans of the `threat` phase.
+Evaluators and move generators read
 any `&dyn BoardView`, so a search evaluates its own board without copying
 it. minimax, negamax and `alphabeta_basic` still search on `&Board` copies.
 
@@ -134,6 +138,8 @@ it. minimax, negamax and `alphabeta_basic` still search on `&Board` copies.
 | `alphabeta_ordering::*`, `line_patterns::*` | brain | Move classification for the `alphabeta` ordering: `check_win`, `split_threats`, `find_urgent_move`, four and three threats | `gomoku_brain.alphabeta_ordering`, `line_patterns`, `evaluate_jit` kernels |
 | `priors::compute_priors` | brain | Normalised pattern priors of candidates, bit-equal to Python's JIT kernel | `gomoku_brain.priors` |
 | `opening::{Symmetry, deduplicate_by_symmetry, lookup_opening_book}` | brain | The 8 board symmetries, symmetric duplicates removed, the 15x15 opening book | `gomoku_brain.opening` |
+| `alphabeta_quiescence::{quiesce, QuiesceCtx, get_threat_moves}` | brain | Quiescence search along forcing moves (wins, mandatory blocks, fours) on a `SearchState`, with a stand-pat evaluation cache | `gomoku_brain.alphabeta_quiescence` |
+| `threat_detect::find_winning_move` | brain | First radius-2 cell where a side makes five | `gomoku_brain.threat_detect._find_winning_move` |
 | `PatternEvaluator`, `RadiusGenerator` | brain | Phase 1 implementations of the two traits | `gomoku_brain.evaluate`, `candidates` |
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |

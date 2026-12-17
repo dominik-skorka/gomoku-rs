@@ -161,7 +161,7 @@ pub fn is_three_threat_move(board: &(impl BoardView + ?Sized), mv: Move, stone: 
 }
 
 /// The first empty candidate where `stone` would make five or more.
-fn winning_move(
+pub(crate) fn winning_move(
     board: &(impl BoardView + ?Sized),
     candidates: &[Move],
     stone: Stone,
