@@ -14,7 +14,9 @@
 //!   by [`gomoku_brain::resolve_spec`], with the same rules as `gomoku.toml`.
 //! - `keyboard` (the human player) exists only in the CLI, as in Python.
 
-use gomoku_brain::{AVAILABLE_TYPES, BrainError, BrainSpec, PLANNED_TYPES, resolve_spec};
+use gomoku_brain::{
+    AVAILABLE_TYPES, BrainError, BrainSpec, NOT_PORTED, PLANNED_TYPES, resolve_spec,
+};
 use serde_json::{Map, Value as Json};
 use toml::{Table, Value};
 
@@ -31,7 +33,7 @@ pub struct PlayerSpec {
 }
 
 /// A player ready to be built.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Resolved {
     /// The human player.
     Keyboard,
@@ -41,10 +43,54 @@ pub enum Resolved {
 
 impl Resolved {
     /// The settings as Python's `model_dump()` writes them in a recording:
-    /// `depth`, `evaluator`, `move_generator` for search brains, `{}` for
-    /// `random` and `keyboard`.
+    /// `depth`, `evaluator`, `move_generator` for the phase 1 searches, the
+    /// 28 fields of `AlphaBetaBrainSettings` in Python's order for
+    /// `alphabeta`, `{}` for `random` and `keyboard`.
     pub fn settings_json(self) -> Map<String, Json> {
         let mut map = Map::new();
+        if let Self::Brain(BrainSpec::AlphaBeta(s)) = self {
+            let fields: [(&str, Json); 28] = [
+                ("defence_policy", s.defence_policy.name().into()),
+                ("depth", s.depth.into()),
+                ("top_candidates", s.top_candidates.into()),
+                ("vcf_depth", s.vcf_depth.into()),
+                ("qs_vcf_depth", s.qs_vcf_depth.into()),
+                ("threat_ordering", s.threat_ordering.into()),
+                ("threat_extensions", s.threat_extensions.into()),
+                ("null_move_pruning", s.null_move_pruning.into()),
+                ("null_move_reduction", s.null_move_reduction.into()),
+                ("lmr", s.lmr.into()),
+                ("lmr_threshold", s.lmr_threshold.into()),
+                ("lmr_min_depth", s.lmr_min_depth.into()),
+                ("early_game_radius", s.early_game_radius.into()),
+                ("early_game_threshold", s.early_game_threshold.into()),
+                (
+                    "early_game_max_candidates",
+                    s.early_game_max_candidates.into(),
+                ),
+                (
+                    "early_game_lmr_threshold",
+                    s.early_game_lmr_threshold.into(),
+                ),
+                (
+                    "early_game_futility_margin",
+                    s.early_game_futility_margin.into(),
+                ),
+                ("max_candidates", s.max_candidates.into()),
+                ("futility_margin", s.futility_margin.into()),
+                ("eval_ordering_depth", s.eval_ordering_depth.into()),
+                ("time_limit_s", s.time_limit_s.into()),
+                // Only the default path is accepted until the book is ported.
+                ("opening_book", "".into()),
+                ("selective_pns_nodes", s.selective_pns_nodes.into()),
+                ("vcf_breaker_pns_nodes", s.vcf_breaker_pns_nodes.into()),
+                ("vcf_breaker_time_s", s.vcf_breaker_time_s.into()),
+                ("probe_threads", s.probe_threads.into()),
+                ("evaluator", s.evaluator.name().into()),
+                ("move_generator", s.move_generator.name().into()),
+            ];
+            map.extend(fields.map(|(k, v)| (k.to_owned(), v)));
+        }
         if let Self::Brain(
             BrainSpec::AlphaBetaBasic(settings)
             | BrainSpec::Minimax(settings)
@@ -243,10 +289,43 @@ fn brain_type<'a>(name: &'a str, brains: &'a Table) -> Option<&'a str> {
 /// Settings each brain type accepts, in Python's field order.
 fn fields_of(brain_type: &str) -> &'static [&'static str] {
     match brain_type {
+        "alphabeta" => &ALPHABETA_FIELDS,
         "alphabeta_basic" | "minimax" | "negamax" => &["depth", "evaluator", "move_generator"],
         _ => &[],
     }
 }
+
+/// The fields of Python's `AlphaBetaBrainSettings`, in its order.
+const ALPHABETA_FIELDS: [&str; 28] = [
+    "defence_policy",
+    "depth",
+    "top_candidates",
+    "vcf_depth",
+    "qs_vcf_depth",
+    "threat_ordering",
+    "threat_extensions",
+    "null_move_pruning",
+    "null_move_reduction",
+    "lmr",
+    "lmr_threshold",
+    "lmr_min_depth",
+    "early_game_radius",
+    "early_game_threshold",
+    "early_game_max_candidates",
+    "early_game_lmr_threshold",
+    "early_game_futility_margin",
+    "max_candidates",
+    "futility_margin",
+    "eval_ordering_depth",
+    "time_limit_s",
+    "opening_book",
+    "selective_pns_nodes",
+    "vcf_breaker_pns_nodes",
+    "vcf_breaker_time_s",
+    "probe_threads",
+    "evaluator",
+    "move_generator",
+];
 
 /// Python's `check_overrides`: every key must be a setting of the brain and
 /// a table only where the setting is a table (none in phase 1).
@@ -271,10 +350,19 @@ fn check_overrides(fields: &[&str], overrides: &[(String, Value)]) -> Result<(),
 /// Resolve a player against the `[brains]` table: the alias is validated
 /// first, then the overrides are checked and applied, as in Python.
 ///
+/// An `alphabeta` brain whose alias does not set `top_candidates` gets
+/// `top_candidates` (`[diagnostics] top_candidates`), as Python's CLI does.
+/// A setting of a feature not ported yet ([`NOT_PORTED`]) is checked on the
+/// final settings, so an override can turn it off (`vcf_depth=0`).
+///
 /// # Errors
 ///
 /// The reason, without the option name (the caller adds it).
-pub fn resolve(spec: &PlayerSpec, brains: &Table) -> Result<Resolved, String> {
+pub fn resolve(
+    spec: &PlayerSpec,
+    brains: &Table,
+    top_candidates: usize,
+) -> Result<Resolved, String> {
     let name = spec.name.as_str();
     if brain_type(name, brains) == Some(KEYBOARD) {
         if let Some(Value::Table(alias)) = brains.get(name)
@@ -285,16 +373,21 @@ pub fn resolve(spec: &PlayerSpec, brains: &Table) -> Result<Resolved, String> {
         check_overrides(&[], &spec.overrides)?;
         return Ok(Resolved::Keyboard);
     }
-    let base = resolve_spec(name, brains).map_err(|e| e.to_string())?;
-    if spec.overrides.is_empty() {
-        return Ok(Resolved::Brain(base));
-    }
-    check_overrides(fields_of(base.brain_type()), &spec.overrides)?;
+    let base_type = match resolve_spec(name, brains) {
+        Ok(base) => base.brain_type(),
+        Err(BrainError::InvalidSetting { reason, .. }) if reason == NOT_PORTED => "alphabeta",
+        Err(err) => return Err(err.to_string()),
+    };
+    check_overrides(fields_of(base_type), &spec.overrides)?;
 
     let mut alias = match brains.get(name) {
         Some(Value::Table(alias)) => alias.clone(),
         _ => Table::from_iter([("type".to_owned(), Value::String(name.to_owned()))]),
     };
+    if base_type == "alphabeta" && !alias.contains_key("top_candidates") {
+        let n = i64::try_from(top_candidates).unwrap_or(i64::MAX);
+        alias.insert("top_candidates".to_owned(), Value::Integer(n));
+    }
     for (key, value) in &spec.overrides {
         alias.insert(key.clone(), value.clone());
     }
@@ -302,17 +395,20 @@ pub fn resolve(spec: &PlayerSpec, brains: &Table) -> Result<Resolved, String> {
     merged.insert(name.to_owned(), Value::Table(alias));
     resolve_spec(name, &merged)
         .map(Resolved::Brain)
-        .map_err(|e| override_error(name, &e))
+        .map_err(|e| override_error(name, &spec.overrides, &e))
 }
 
-/// An override error names the setting as typed (`depth: ...`), not as the
-/// alias field (`brains.minimax.depth: ...`): the alias itself was valid.
-fn override_error(name: &str, error: &BrainError) -> String {
+/// An error on an override names the setting as typed (`depth: ...`), not
+/// as the alias field (`brains.minimax.depth: ...`); other errors keep the
+/// alias field.
+fn override_error(name: &str, overrides: &[(String, Value)], error: &BrainError) -> String {
     match error {
         BrainError::InvalidSetting { field, reason } => {
             let prefix = format!("brains.{name}.");
-            let key = field.strip_prefix(&prefix).unwrap_or(field);
-            format!("{key}: {reason}")
+            match field.strip_prefix(&prefix) {
+                Some(key) if overrides.iter().any(|(k, _)| k == key) => format!("{key}: {reason}"),
+                _ => error.to_string(),
+            }
         }
         other => other.to_string(),
     }
@@ -334,7 +430,7 @@ mod tests {
     }
 
     fn resolve_text(text: &str, table: &Table) -> Result<Resolved, String> {
-        resolve(&parse(text)?, table)
+        resolve(&parse(text)?, table, 10)
     }
 
     #[test]
@@ -517,6 +613,79 @@ mod tests {
         let random = resolve_text("random", &Table::new()).unwrap();
         assert_eq!(random.settings_json(), Map::new());
         assert_eq!(Resolved::Keyboard.settings_json(), Map::new());
+    }
+
+    #[test]
+    fn alphabeta_recording_settings_are_pythons_model_dump() {
+        let resolved = resolve(&parse("alphabeta,depth=2").unwrap(), &Table::new(), 7).unwrap();
+        let json = serde_json::to_string(&resolved.settings_json()).unwrap();
+        // Python's AlphaBetaBrainSettings(depth=2, top_candidates=7).model_dump().
+        assert_eq!(
+            json,
+            concat!(
+                r#"{"defence_policy":"baseline","depth":2,"top_candidates":7,"vcf_depth":0,"#,
+                r#""qs_vcf_depth":0,"threat_ordering":true,"threat_extensions":0,"#,
+                r#""null_move_pruning":false,"null_move_reduction":2,"lmr":false,"#,
+                r#""lmr_threshold":3,"lmr_min_depth":3,"early_game_radius":1,"#,
+                r#""early_game_threshold":6,"early_game_max_candidates":10,"#,
+                r#""early_game_lmr_threshold":2,"early_game_futility_margin":800,"#,
+                r#""max_candidates":20,"futility_margin":1500,"eval_ordering_depth":3,"#,
+                r#""time_limit_s":0.0,"opening_book":"","selective_pns_nodes":0,"#,
+                r#""vcf_breaker_pns_nodes":0,"vcf_breaker_time_s":2.0,"probe_threads":1,"#,
+                r#""evaluator":"pattern","move_generator":"radius"}"#
+            )
+        );
+    }
+
+    #[test]
+    fn alphabeta_top_candidates_come_from_diagnostics_unless_set() {
+        let top = |text: &str, table: &Table| match resolve(&parse(text).unwrap(), table, 7) {
+            Ok(Resolved::Brain(BrainSpec::AlphaBeta(s))) => s.top_candidates,
+            other => panic!("{text}: {other:?}"),
+        };
+        let table = brains("[brains.ab]\ntype = \"alphabeta\"\ntop_candidates = 3\n");
+        assert_eq!(top("alphabeta", &Table::new()), 7);
+        assert_eq!(top("ab", &table), 3);
+        assert_eq!(top("alphabeta,top_candidates=4", &Table::new()), 4);
+        assert_eq!(top("ab,top_candidates=5", &table), 5);
+    }
+
+    #[test]
+    fn overrides_can_turn_off_settings_not_ported_yet() {
+        let table = brains(
+            "[brains.alphabeta]\ntype = \"alphabeta\"\nvcf_depth = 20\nqs_vcf_depth = 6\n\
+             time_limit_s = 120.0\ndepth = 6\n",
+        );
+        assert_eq!(
+            resolve_text("alphabeta", &table).unwrap_err(),
+            format!("brains.alphabeta.vcf_depth: {NOT_PORTED}")
+        );
+        assert_eq!(
+            resolve_text("alphabeta,vcf_depth=0", &table).unwrap_err(),
+            format!("brains.alphabeta.qs_vcf_depth: {NOT_PORTED}")
+        );
+        assert_eq!(
+            resolve_text(
+                "alphabeta,vcf_depth=0,qs_vcf_depth=0,time_limit_s=4",
+                &table
+            )
+            .unwrap_err(),
+            format!("time_limit_s: {NOT_PORTED}")
+        );
+        let Ok(Resolved::Brain(BrainSpec::AlphaBeta(s))) = resolve_text(
+            "alphabeta,vcf_depth=0,qs_vcf_depth=0,time_limit_s=0",
+            &table,
+        ) else {
+            panic!("the overrides turn the features off");
+        };
+        assert_eq!(s.depth, 6);
+        assert_eq!(
+            resolve_text("alphabeta,vcf_dept=0", &table)
+                .unwrap_err()
+                .split(';')
+                .next(),
+            Some("unknown setting 'vcf_dept'")
+        );
     }
 
     #[test]

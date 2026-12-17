@@ -2,7 +2,9 @@
 
 mod common;
 
-use gomoku_brain::{BrainError, BrainSpec, SearchSettings, resolve_brain, resolve_spec};
+use gomoku_brain::{
+    BrainError, BrainSpec, NOT_PORTED, SearchSettings, resolve_brain, resolve_spec,
+};
 use gomoku_core::settings::Settings;
 use toml::Table;
 
@@ -20,7 +22,13 @@ fn err(name: &str, brains: &Table) -> BrainError {
 #[test]
 fn built_in_types_resolve_with_defaults() {
     let empty = Table::new();
-    for name in ["alphabeta_basic", "minimax", "negamax", "random"] {
+    for name in [
+        "alphabeta",
+        "alphabeta_basic",
+        "minimax",
+        "negamax",
+        "random",
+    ] {
         assert_eq!(resolve_brain(name, &empty, None).expect(name).name(), name);
     }
 }
@@ -51,10 +59,83 @@ fn python_repository_aliases() {
             alias
         );
     }
-    for alias in ["alphabeta", "alphabeta_depth_6", "threat", "mcts"] {
+    for alias in ["alphabeta", "alphabeta_depth_6"] {
+        assert_eq!(
+            err(alias, &settings.brains).to_string(),
+            format!("brains.{alias}.vcf_depth: {NOT_PORTED}"),
+        );
+    }
+    for alias in ["threat", "mcts"] {
         assert!(
             matches!(err(alias, &settings.brains), BrainError::NotYetAvailable(_)),
             "{alias}"
+        );
+    }
+}
+
+#[test]
+fn alphabeta_aliases_are_validated() {
+    let brains = table(
+        "[ab]\ntype = \"alphabeta\"\ndepth = \"6\"\nlmr = \"yes\"\nnull_move_pruning = 1\n\
+         vcf_breaker_time_s = \"0.5\"\ndefence_policy = \"fixed\"\nprobe_threads = 4\n\
+         evaluator = \"pattern_open3\"\nopening_book = \"\"\ntime_limit_s = 0\n",
+    );
+    let Ok(BrainSpec::AlphaBeta(s)) = resolve_spec("ab", &brains) else {
+        panic!("alphabeta alias");
+    };
+    assert_eq!((s.depth, s.lmr, s.null_move_pruning), (6, true, true));
+    assert_eq!((s.vcf_breaker_time_s, s.probe_threads), (0.5, 4));
+    assert_eq!(s.defence_policy, gomoku_brain::DefencePolicy::Fixed);
+    assert_eq!(s.evaluator, gomoku_brain::EvaluatorName::PatternOpen3);
+    assert_eq!(
+        resolve_brain("ab", &brains, None).unwrap().name(),
+        "alphabeta"
+    );
+    for (setting, message) in [
+        ("vcf_depth = 20", format!("vcf_depth: {NOT_PORTED}")),
+        ("qs_vcf_depth = 1", format!("qs_vcf_depth: {NOT_PORTED}")),
+        ("time_limit_s = 0.4", format!("time_limit_s: {NOT_PORTED}")),
+        (
+            "opening_book = \"book.json\"",
+            format!("opening_book: {NOT_PORTED}"),
+        ),
+        (
+            "selective_pns_nodes = 5",
+            format!("selective_pns_nodes: {NOT_PORTED}"),
+        ),
+        ("vcf_depth = 41", "vcf_depth: must be 0-40".to_owned()),
+        (
+            "time_limit_s = 601",
+            "time_limit_s: must be 0-600".to_owned(),
+        ),
+        (
+            "time_limit_s = \"nan\"",
+            "time_limit_s: must be 0-600".to_owned(),
+        ),
+        (
+            "vcf_breaker_time_s = 0.05",
+            "vcf_breaker_time_s: must be 0.1-60".to_owned(),
+        ),
+        (
+            "defence_policy = \"Baseline\"",
+            "defence_policy: expected 'baseline', 'adaptive', 'constrained' or 'fixed'".to_owned(),
+        ),
+        ("lmr = \"maybe\"", "lmr: expected a boolean".to_owned()),
+        (
+            "max_candidates = 61",
+            "max_candidates: must be 5-60".to_owned(),
+        ),
+        (
+            "futility_margin = 199",
+            "futility_margin: must be 200-5000".to_owned(),
+        ),
+        ("deph = 3", "deph: unknown setting".to_owned()),
+    ] {
+        let text = format!("[b]\ntype = \"alphabeta\"\n{setting}\n");
+        assert_eq!(
+            err("b", &table(&text)).to_string(),
+            format!("brains.b.{message}"),
+            "{setting}"
         );
     }
 }

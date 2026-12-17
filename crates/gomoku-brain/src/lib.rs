@@ -51,13 +51,15 @@ mod strategies;
 pub mod threat_detect;
 pub mod zobrist;
 
-pub use alphabeta::{AlphaBetaBrain, AlphaBetaSettings, MIDGAME_RADIUS};
+pub use alphabeta::{AlphaBetaBrain, AlphaBetaSettings, DefencePolicy, MIDGAME_RADIUS};
 pub use alphabeta_basic::AlphaBetaBasicBrain;
 pub use error::BrainError;
 pub use minimax::MinimaxBrain;
 pub use negamax::NegamaxBrain;
 pub use random::RandomBrain;
-pub use registry::{AVAILABLE_TYPES, BrainSpec, PLANNED_TYPES, resolve_brain, resolve_spec};
+pub use registry::{
+    AVAILABLE_TYPES, BrainSpec, NOT_PORTED, PLANNED_TYPES, resolve_brain, resolve_spec,
+};
 pub use search::{SearchOutcome, SearchSettings};
 pub use search_state::SearchState;
 pub use strategies::{
