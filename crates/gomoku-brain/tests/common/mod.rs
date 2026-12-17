@@ -45,27 +45,9 @@ pub fn positions() -> HashMap<String, Position> {
     let fixture = load("positions.json");
     let mut out = HashMap::new();
     for pos in fixture["positions"].as_array().expect("positions") {
-        let mut board = Board::new(num(&pos["board_size"])).expect("valid size");
-        let moves = pos["moves"].as_array().expect("moves");
-        for m in moves {
-            let stone = Stone::from_code(m[0].as_u64().expect("stone")).expect("stone code");
-            let at = Move::new(
-                u8::try_from(num(&m[1])).expect("row"),
-                u8::try_from(num(&m[2])).expect("col"),
-            );
-            board = board.place_stone(at, stone).expect("legal fixture move");
-        }
-        let to_move = if moves.len().is_multiple_of(2) {
-            Stone::Black
-        } else {
-            Stone::White
-        };
+        let position = board_of(&pos["board_size"], &pos["moves"]);
         let id = pos["id"].as_str().expect("id").to_owned();
-        assert!(
-            out.insert(id.clone(), Position { board, to_move })
-                .is_none(),
-            "duplicate {id}"
-        );
+        assert!(out.insert(id.clone(), position).is_none(), "duplicate {id}");
     }
     out
 }

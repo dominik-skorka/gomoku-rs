@@ -111,8 +111,6 @@ impl<'c> SearchBudget<'c> {
         }
     }
 
-    /// Whether the deadline has passed (`clock() >= deadline`). Reads the
-    /// clock once if there is a deadline, never otherwise.
     /// The same budget with its deadline `seconds` earlier, without reading
     /// the clock (Python's `replace(budget, deadline=budget.deadline -
     /// seconds)`, used by the `threat` brain to keep time for its
@@ -136,6 +134,8 @@ impl<'c> SearchBudget<'c> {
         }
     }
 
+    /// Whether the deadline has passed (`clock() >= deadline`). Reads the
+    /// clock once if there is a deadline, never otherwise.
     #[must_use]
     pub fn expired(&self) -> bool {
         self.deadline

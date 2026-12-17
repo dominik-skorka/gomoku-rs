@@ -37,7 +37,7 @@ use crate::error::BrainError;
 use crate::evaluate::find_fork_cells;
 use crate::pns::{PnsLimits, PnsStatus, attack_cells, pns_threat_status};
 use crate::probe::{Verdict, probe_in_order};
-use crate::search::check_side;
+use crate::search::{check_depth, check_side};
 use crate::search_budget::{Clock, SearchBudget, SearchTimeout, monotonic_clock};
 use crate::search_state::SearchState;
 use crate::threat_detect::{
@@ -222,8 +222,8 @@ impl ThreatSpaces {
 /// Settings of the `threat` brain (Python's `ThreatBrainSettings`).
 ///
 /// [`resolve_spec`](crate::resolve_spec) validates a `gomoku.toml` table
-/// with Python's ranges; values set in code are not checked, and an invalid
-/// fallback depth makes [`ThreatBrain::choose`] fail.
+/// with Python's ranges; values set in code are not checked, except that an
+/// invalid fallback depth makes [`ThreatBrain::choose`] fail.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThreatSettings {
     /// Policy that ranks the breakers of the opponent's VCF (default
@@ -342,8 +342,8 @@ impl ThreatBrain {
     /// # Errors
     ///
     /// [`BrainError::NoMove`] when the board is full or `stone` is empty;
-    /// [`BrainError::InvalidSetting`] when the fallback depth is outside
-    /// 1-10 and the fallback runs.
+    /// [`BrainError::InvalidSetting`] (field `fallback.depth`) when the
+    /// fallback depth is outside 1-10, before any search.
     ///
     /// # Panics
     ///
@@ -373,6 +373,15 @@ impl ThreatBrain {
         clock: Clock<'_>,
     ) -> Result<Move, BrainError> {
         let opponent = check_side(board, stone)?;
+        // Python's models reject such settings when they are built; checking
+        // here keeps every path (also the defence searches) failing alike.
+        check_depth(self.settings.fallback_settings().depth).map_err(|err| match err {
+            BrainError::InvalidSetting { reason, .. } => BrainError::InvalidSetting {
+                field: "fallback.depth".to_owned(),
+                reason,
+            },
+            other => other,
+        })?;
         let limit = self.settings.time_limit_s;
         let parent = SearchBudget::start(limit, clock);
         let tactics = if limit == 0.0 {
@@ -391,7 +400,16 @@ impl ThreatBrain {
             tactics,
             parent,
         };
-        match decision.run() {
+        let outcome = decision.run();
+        debug_assert!(
+            decision.state.zobrist() == SearchState::from_board(board, stone).zobrist()
+                && decision.opponent_state.zobrist()
+                    == SearchState::from_board(board, opponent).zobrist()
+                && decision.state.ply() == 0
+                && decision.opponent_state.ply() == 0,
+            "the tactics must restore both search states"
+        );
+        match outcome {
             Ok(Some(mv)) => return Ok(mv),
             Ok(None) | Err(Interrupt::Timeout) => {}
             Err(Interrupt::Failed(err)) => return Err(err),
@@ -1083,7 +1101,7 @@ mod tests {
     }
 
     #[test]
-    fn an_invalid_fallback_depth_is_an_error_when_the_fallback_runs() {
+    fn an_invalid_fallback_depth_is_an_error_before_any_search() {
         let settings = ThreatSettings {
             fallback: Some(AlphaBetaSettings {
                 depth: 0,
@@ -1091,11 +1109,26 @@ mod tests {
             }),
             ..ThreatSettings::default()
         };
+        let brain = ThreatBrain::new(settings);
         let quiet = board(15, &[(7, 7, Stone::Black), (7, 8, Stone::White)]);
-        assert!(matches!(
-            ThreatBrain::new(settings).choose(&quiet, Stone::Black),
-            Err(BrainError::InvalidSetting { .. })
-        ));
+        // Also when an immediate win would end the decision before the
+        // fallback (or a defence search) runs.
+        let win = board(
+            15,
+            &(2..6).map(|c| (4, c, Stone::Black)).collect::<Vec<_>>(),
+        );
+        for position in [&quiet, &win] {
+            let reads = Cell::new(0_u32);
+            let clock = || {
+                reads.set(reads.get() + 1);
+                0.0
+            };
+            assert!(matches!(
+                brain.choose_with_clock(position, Stone::Black, &clock),
+                Err(BrainError::InvalidSetting { field, .. }) if field == "fallback.depth"
+            ));
+            assert_eq!(reads.get(), 0);
+        }
     }
 
     #[test]
