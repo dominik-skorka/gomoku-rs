@@ -28,6 +28,9 @@
 //! - [`threat_search`]: VCF and VCT, the forced-win searches by fours and
 //!   threats, with their caches and the VCF breaker classification,
 //! - [`pns`]: proof-number search in threat space,
+//! - [`probe`], [`defence`], [`alphabeta_ordering::scored_moves`]: the
+//!   defence loop that probes candidate replies for the opponent's forced
+//!   win, and the choice among the breakers of the opponent's VCF,
 //! - [`RandomBrain`]: a seeded random candidate,
 //! - [`resolve_brain`]: brains by name or `[brains.<alias>]` table.
 //!
@@ -40,6 +43,7 @@ mod alphabeta_basic;
 pub mod alphabeta_ordering;
 pub mod alphabeta_quiescence;
 pub mod candidates;
+pub mod defence;
 mod error;
 pub mod evaluate;
 pub mod line_patterns;
@@ -48,6 +52,7 @@ mod negamax;
 pub mod opening;
 pub mod pns;
 pub mod priors;
+pub mod probe;
 mod random;
 mod registry;
 pub mod rng;

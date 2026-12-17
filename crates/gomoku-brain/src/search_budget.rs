@@ -1,8 +1,8 @@
 //! Cooperative wall-clock limit for one move.
 //!
 //! Port of `gomoku_brain/search_budget.py` at Python `57bead3`, without the
-//! parts only parallel probes use (stop events, decision 2A in #27) and
-//! `remaining` (with its first caller, #31). The search calls [`SearchBudget::checkpoint`]
+//! parts only parallel probes use (stop events, decision 2A in #27). The
+//! search calls [`SearchBudget::checkpoint`]
 //! at fixed places; once the deadline has passed, it returns
 //! [`SearchTimeout`] and the search unwinds with `?`.
 //!
@@ -29,7 +29,8 @@ impl std::error::Error for SearchTimeout {}
 /// A clock: the current time in seconds, never decreasing.
 pub type Clock<'c> = &'c dyn Fn() -> f64;
 
-/// The clock of an unlimited budget, which never reads it.
+/// The clock of an unlimited budget: it never moves, so the budget never
+/// expires.
 fn unread_clock() -> f64 {
     0.0
 }
@@ -37,7 +38,8 @@ fn unread_clock() -> f64 {
 /// A deadline on a clock (Python's `SearchBudget`).
 #[derive(Clone, Copy)]
 pub struct SearchBudget<'c> {
-    /// `None` is Python's `inf`: no deadline, and the clock is never read.
+    /// `None` is Python's `inf`: no deadline. Only [`SearchBudget::child`]
+    /// and [`SearchBudget::remaining`] read the clock then.
     deadline: Option<f64>,
     clock: Clock<'c>,
 }
@@ -115,6 +117,43 @@ impl<'c> SearchBudget<'c> {
     pub fn expired(&self) -> bool {
         self.deadline
             .is_some_and(|deadline| (self.clock)() >= deadline)
+    }
+
+    /// Seconds left before the deadline, never negative (Python's
+    /// `remaining`: `max(0, deadline - clock())`); infinite without a
+    /// deadline.
+    ///
+    /// Reads the clock once, also on a budget without a deadline, as Python
+    /// does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::cell::Cell;
+    ///
+    /// use gomoku_brain::search_budget::SearchBudget;
+    ///
+    /// let reads = Cell::new(0_u32);
+    /// let clock = || {
+    ///     reads.set(reads.get() + 1);
+    ///     f64::from(reads.get())
+    /// };
+    /// let budget = SearchBudget::start(3.0, &clock); // read 1: deadline 4
+    /// assert_eq!(budget.remaining(), 2.0); // read 2
+    /// assert_eq!(budget.remaining(), 1.0); // read 3
+    /// assert_eq!(budget.remaining(), 0.0); // read 4
+    /// assert_eq!(budget.remaining(), 0.0); // read 5: past, not negative
+    /// assert_eq!(SearchBudget::start(0.0, &clock).remaining(), f64::INFINITY); // read 6
+    /// assert_eq!(reads.get(), 6);
+    /// ```
+    #[must_use]
+    pub fn remaining(&self) -> f64 {
+        let now = (self.clock)();
+        match self.deadline {
+            Some(deadline) if deadline - now > 0.0 => deadline - now,
+            Some(_) => 0.0,
+            None => f64::INFINITY,
+        }
     }
 
     /// `Err(SearchTimeout)` once the deadline has passed (Python's
@@ -200,6 +239,23 @@ mod tests {
         assert_eq!(reads.get(), 2);
         assert_eq!(SearchBudget::UNLIMITED.child(5.0).deadline, Some(5.0));
         assert!(!SearchBudget::UNLIMITED.child(5.0).expired());
+    }
+
+    #[test]
+    fn remaining_reads_the_clock_with_and_without_a_deadline() {
+        let reads = Cell::new(0);
+        let clock = counting(&reads);
+        let budget = SearchBudget::start(10.0, &clock); // deadline 11
+        assert_eq!(budget.remaining(), 9.0); // read 2
+        assert_eq!(reads.get(), 2);
+        let open = SearchBudget::start(0.0, &clock);
+        assert_eq!(open.remaining(), f64::INFINITY); // read 3
+        assert_eq!(reads.get(), 3);
+        let short = SearchBudget::start(1.0, &clock); // read 4: deadline 5
+        assert_eq!(short.remaining(), 0.0); // read 5
+        assert_eq!(short.remaining(), 0.0); // read 6: never negative
+        assert_eq!(reads.get(), 6);
+        assert_eq!(SearchBudget::UNLIMITED.remaining(), f64::INFINITY);
     }
 
     #[test]
