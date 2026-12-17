@@ -201,19 +201,33 @@ fn threat_scans_match_python() {
 }
 
 /// `ThreatSpace` as Python's `dataclasses.fields` order and `asdict`.
+/// Destructured without `..`, so a new Rust field fails to compile here.
 fn space_fields(space: &ThreatSpace) -> Vec<(&'static str, bool)> {
+    let ThreatSpace {
+        fours,
+        split_fours,
+        threes,
+        split_threes,
+        block_fours,
+        block_threes,
+        counter_fours,
+        split_counter_fours,
+        counter_threes,
+        split_counter_threes,
+        unblockable_four_defences,
+    } = *space;
     vec![
-        ("fours", space.fours),
-        ("split_fours", space.split_fours),
-        ("threes", space.threes),
-        ("split_threes", space.split_threes),
-        ("block_fours", space.block_fours),
-        ("block_threes", space.block_threes),
-        ("counter_fours", space.counter_fours),
-        ("split_counter_fours", space.split_counter_fours),
-        ("counter_threes", space.counter_threes),
-        ("split_counter_threes", space.split_counter_threes),
-        ("unblockable_four_defences", space.unblockable_four_defences),
+        ("fours", fours),
+        ("split_fours", split_fours),
+        ("threes", threes),
+        ("split_threes", split_threes),
+        ("block_fours", block_fours),
+        ("block_threes", block_threes),
+        ("counter_fours", counter_fours),
+        ("split_counter_fours", split_counter_fours),
+        ("counter_threes", counter_threes),
+        ("split_counter_threes", split_counter_threes),
+        ("unblockable_four_defences", unblockable_four_defences),
     ]
 }
 
