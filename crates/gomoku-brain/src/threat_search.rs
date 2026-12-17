@@ -75,7 +75,13 @@ impl fmt::Display for BreakerTimeout {
 impl std::error::Error for BreakerTimeout {}
 
 /// Plays `mv` for `stone`, runs `f` and takes the move back, whatever `f`
-/// returns. The searches only play empty cells.
+/// returns.
+///
+/// Callers pass only empty on-board cells and a player's stone: attacks and
+/// replies come from scans of empty cells, and the public entry points skip
+/// occupied or off-board candidates and return early for
+/// [`Stone::Empty`]. So `make` cannot fail here; the `expect` states that
+/// invariant (as in `alphabeta_quiescence`).
 fn with_move<R>(
     state: &mut SearchState,
     mv: Move,
@@ -837,9 +843,13 @@ mod tests {
             20,
             &no_counter_fours,
         );
+        let both = vec![Move::new(9, 8), Move::new(10, 8)];
         assert_eq!(
-            found.as_ref().map(|b| &b.durable),
-            found.as_ref().map(|b| &b.all)
+            found,
+            Ok(Breakers {
+                durable: both.clone(),
+                all: both
+            })
         );
         assert_eq!(s, before);
     }
