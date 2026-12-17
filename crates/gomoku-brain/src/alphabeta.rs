@@ -1271,4 +1271,115 @@ mod tests {
         assert_eq!(emergency_move(&b, O), Some(Move::new(6, 7)));
         assert_eq!(emergency_move(&b, Stone::Empty), None);
     }
+
+    /// A middle game on 15x15 with threats for both sides.
+    fn middle_game() -> Board {
+        board(&[
+            (7, 7, X),
+            (7, 8, O),
+            (8, 8, X),
+            (6, 6, O),
+            (9, 9, X),
+            (6, 8, O),
+            (8, 6, X),
+            (8, 7, O),
+            (6, 7, X),
+            (5, 8, O),
+            (9, 7, X),
+        ])
+    }
+
+    #[test]
+    fn a_timeout_at_any_node_restores_the_board_and_hash() {
+        // Null move, LMR and extensions on, so every take-back path runs.
+        let all_on = AlphaBetaSettings {
+            depth: 4,
+            threat_extensions: 2,
+            null_move_pruning: true,
+            null_move_reduction: 1,
+            lmr: true,
+            lmr_threshold: 2,
+            lmr_min_depth: 2,
+            eval_ordering_depth: 2,
+            ..AlphaBetaSettings::default()
+        };
+        let positions = [
+            (middle_game(), O),
+            (
+                board(&[(7, 7, X), (7, 8, O), (8, 8, X), (6, 6, O), (9, 9, X)]),
+                O,
+            ),
+        ];
+        for settings in [settings(4), all_on] {
+            let brain = AlphaBetaBrain::new(settings);
+            for (b, stone) in &positions {
+                let start = SearchState::from_board(b, *stone);
+                let (mut limit, mut completed) = (1_u32, false);
+                while !completed {
+                    let reads = std::cell::Cell::new(0_u32);
+                    let clock = || {
+                        reads.set(reads.get() + 1);
+                        f64::from(reads.get())
+                    };
+                    let budget = SearchBudget::start(f64::from(limit), &clock);
+                    let mut search = Search::new(&brain, b, *stone, budget);
+                    let found = search.iterate(*stone);
+                    assert!(search.state == start, "limit {limit}: state restored");
+                    assert_eq!(search.qs.budget.expired(), reads.get() > limit);
+                    completed = reads.get() <= limit;
+                    if completed {
+                        assert!(found.is_some(), "a completed search finds a move");
+                    }
+                    // Every read up to 300, then sparser.
+                    limit += if limit < 300 { 1 } else { limit / 7 };
+                }
+                assert!(limit > 300, "the sweep reached deep cuts");
+            }
+        }
+    }
+
+    #[test]
+    fn the_real_clock_keeps_the_time_limit() {
+        let brain = AlphaBetaBrain::new(AlphaBetaSettings {
+            depth: 10,
+            time_limit_s: 0.25,
+            ..AlphaBetaSettings::default()
+        });
+        let b = middle_game();
+        let start = std::time::Instant::now();
+        let outcome = brain.search(&b, O).unwrap();
+        let elapsed = start.elapsed().as_secs_f64();
+        assert!(
+            b.is_valid_move(outcome.best_move),
+            "{:?}",
+            outcome.best_move
+        );
+        assert!(elapsed < 0.5, "took {elapsed:.3} s for a 0.25 s limit");
+    }
+
+    #[test]
+    fn a_timeout_before_any_iteration_plays_the_emergency_move() {
+        // A clock reading 0, 1, 2, ... and a 1 s limit: the start reads 0,
+        // so the deadline is 1, and the first pre-search checkpoint (reading
+        // 1) times out before any node.
+        let b = middle_game();
+        let reads = std::cell::Cell::new(0_u32);
+        let clock = || {
+            let now = f64::from(reads.get());
+            reads.set(reads.get() + 1);
+            now
+        };
+        let brain = AlphaBetaBrain::new(AlphaBetaSettings {
+            time_limit_s: 1.0,
+            ..AlphaBetaSettings::default()
+        });
+        let outcome = brain.search_with_clock(&b, O, &clock).unwrap();
+        assert_eq!(outcome.best_move, emergency_move(&b, O).unwrap());
+        assert_eq!((outcome.score, outcome.nodes), (0, 0));
+        assert_eq!(
+            reads.get(),
+            2,
+            "the start and the first pre-search checkpoint"
+        );
+    }
 }

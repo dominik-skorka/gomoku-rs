@@ -321,7 +321,10 @@ fn alphabeta_plays_with_a_time_limit() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let record: Value =
         serde_json::from_str(&fs::read_to_string(recording(&dir.join("rec"))).unwrap()).unwrap();
-    assert!(moves_of(&record).len() >= 9, "a game needs at least 9 moves to end");
+    assert!(
+        moves_of(&record).len() >= 9,
+        "a game needs at least 9 moves to end"
+    );
     assert_eq!(record["players"][0]["settings"]["time_limit_s"], 0.2);
 }
 

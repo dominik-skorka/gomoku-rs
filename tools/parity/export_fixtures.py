@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 6
+GENERATOR_VERSION = 7
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -1154,6 +1154,79 @@ def alphabeta_games_fixture() -> list[dict[str, Any]]:
     return rows
 
 
+# ── alphabeta time limit (#20) ──────────────────────────────────────────────
+
+TICK_S = 2.0**-12
+"""Seconds per read of the counting clock; multiples of it are exact floats."""
+
+ALPHABETA_TIMEOUT_TICKS = [1, 2, 3, 4, 5, 6, 8, 12, 20, 40, 80, 150, 300, 600, 1200, 2500, 5000, 10000, 20000]
+"""Budgets in clock reads: from a timeout before the search to searches that complete."""
+
+
+class CountingClock:
+    """A clock whose n-th read returns ``n * TICK_S``: a timeout falls on a fixed read."""
+
+    def __init__(self) -> None:
+        self.reads = 0
+
+    def __call__(self) -> float:
+        self.reads += 1
+        return self.reads * TICK_S
+
+
+def alphabeta_timeout_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``alphabeta`` with ``time_limit_s`` on a counting clock: move, ``node_count`` and clock reads.
+
+    ``gomoku_brain.alphabeta`` reads ``time.monotonic``; for each case its
+    ``time`` is replaced by a namespace whose ``monotonic`` is a fresh
+    ``CountingClock`` (Python's code is unchanged). The depth-3 subset and
+    the endgames that are not full get depth 4 with the defaults and depth 5
+    with ``ALPHABETA_ALL_ON``, each with every budget of
+    ``ALPHABETA_TIMEOUT_TICKS`` (``time_limit_s = ticks * TICK_S``).
+    """
+    import types
+
+    import gomoku_brain.alphabeta as alphabeta_module
+    from gomoku_brain import get_brain
+    from gomoku_brain.evaluate import _should_use_jit
+
+    if not _should_use_jit():
+        msg = "generator check: the alphabeta timeout fixture needs Python's JIT kernels"
+        raise AssertionError(msg)
+    plans: list[dict[str, Any]] = [{"depth": 4}, {"depth": 5, **ALPHABETA_ALL_ON}]
+    rows = []
+    real_time = alphabeta_module.time
+    try:
+        for pos in positions:
+            if not (pos["id"] in DEPTH3_IDS or pos["id"].startswith("endgame")):
+                continue
+            board = board_of(pos["board_size"], pos["moves"])
+            if board.is_full():
+                continue
+            stone = to_move(pos["moves"])
+            for plan in plans:
+                for ticks in ALPHABETA_TIMEOUT_TICKS:
+                    settings = {**plan, "time_limit_s": ticks * TICK_S}
+                    brain = get_brain("alphabeta", **settings)
+                    clock = CountingClock()
+                    alphabeta_module.time = types.SimpleNamespace(monotonic=clock)  # type: ignore[assignment]
+                    move = brain.get_move(board, stone)
+                    alphabeta_module.time = real_time
+                    rows.append(
+                        {
+                            "id": pos["id"],
+                            "settings": settings,
+                            "ticks": ticks,
+                            "move": [move.row, move.col],
+                            "nodes": brain.node_count,
+                            "clock_reads": clock.reads,
+                        }
+                    )
+    finally:
+        alphabeta_module.time = real_time
+    return rows
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -1211,6 +1284,7 @@ def main() -> int:
     write_json_rows(out / "alphabeta.json", "cases", alphabeta_fixture(positions))
     write_json_rows(out / "alphabeta_settings.json", "cases", alphabeta_settings_fixture())
     write_json_rows(out / "alphabeta_games.json", "games", alphabeta_games_fixture())
+    write_json_rows(out / "alphabeta_timeout.json", "cases", alphabeta_timeout_fixture(positions))
     write_json(
         manifest_path,
         {
