@@ -70,7 +70,8 @@ pub struct PnsLimits {
     /// on `budget.child(max_time_s)`. It only limits a search whose budget
     /// is on a real or counting clock, such as
     /// `SearchBudget::start(0.0, &monotonic_clock())`; the clock of
-    /// [`SearchBudget::UNLIMITED`] never moves, so there it has no effect.
+    /// [`SearchBudget::UNLIMITED`] never moves, so there a positive limit
+    /// has no effect (0 or less expires at once, as in Python).
     pub max_time_s: f64,
     /// Depth of the defender's VCF checked at the root (`vcf_depth`).
     pub vcf_depth: u32,
@@ -664,8 +665,8 @@ impl Search<'_, '_> {
 /// as the attacker gives [`PnsStatus::Unknown`].
 ///
 /// The time limit applies only on a budget with a moving clock (see
-/// [`PnsLimits::max_time_s`]); with [`SearchBudget::UNLIMITED`] only
-/// `limits.max_nodes` stops the search.
+/// [`PnsLimits::max_time_s`]); with [`SearchBudget::UNLIMITED`] and a
+/// positive `max_time_s` only `limits.max_nodes` stops the search.
 ///
 /// # Examples
 ///
