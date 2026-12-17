@@ -20,7 +20,7 @@ flowchart TD
 | Crate | Responsibility | Python counterpart |
 |---|---|---|
 | `crates/gomoku-core` | `Board`, rules and win detection, `Game` loop, `Settings` from `gomoku.toml`, `GameRecorder` and recordings | `packages/gomoku` |
-| `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only), `alphabeta` (search core, #18); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
+| `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only), `alphabeta` (search core, #18), `threat` (#32); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
 | `crates/gomoku-cli` | `gomoku play`, `gomoku playback` | `packages/gomoku-cli` |
 
 ## Interfaces
@@ -160,6 +160,19 @@ cap or futility at the root). `emergency_move` is public for the same
 caller. minimax, negamax and
 `alphabeta_basic` still search on `&Board` copies.
 
+The `threat` brain (`threat.rs`, #32) runs Python's steps in order: an
+immediate win or block, our VCF, our PNS or VCT, the opponent's VCF
+(breakers by `classify_vcf_breakers`, then `compare_breakers` or probes),
+the opponent's PNS or VCT when it has a four or two threes (probes of the
+replies, then `search_defence` or the attack square), the opponent's fork
+cells, and otherwise the `alphabeta` fallback on the move's remaining time
+(`search_on_budget`), with `emergency_move` last. A private `Decision`
+value holds what one move shares: both sides' `SearchState`s, the VCF
+cache every search of the move reuses, and the two budgets (the tactical
+steps stop 10% of `time_limit_s` early, `SearchBudget::shortened`). The
+board itself is never changed; probes make and take back their moves on
+the decision's own `SearchState`.
+
 ## Main types
 
 | Type | Crate | Role | Python |
@@ -194,10 +207,11 @@ caller. minimax, negamax and
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
 | `AlphaBetaBasicBrain<E, G>` | brain | Rust only (`alphabeta_basic`): negamax with a fail-soft alpha-beta window, no move ordering or tables; same move and score as negamax, fewer positions | none |
 | `AlphaBetaBrain<E, G>`, `AlphaBetaSettings`, `DefencePolicy`, `emergency_move` | brain | `alphabeta` search core (VCF and PNS off) with its time limit: book, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions, quiescence; Python's moves (`alphabeta.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; the search ignores those of features not ported yet. `search_on_budget` (a caller's budget) and `search_defence` (a constrained root) for the `threat` brain; `emergency_move` its last resort | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
-| `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock; `expired()` and `checkpoint()` never read it without a limit, `checkpoint()` returns `Err(SearchTimeout)` once it has passed; `child(seconds)` a shorter deadline within it; `remaining()` the seconds left; `deadline()` | `gomoku_brain.search_budget` |
+| `ThreatBrain`, `ThreatSettings`, `ThreatSpaces`, `ThreatAttack`, `ThreatDefence`, `ThreatForks`, `ThreatSearchKind` | brain | The `threat` brain and its settings with the nested `threats` tables and the optional `fallback` (`AlphaBetaSettings`); `choose_with_clock` on an injected clock; Python's moves (`threat.json`) | `gomoku_brain.threat`, `gomoku.settings.ThreatBrainSettings` |
+| `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock; `expired()` and `checkpoint()` never read it without a limit, `checkpoint()` returns `Err(SearchTimeout)` once it has passed; `child(seconds)` a shorter deadline within it; `shortened(seconds)` an earlier one without a read; `remaining()` the seconds left; `deadline()` | `gomoku_brain.search_budget` |
 | `SearchOutcome` | brain | `search()` result of negamax, `alphabeta_basic` and `alphabeta`: move, score, positions searched | none |
 | `RandomBrain` | brain | Seeded `SplitMix64` | `gomoku_brain.random` |
-| `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`); `build(seed)`. Settings of `alphabeta` features not ported yet are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |
+| `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`, `Threat`); `build(seed)`. Settings of `alphabeta` features not ported yet (also in the `threat` fallback) and `threat` `probe_threads` above 1 are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |
 | `PlayerSpec`, `Resolved` | cli | `NAME[,KEY=VALUE...]` on the command line; `keyboard` | `gomoku_cli.brain_spec` |
 | `KeyboardPlayer` | cli | Human `Player` reading `H8` | `gomoku_cli.keyboard` |
 

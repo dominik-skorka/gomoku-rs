@@ -28,6 +28,7 @@ fn built_in_types_resolve_with_defaults() {
         "minimax",
         "negamax",
         "random",
+        "threat",
     ] {
         assert_eq!(resolve_brain(name, &empty, None).expect(name).name(), name);
     }
@@ -53,7 +54,7 @@ fn aliases_resolve_to_their_type() {
 fn python_repository_aliases() {
     let settings = Settings::from_file(&common::fixture_dir().join("settings/gomoku.toml"))
         .expect("Python gomoku.toml loads");
-    for alias in ["minimax", "negamax"] {
+    for alias in ["minimax", "negamax", "threat"] {
         assert_eq!(
             resolve_brain(alias, &settings.brains, None).unwrap().name(),
             alias
@@ -65,12 +66,10 @@ fn python_repository_aliases() {
             format!("brains.{alias}.vcf_depth: {NOT_PORTED}"),
         );
     }
-    for alias in ["threat", "mcts"] {
-        assert!(
-            matches!(err(alias, &settings.brains), BrainError::NotYetAvailable(_)),
-            "{alias}"
-        );
-    }
+    assert!(matches!(
+        err("mcts", &settings.brains),
+        BrainError::NotYetAvailable(_)
+    ));
 }
 
 #[test]
@@ -257,7 +256,7 @@ fn malformed_aliases_and_unknown_names() {
         "unknown brain \"nobody\"; available: alphabeta, alphabeta_basic, b, mcts, minimax, negamax, random, threat"
     );
     assert_eq!(
-        err("threat", &Table::new()),
-        BrainError::NotYetAvailable("threat".into())
+        err("mcts", &Table::new()),
+        BrainError::NotYetAvailable("mcts".into())
     );
 }

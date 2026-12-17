@@ -6,9 +6,10 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use gomoku_brain::{AlphaBetaSettings, EvaluatorName};
+use gomoku_brain::{AlphaBetaSettings, BrainSpec, EvaluatorName, ThreatSettings, resolve_spec};
 use gomoku_core::{Board, Move, Stone};
 use serde_json::Value;
+use toml::{Table, Value as Toml};
 
 /// `tests/fixtures/parity` at the workspace root.
 pub fn fixture_dir() -> PathBuf {
@@ -54,7 +55,7 @@ pub fn positions() -> HashMap<String, Position> {
             );
             board = board.place_stone(at, stone).expect("legal fixture move");
         }
-        let to_move = if moves.len() % 2 == 0 {
+        let to_move = if moves.len().is_multiple_of(2) {
             Stone::Black
         } else {
             Stone::White
@@ -113,4 +114,60 @@ pub fn alphabeta_settings(row: &Value) -> AlphaBetaSettings {
         }
     }
     s
+}
+
+/// A board from fixture moves `[[stone, row, col], ...]` and the side to
+/// move after them.
+pub fn board_of(size: &Value, moves: &Value) -> Position {
+    let mut board = Board::new(num(size)).expect("valid size");
+    let moves = moves.as_array().expect("moves");
+    for m in moves {
+        let stone = Stone::from_code(m[0].as_u64().expect("stone")).expect("stone code");
+        let at = Move::new(
+            u8::try_from(num(&m[1])).expect("row"),
+            u8::try_from(num(&m[2])).expect("col"),
+        );
+        board = board.place_stone(at, stone).expect("legal fixture move");
+    }
+    let to_move = if moves.len().is_multiple_of(2) {
+        Stone::Black
+    } else {
+        Stone::White
+    };
+    Position { board, to_move }
+}
+
+/// A JSON value as the TOML value `gomoku.toml` would hold.
+pub fn to_toml(value: &Value) -> Toml {
+    match value {
+        Value::Bool(b) => Toml::Boolean(*b),
+        Value::Number(n) => n
+            .as_i64()
+            .map_or_else(|| Toml::Float(n.as_f64().expect("number")), Toml::Integer),
+        Value::String(s) => Toml::String(s.clone()),
+        Value::Array(items) => Toml::Array(items.iter().map(to_toml).collect()),
+        Value::Object(map) => {
+            Toml::Table(map.iter().map(|(k, v)| (k.clone(), to_toml(v))).collect())
+        }
+        Value::Null => panic!("null is not representable in TOML"),
+    }
+}
+
+/// `[brains.alias]` with `type = brain_type` and the fixture's settings.
+pub fn alias_table(brain_type: &str, settings: &Value) -> Table {
+    let mut alias = Table::new();
+    alias.insert("type".into(), Toml::String(brain_type.into()));
+    for (key, value) in settings.as_object().expect("settings object") {
+        alias.insert(key.clone(), to_toml(value));
+    }
+    Table::from_iter([("alias".to_owned(), Toml::Table(alias))])
+}
+
+/// `threat` settings from a fixture table, through the registry (as
+/// Python's fixtures build them, through `resolve_brain`).
+pub fn threat_settings(settings: &Value) -> ThreatSettings {
+    match resolve_spec("alias", &alias_table("threat", settings)) {
+        Ok(BrainSpec::Threat(s)) => s,
+        other => panic!("{settings}: {other:?}"),
+    }
 }

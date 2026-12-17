@@ -301,6 +301,73 @@ fn python_alphabeta_alias_needs_its_vcf_turned_off() {
     assert_eq!(settings["time_limit_s"], 0.0);
 }
 
+/// Python's shipped `[brains.threat]` alias plays (#32), and the recording
+/// holds Python's `model_dump()` of it, nested tables and fallback included,
+/// in Python's key order.
+#[test]
+fn python_threat_alias_plays_and_records_pythons_settings() {
+    let dir = scratch_dir("threat-alias");
+    let toml = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/parity/settings/gomoku.toml"),
+    )
+    .unwrap();
+    let cfg = config(&dir, &toml);
+    let args = [
+        "--config",
+        cfg.to_str().unwrap(),
+        "--board-size",
+        "9",
+        "--black",
+        "threat",
+        "--white",
+        "negamax,depth=1",
+        "--record",
+        "--record-dir",
+        "rec",
+    ];
+    let output = play(&dir, &args, "");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let record: Value =
+        serde_json::from_str(&fs::read_to_string(recording(&dir.join("rec"))).unwrap()).unwrap();
+    let recorded = &record["players"][0]["settings"];
+    let cases = fixture("threat_settings.json");
+    let alias = cases["cases"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        recorded, &alias["valid"],
+        "Python's model_dump() of the alias"
+    );
+    let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(
+        keys(recorded),
+        [
+            "defence_policy",
+            "depth",
+            "vcf_depth",
+            "vct_depth",
+            "threat_search",
+            "pns_nodes",
+            "time_limit_s",
+            "pns_time_s",
+            "probe_threads",
+            "threats",
+            "fallback"
+        ]
+    );
+    assert_eq!(
+        keys(&recorded["threats"]),
+        ["own", "opponent", "defence", "forks"]
+    );
+    assert_eq!(
+        keys(&recorded["threats"]["own"]),
+        ["fours", "split_fours", "threes", "split_threes"]
+    );
+    assert_eq!(
+        keys(&recorded["fallback"])[..3],
+        ["defence_policy", "depth", "top_candidates"]
+    );
+}
+
 /// A time limit is ported (#20): the game is played and the limit
 /// recorded.
 #[test]
@@ -561,9 +628,19 @@ fn player_spec_errors_are_usage_errors() {
         "invalid value for '--black': --black alphabeta_basic: unknown setting 'time_limit_s'; valid here: depth, evaluator, move_generator",
     );
     assert_usage_error(
-        &["--black", "threat"],
+        &["--black", "mcts"],
         "",
-        "--black threat: brain type \"threat\" is not available in the Rust port yet",
+        "--black mcts: brain type \"mcts\" is not available in the Rust port yet",
+    );
+    assert_usage_error(
+        &["--black", "threat,probe_threads=4"],
+        "",
+        "--black threat: probe_threads: not available in the Rust port yet",
+    );
+    assert_usage_error(
+        &["--black", "threat,threats.own.five=true"],
+        "",
+        "--black threat: unknown setting 'threats.own.five'; valid here: fours, split_fours, split_threes, threes",
     );
     assert_usage_error(
         &["--board-size", "6"],
