@@ -360,6 +360,131 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
         check_depth(self.settings.depth)?;
         check_side(board, stone)?;
         let budget = SearchBudget::start(self.settings.time_limit_s, clock);
+        self.run(board, stone, budget, false)
+    }
+
+    /// The move chosen on a caller's budget (Python's `choose_move` with
+    /// `parent_budget`, used by the `threat` brain for its fallback).
+    ///
+    /// The search runs on `parent.child(time_limit_s)` when the brain has
+    /// a time limit (one clock read), else on `parent` itself. Otherwise it
+    /// is [`search_with_clock`](Self::search_with_clock): opening book,
+    /// three budget checks, iterative deepening.
+    ///
+    /// Rust's [`SearchBudget::UNLIMITED`] has a clock that never moves, so
+    /// a child of it never expires and `time_limit_s` is not kept there
+    /// (Python's `UNLIMITED` reads `time.monotonic`); pass
+    /// `SearchBudget::start(0.0, &clock)` to keep it.
+    ///
+    /// # Errors
+    ///
+    /// [`BrainError::Timeout`] when no iteration found a move on a budget
+    /// with a deadline: the caller chooses its own last resort, as Python
+    /// re-raises its `SearchTimeout`. Without a deadline the emergency move
+    /// is returned instead. Otherwise as [`search`](Self::search).
+    ///
+    /// # Panics
+    ///
+    /// As [`search`](Self::search).
+    pub fn search_on_budget(
+        &self,
+        board: &Board,
+        stone: Stone,
+        parent: SearchBudget<'_>,
+    ) -> Result<SearchOutcome, BrainError> {
+        check_depth(self.settings.depth)?;
+        check_side(board, stone)?;
+        let limit = self.settings.time_limit_s;
+        let budget = if limit == 0.0 {
+            parent
+        } else {
+            parent.child(limit)
+        };
+        self.run(board, stone, budget, true)
+    }
+
+    /// Iterative deepening over the root moves `moves` only (Python's
+    /// `search_defence`): no opening book and no budget checks before it,
+    /// and at the root neither the branching cap nor futility pruning.
+    /// Below the root the search is unchanged.
+    ///
+    /// Returns the first move at once when there is only one or `budget`
+    /// has expired (one clock read if it has a deadline), and also when no
+    /// iteration completes. With `time_limit_s > 0` the search runs on
+    /// `budget.child(time_limit_s)`, which, as for
+    /// [`search_on_budget`](Self::search_on_budget), never expires on
+    /// [`SearchBudget::UNLIMITED`].
+    ///
+    /// Moves that cannot be played (off the board or occupied) are left
+    /// out first; Python's callers never pass one. `None` when no move is
+    /// left, `stone` is [`Stone::Empty`] or the depth is outside 1-10
+    /// (Python fails there).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use gomoku_brain::search_budget::SearchBudget;
+    /// use gomoku_brain::{AlphaBetaBrain, AlphaBetaSettings};
+    /// use gomoku_core::{Board, Move, Stone};
+    ///
+    /// // White has four in a row on row 7; only (7, 4) and (7, 9) block it.
+    /// let mut board = Board::new(15).unwrap();
+    /// for col in 5..9 {
+    ///     board = board.place_stone(Move::new(7, col), Stone::White).unwrap();
+    /// }
+    /// board = board.place_stone(Move::new(7, 4), Stone::Black).unwrap();
+    /// let brain = AlphaBetaBrain::new(AlphaBetaSettings { depth: 2, ..AlphaBetaSettings::default() });
+    /// let moves = [Move::new(0, 0), Move::new(7, 9)];
+    /// let found = brain.search_defence(&board, Stone::Black, &moves, SearchBudget::UNLIMITED);
+    /// assert_eq!(found, Some(Move::new(7, 9)));
+    /// ```
+    #[must_use]
+    pub fn search_defence(
+        &self,
+        board: &Board,
+        stone: Stone,
+        moves: &[Move],
+        budget: SearchBudget<'_>,
+    ) -> Option<Move> {
+        let moves: Vec<Move> = moves
+            .iter()
+            .copied()
+            .filter(|&mv| board.is_valid_move(mv))
+            .collect();
+        let first = *moves.first()?;
+        if check_depth(self.settings.depth).is_err() || check_side(board, stone).is_err() {
+            return None;
+        }
+        if moves.len() == 1 || budget.expired() {
+            return Some(first);
+        }
+        let limit = self.settings.time_limit_s;
+        let budget = if limit == 0.0 {
+            budget
+        } else {
+            budget.child(limit)
+        };
+        let mut search = Search::new(self, board, stone, budget);
+        search.root_moves = Some(moves);
+        let found = search.iterate(stone);
+        debug_assert!(
+            search.state == SearchState::from_board(board, stone),
+            "the search restores its board and hash"
+        );
+        Some(found.map_or(first, |(mv, _)| mv))
+    }
+
+    /// Opening book, three budget checks and iterative deepening on
+    /// `budget`. With `owner_times_out`, a budget with a deadline that ends
+    /// before any iteration found a move is [`BrainError::Timeout`];
+    /// otherwise the emergency move is played.
+    fn run(
+        &self,
+        board: &Board,
+        stone: Stone,
+        budget: SearchBudget<'_>,
+        owner_times_out: bool,
+    ) -> Result<SearchOutcome, BrainError> {
         if let Some(best_move) = lookup_opening_book(board) {
             return Ok(SearchOutcome {
                 best_move,
@@ -381,6 +506,9 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
         );
         let (best_move, score) = match found {
             Some(found) => found,
+            None if owner_times_out && budget.deadline().is_some() => {
+                return Err(BrainError::Timeout);
+            }
             None => (emergency_move(board, stone).ok_or(BrainError::NoMove)?, 0),
         };
         Ok(SearchOutcome {
@@ -423,8 +551,20 @@ impl<E: Evaluator, G: MoveGenerator> Player for AlphaBetaBrain<E, G> {
 
 /// The move when no iteration found one (Python's `_emergency_move`): an
 /// immediate win, else the block of the opponent's, else the free cell
-/// nearest the centre (the first in row-major order on ties).
-fn emergency_move(board: &Board, stone: Stone) -> Option<Move> {
+/// nearest the centre (the first in row-major order on ties). `None` when
+/// the board is full or `stone` is [`Stone::Empty`].
+///
+/// # Examples
+///
+/// ```
+/// use gomoku_brain::emergency_move;
+/// use gomoku_core::{Board, Move, Stone};
+///
+/// let board = Board::new(15).unwrap();
+/// assert_eq!(emergency_move(&board, Stone::Black), Some(Move::new(7, 7)));
+/// ```
+#[must_use]
+pub fn emergency_move(board: &Board, stone: Stone) -> Option<Move> {
     let opponent = stone.opponent()?;
     find_winning_move(board, stone)
         .or_else(|| find_winning_move(board, opponent))
@@ -458,6 +598,12 @@ struct Search<'b, E: Evaluator, G> {
     /// iteration.
     killers: HashMap<i32, Vec<Move>>,
     nodes: u64,
+    /// The root moves of a constrained search (Python's `root_moves`),
+    /// else `None`.
+    root_moves: Option<Vec<Move>>,
+    /// Set before each root call of an iteration and taken by it, so only
+    /// the root uses `root_moves`.
+    at_root: bool,
 }
 
 impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
@@ -476,6 +622,8 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
             history: History::new(),
             killers: HashMap::new(),
             nodes: 0,
+            root_moves: None,
+            at_root: false,
         }
     }
 
@@ -514,14 +662,19 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
         match prev_score {
             Some(prev) if prev.unsigned_abs() < ASPIRATION_LIMIT => {
                 let (a, b) = (prev - ASPIRATION_WINDOW, prev + ASPIRATION_WINDOW);
+                self.at_root = true;
                 let narrow = self.alphabeta(depth, a, b, stone, ext, true)?;
                 if narrow.0 <= a || narrow.0 >= b {
+                    self.at_root = true;
                     self.alphabeta(depth, -INFINITY, INFINITY, stone, ext, true)
                 } else {
                     Ok(narrow)
                 }
             }
-            _ => self.alphabeta(depth, -INFINITY, INFINITY, stone, ext, true),
+            _ => {
+                self.at_root = true;
+                self.alphabeta(depth, -INFINITY, INFINITY, stone, ext, true)
+            }
         }
     }
 
@@ -577,6 +730,8 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
         ext_left: u8,
         allow_null: bool,
     ) -> Result<(i64, Option<Move>), SearchTimeout> {
+        // Taken first, so no other call (null move, children) sees it.
+        let root = std::mem::take(&mut self.at_root);
         self.nodes += 1;
         self.budget.checkpoint()?;
         let settings = self.brain.settings;
@@ -628,7 +783,12 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
         }
 
         let is_early = self.state.stone_count() <= settings.early_game_threshold;
-        let mut candidates = self.brain.candidates(&self.state, stone, is_early);
+        // A constrained root searches its given moves, uncapped and without
+        // futility pruning (Python's `root_moves is not None`).
+        let root_moves = if root { self.root_moves.clone() } else { None };
+        let constrained = root_moves.is_some();
+        let mut candidates =
+            root_moves.unwrap_or_else(|| self.brain.candidates(&self.state, stone, is_early));
         if candidates.is_empty() {
             return Ok((0, None));
         }
@@ -667,7 +827,9 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
         }
 
         // Branching cap; at prior-ordered nodes the mover's fours survive.
-        cap_candidates(&mut candidates, cap, &fours);
+        if !constrained {
+            cap_candidates(&mut candidates, cap, &fours);
+        }
 
         let mut best_score = -INFINITY;
         let mut best_move = None;
@@ -675,7 +837,7 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
         for (i, &mv) in candidates.iter().enumerate() {
             // Futility at the frontier; forcing moves are never skipped.
             let mut four_threat = None;
-            if depth == 2 && i > 0 {
+            if !constrained && depth == 2 && i > 0 {
                 let eval = match futility_eval {
                     Some(eval) => eval,
                     None => *futility_eval.insert(self.cached_eval(stone)),
@@ -1380,6 +1542,175 @@ mod tests {
             reads.get(),
             2,
             "the start and the first pre-search checkpoint"
+        );
+    }
+
+    /// White's four on row 7 (columns 5-8), blocked at (7, 4) by Black, and
+    /// a black stone far away: Black to move must block at (7, 9).
+    fn four_to_block() -> Board {
+        board(&[
+            (7, 5, O),
+            (7, 6, O),
+            (7, 7, O),
+            (7, 8, O),
+            (7, 4, X),
+            (0, 0, X),
+        ])
+    }
+
+    /// A clock whose n-th read returns `n` and counts the reads.
+    fn counting(reads: &std::cell::Cell<u32>) -> impl Fn() -> f64 + '_ {
+        || {
+            reads.set(reads.get() + 1);
+            f64::from(reads.get())
+        }
+    }
+
+    #[test]
+    fn search_defence_searches_only_the_given_moves() {
+        let b = four_to_block();
+        let brain = AlphaBetaBrain::new(settings(3));
+        let list = [Move::new(14, 14), Move::new(7, 9), Move::new(3, 3)];
+        assert_eq!(
+            brain.search_defence(&b, X, &list, SearchBudget::UNLIMITED),
+            Some(Move::new(7, 9))
+        );
+        // Without the block in the list, one of the given moves comes back.
+        let losing = [Move::new(14, 14), Move::new(3, 3)];
+        let found = brain.search_defence(&b, X, &losing, SearchBudget::UNLIMITED);
+        assert!(found.is_some_and(|mv| losing.contains(&mv)));
+    }
+
+    #[test]
+    fn search_defence_returns_the_first_move_without_searching() {
+        let b = four_to_block();
+        let brain = AlphaBetaBrain::new(settings(3));
+        let reads = std::cell::Cell::new(0);
+        let clock = counting(&reads);
+        // One move: no budget check at all.
+        let budget = SearchBudget::start(100.0, &clock); // read 1
+        let one = [Move::new(3, 3)];
+        assert_eq!(
+            brain.search_defence(&b, X, &one, budget),
+            Some(Move::new(3, 3))
+        );
+        assert_eq!(reads.get(), 1);
+        // An expired budget: one read, the first move.
+        let expired = SearchBudget::start(1.0, &clock); // read 2: deadline 3
+        reads.set(3);
+        let list = [Move::new(3, 3), Move::new(7, 9)];
+        assert_eq!(
+            brain.search_defence(&b, X, &list, expired),
+            Some(Move::new(3, 3))
+        );
+        assert_eq!(reads.get(), 4);
+    }
+
+    #[test]
+    fn search_defence_without_a_playable_move_is_none() {
+        let b = four_to_block();
+        let brain = AlphaBetaBrain::new(settings(3));
+        let unlimited = SearchBudget::UNLIMITED;
+        assert_eq!(brain.search_defence(&b, X, &[], unlimited), None);
+        let occupied = [Move::new(7, 5), Move::new(20, 20)];
+        assert_eq!(brain.search_defence(&b, X, &occupied, unlimited), None);
+        assert_eq!(
+            brain.search_defence(&b, Stone::Empty, &[Move::new(7, 9)], unlimited),
+            None
+        );
+        // Unplayable moves are left out before the one-move shortcut.
+        let mixed = [Move::new(7, 5), Move::new(7, 9)];
+        assert_eq!(
+            brain.search_defence(&b, X, &mixed, unlimited),
+            Some(Move::new(7, 9))
+        );
+    }
+
+    #[test]
+    fn a_timeout_before_the_first_iteration() {
+        let b = four_to_block();
+        let brain = AlphaBetaBrain::new(settings(3));
+        let reads = std::cell::Cell::new(0);
+        let clock = counting(&reads);
+        // Deadline 1 read after the start: the first precheck times out.
+        let parent = SearchBudget::start(1.0, &clock); // read 1: deadline 2
+        assert_eq!(
+            brain.search_on_budget(&b, X, parent),
+            Err(BrainError::Timeout)
+        );
+        assert_eq!(reads.get(), 2, "the first precheck times out");
+        // search_defence returns its first move instead (the first root
+        // check is the first read after the expiry test).
+        let parent = SearchBudget::start(2.0, &clock); // read 3: deadline 5
+        let list = [Move::new(3, 3), Move::new(7, 9)];
+        assert_eq!(
+            brain.search_defence(&b, X, &list, parent),
+            Some(Move::new(3, 3))
+        );
+        // Read 4 is the expiry test, read 5 the root checkpoint of depth 1.
+        assert_eq!(reads.get(), 5);
+    }
+
+    #[test]
+    fn a_parent_without_a_deadline_never_times_out() {
+        let b = four_to_block();
+        let brain = AlphaBetaBrain::new(settings(3));
+        let reads = std::cell::Cell::new(0);
+        let clock = counting(&reads);
+        let parent = SearchBudget::start(0.0, &clock);
+        let outcome = brain.search_on_budget(&b, X, parent).expect("no deadline");
+        assert_eq!(outcome.best_move, Move::new(7, 9));
+        assert_eq!(reads.get(), 0, "no deadline: the clock is never read");
+        // The brain's own limit becomes a child of the parent: one read.
+        let limited = AlphaBetaBrain::new(AlphaBetaSettings {
+            time_limit_s: 1e6,
+            ..settings(3)
+        });
+        let outcome = limited
+            .search_on_budget(&b, X, parent)
+            .expect("a far deadline");
+        assert_eq!(outcome.best_move, Move::new(7, 9));
+        // One read for the child deadline, three prechecks, one per node.
+        let nodes = u32::try_from(outcome.nodes).expect("few nodes");
+        assert!(reads.get() >= 1 + 3 + nodes, "reads {}", reads.get());
+        // The same position on the brain's own clock gives the same move
+        // and nodes.
+        let own = brain.search(&b, X).expect("a legal position");
+        assert_eq!(
+            (own.best_move, own.nodes),
+            (
+                Move::new(7, 9),
+                brain
+                    .search_on_budget(&b, X, parent)
+                    .expect("no deadline")
+                    .nodes
+            )
+        );
+    }
+
+    #[test]
+    fn a_root_list_longer_than_the_cap_is_searched() {
+        // The block is the last of six root moves with a cap of 5. Here the
+        // urgent-move promotion puts it first anyway; that no cap applies
+        // at a constrained root is pinned by the `alphabeta_defence.json`
+        // plan with caps of 5 (dropping the guard fails it).
+        let b = four_to_block();
+        let brain = AlphaBetaBrain::new(AlphaBetaSettings {
+            max_candidates: 5,
+            early_game_max_candidates: 5,
+            ..settings(2)
+        });
+        let list = [
+            Move::new(0, 14),
+            Move::new(14, 0),
+            Move::new(14, 14),
+            Move::new(1, 13),
+            Move::new(13, 1),
+            Move::new(7, 9),
+        ];
+        assert_eq!(
+            brain.search_defence(&b, X, &list, SearchBudget::UNLIMITED),
+            Some(Move::new(7, 9))
         );
     }
 }

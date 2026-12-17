@@ -65,7 +65,9 @@ pub mod threat_search;
 pub mod threat_space;
 pub mod zobrist;
 
-pub use alphabeta::{AlphaBetaBrain, AlphaBetaSettings, DefencePolicy, MIDGAME_RADIUS};
+pub use alphabeta::{
+    AlphaBetaBrain, AlphaBetaSettings, DefencePolicy, MIDGAME_RADIUS, emergency_move,
+};
 pub use alphabeta_basic::AlphaBetaBasicBrain;
 pub use error::BrainError;
 pub use minimax::MinimaxBrain;

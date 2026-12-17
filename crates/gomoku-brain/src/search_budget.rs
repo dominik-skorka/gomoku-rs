@@ -119,6 +119,12 @@ impl<'c> SearchBudget<'c> {
             .is_some_and(|deadline| (self.clock)() >= deadline)
     }
 
+    /// The deadline on the clock, `None` without one (Python's `inf`).
+    #[must_use]
+    pub fn deadline(&self) -> Option<f64> {
+        self.deadline
+    }
+
     /// Seconds left before the deadline, never negative (Python's
     /// `remaining`: `max(0, deadline - clock())`); infinite without a
     /// deadline.

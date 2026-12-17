@@ -151,7 +151,13 @@ timeout unwinds the search as `Err(SearchTimeout)`, every move taken back on
 the way, and the last completed iteration's move is played. The clock is
 injected (`search_with_clock`), so tests count its reads. It takes two generator values,
 for the midgame (radius 2) and the early game (`early_game_radius`), as
-Python makes its generator at both radii. minimax, negamax and
+Python makes its generator at both radii. Two more entry points serve the `threat` brain (#39):
+`search_on_budget` runs on a caller's budget (a child of it when the
+brain has its own limit) and returns `BrainError::Timeout` where Python
+re-raises the timeout to the budget's owner, and `search_defence` runs
+iterative deepening over a given root list (no book, no prechecks, no
+cap or futility at the root). `emergency_move` is public for the same
+caller. minimax, negamax and
 `alphabeta_basic` still search on `&Board` copies.
 
 ## Main types
@@ -187,8 +193,8 @@ Python makes its generator at both radii. minimax, negamax and
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
 | `AlphaBetaBasicBrain<E, G>` | brain | Rust only (`alphabeta_basic`): negamax with a fail-soft alpha-beta window, no move ordering or tables; same move and score as negamax, fewer positions | none |
-| `AlphaBetaBrain<E, G>`, `AlphaBetaSettings`, `DefencePolicy` | brain | `alphabeta` search core (VCF and PNS off) with its time limit: book, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions, quiescence; Python's moves (`alphabeta.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; the search ignores those of features not ported yet | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
-| `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock; `expired()` and `checkpoint()` never read it without a limit, `checkpoint()` returns `Err(SearchTimeout)` once it has passed; `child(seconds)` a shorter deadline within it; `remaining()` the seconds left | `gomoku_brain.search_budget` |
+| `AlphaBetaBrain<E, G>`, `AlphaBetaSettings`, `DefencePolicy`, `emergency_move` | brain | `alphabeta` search core (VCF and PNS off) with its time limit: book, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions, quiescence; Python's moves (`alphabeta.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; the search ignores those of features not ported yet. `search_on_budget` (a caller's budget) and `search_defence` (a constrained root) for the `threat` brain; `emergency_move` its last resort | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
+| `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock; `expired()` and `checkpoint()` never read it without a limit, `checkpoint()` returns `Err(SearchTimeout)` once it has passed; `child(seconds)` a shorter deadline within it; `remaining()` the seconds left; `deadline()` | `gomoku_brain.search_budget` |
 | `SearchOutcome` | brain | `search()` result of negamax, `alphabeta_basic` and `alphabeta`: move, score, positions searched | none |
 | `RandomBrain` | brain | Seeded `SplitMix64` | `gomoku_brain.random` |
 | `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`); `build(seed)`. Settings of `alphabeta` features not ported yet are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |
