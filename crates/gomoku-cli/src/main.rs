@@ -112,8 +112,8 @@ struct MatchArgs {
     #[arg(long, value_name = "N", default_value_t = 3,
           value_parser = clap::value_parser!(u8).range(1..=6))]
     opening_spread: u8,
-    /// Reject openings where either colour already has a forced win
-    /// [default].
+    /// Reject openings where either colour already has a forced win (the
+    /// default).
     #[arg(long, overrides_with = "any_openings")]
     quiet_openings: bool,
     /// Keep openings where a colour already has a forced win.
