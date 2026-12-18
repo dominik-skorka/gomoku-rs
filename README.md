@@ -29,7 +29,11 @@ as negamax while searching fewer positions (see
 [docs/PARITY.md](docs/PARITY.md)). `alphabeta` (parent issue
 [#14](https://github.com/dominik-skorka/gomoku-rs/issues/14)) is the port of
 Python's alpha-beta brain without its VCF and PNS searches yet;
-it chooses Python's moves. The `gomoku` binary plays and replays
+it chooses Python's moves. `threat` (issue
+[#32](https://github.com/dominik-skorka/gomoku-rs/issues/32)) looks for
+forced wins by threats (VCF, PNS or VCT) for both sides, answers the
+opponent's, and otherwise plays `alphabeta`; it chooses Python's moves
+too, single-threaded. The `gomoku` binary plays and replays
 games in the terminal. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the
 crates and types onto the Python packages.
 
@@ -75,13 +79,18 @@ gomoku play --black alphabeta,depth=10,time_limit_s=0.5 --white negamax,depth=2
 # ported yet; turn it off to play the alias.
 gomoku play --black alphabeta,vcf_depth=0,qs_vcf_depth=0,selective_pns_nodes=0
 
+# The threat brain; Python's shipped [brains.threat] alias in gomoku.toml
+# plays as it is. Dotted keys reach nested tables.
+gomoku play --black threat --white alphabeta --board-size 15
+gomoku play --black threat,time_limit_s=2,fallback.depth=3,threats.own.split_threes=true
+
 # Random players repeat the same game with the same seed (Rust only).
 gomoku play --black random --white random --seed 42
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--black SPEC`, `--white SPEC` | `keyboard`, `random` | `NAME[,KEY=VALUE...]`: `keyboard`, a brain (`random`, `minimax`, `negamax`, `alphabeta_basic`, `alphabeta`) or a `[brains.<alias>]` from `gomoku.toml`; values are TOML values or plain words |
+| `--black SPEC`, `--white SPEC` | `keyboard`, `random` | `NAME[,KEY=VALUE...]`: `keyboard`, a brain (`random`, `minimax`, `negamax`, `alphabeta_basic`, `alphabeta`, `threat`) or a `[brains.<alias>]` from `gomoku.toml`; values are TOML values or plain words |
 | `--board-size N` | `[game] board_size` (15) | 5-25 |
 | `--config PATH` | `gomoku.toml` found from the current directory, or `GOMOKU_CONFIG` | Settings file |
 | `--record` / `--no-record` | `[recording] enabled` (off) | Write a JSON recording and its `.md5sum` |
@@ -95,7 +104,12 @@ setting of Python's `AlphaBetaBrainSettings` (default depth 4) with Python's
 ranges; a non-default `vcf_depth`, `qs_vcf_depth`, `selective_pns_nodes`
 or `opening_book` is an error ("not available in the Rust port yet").
 `time_limit_s` (seconds, 0 = none) stops the search when it runs out and
-plays the move of the last completed iteration. As in Python, `[diagnostics] top_candidates` is recorded as the
+plays the move of the last completed iteration. `threat` takes every
+setting of Python's `ThreatBrainSettings` with its nested tables
+(`threats.own`, `threats.opponent`, `threats.defence`, `threats.forks`,
+`fallback`); its `time_limit_s` covers the whole move, fallback included;
+`probe_threads` above 1 and the fallback settings not ported in `alphabeta`
+are errors. As in Python, `[diagnostics] top_candidates` is recorded as the
 `alphabeta` setting of that name unless the alias sets it.
 
 ### Playback

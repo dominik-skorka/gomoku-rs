@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 12
+GENERATOR_VERSION = 13
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -1968,6 +1968,263 @@ def alphabeta_defence_fixture(defence_rows: list[dict[str, Any]]) -> list[dict[s
     return rows
 
 
+# ── threat brain (#32) ──────────────────────────────────────────────────────
+
+THREAT_SETTINGS_CASES: list[dict[str, Any]] = [
+    {},
+    {"depth": 1},
+    {"depth": 10},
+    {"depth": 0},
+    {"depth": 11},
+    {"depth": "6"},
+    {"depth": True},
+    {"depth": 4.0},
+    {"depth": 4.5},
+    {"vcf_depth": 1},
+    {"vcf_depth": 40},
+    {"vcf_depth": 0},
+    {"vcf_depth": 41},
+    {"vct_depth": 30},
+    {"vct_depth": 31},
+    {"vct_depth": 0},
+    {"threat_search": "vct"},
+    {"threat_search": "pns"},
+    {"threat_search": "VCT"},
+    {"threat_search": 1},
+    {"pns_nodes": 1_000},
+    {"pns_nodes": 999},
+    {"pns_nodes": 10_000_000},
+    {"pns_nodes": 10_000_001},
+    {"pns_nodes": "120_000"},
+    {"time_limit_s": 0.5},
+    {"time_limit_s": 600},
+    {"time_limit_s": 600.5},
+    {"time_limit_s": -1},
+    {"time_limit_s": "2.5"},
+    {"pns_time_s": 0.1},
+    {"pns_time_s": 0.05},
+    {"pns_time_s": 60},
+    {"pns_time_s": 61},
+    {"probe_threads": 1},
+    {"probe_threads": 4},
+    {"probe_threads": 0},
+    {"probe_threads": 65},
+    {"defence_policy": "constrained"},
+    {"defence_policy": "adaptive"},
+    {"defence_policy": "fixed"},
+    {"defence_policy": "baseline"},
+    {"defence_policy": "best"},
+    {"threats": {}},
+    {"threats": {"own": {"fours": False}}},
+    {"threats": {"own": {"split_threes": True}, "opponent": {"threes": False}}},
+    {"threats": {"defence": {"block_threes": False, "unblockable_four_defences": False}}},
+    {"threats": {"forks": {"split": True}}},
+    {"threats": {"forks": {"split": "yes"}}},
+    {"threats": {"own": {"fours": "maybe"}}},
+    {"threats": {"own": {"five": True}}},
+    {"threats": {"attack": {}}},
+    {"threats": 3},
+    {"threats": {"own": 1}},
+    {"fallback": {}},
+    {"fallback": {"depth": 6}},
+    {"depth": 6, "fallback": {"max_candidates": 12}},
+    {"depth": 6, "fallback": {"depth": 2, "max_candidates": 12}},
+    {"fallback": {"depth": 0}},
+    {"fallback": {"vcf_depth": 8}},
+    {"fallback": {"qs_vcf_depth": 2}},
+    {"fallback": {"selective_pns_nodes": 1_000}},
+    {"fallback": {"opening_book": "book.json"}},
+    {"fallback": {"time_limit_s": 1.5, "evaluator": "pattern_open3"}},
+    {"fallback": {"lmr": "on"}},
+    {"fallback": {"unknown": 1}},
+    {"fallback": 4},
+    {"probe_threads": 2, "fallback": {"vcf_depth": 8}},
+    {"fallback": {"vcf_depth": 8}, "depth": 0},
+    {"evaluator": "pattern"},
+    {"window": 3},
+]
+"""``threat`` settings tables: bounds, lax forms, nested tables and the fallback (the shipped alias is added)."""
+
+
+def threat_settings_fixture() -> list[dict[str, Any]]:
+    """Python's verdict on each ``threat`` settings table: ``model_dump()`` or the error fields (dotted paths)."""
+    import tomllib
+
+    import gomoku_brain  # noqa: F401  (registers the evaluator and generator names)
+    from gomoku.settings import ThreatBrainSettings
+    from pydantic import ValidationError
+
+    aliases = tomllib.loads((python_checkout() / "gomoku.toml").read_text(encoding="utf-8"))["brains"]
+    cases = [*THREAT_SETTINGS_CASES, {k: v for k, v in aliases["threat"].items() if k != "type"}]
+    rows = []
+    for settings in cases:
+        try:
+            row: dict[str, Any] = {"valid": ThreatBrainSettings(**settings).model_dump(), "errors": None}
+        except ValidationError as exc:
+            fields = sorted({".".join(str(part) for part in err["loc"]) for err in exc.errors()})
+            row = {"valid": None, "errors": fields}
+        rows.append({"settings": settings, **row})
+    return rows
+
+
+def threat_plans() -> dict[str, dict[str, Any]]:
+    """Named ``threat`` settings tables of the move fixtures (``alias`` is the shipped ``[brains.threat]``)."""
+    import tomllib
+
+    aliases = tomllib.loads((python_checkout() / "gomoku.toml").read_text(encoding="utf-8"))["brains"]
+    return {
+        "defaults": {},
+        "vct": {"threat_search": "vct"},
+        "alias": {k: v for k, v in aliases["threat"].items() if k != "type"},
+        "split_threes": {"threats": {"own": {"split_threes": True}, "opponent": {"split_threes": True}}},
+        "forks_split": {"threats": {"forks": {"split": True}, "defence": {"counter_threes": False}}},
+        # Without the opponent's VCF and PNS the fork step (and its constrained ranking) is reached.
+        "forks_constrained": {
+            "defence_policy": "constrained",
+            "threats": {"forks": {"split": True}, "opponent": {"fours": False, "threes": False}},
+        },
+        "fixed": {"defence_policy": "fixed"},
+        "adaptive": {"defence_policy": "adaptive"},
+        "constrained": {"defence_policy": "constrained"},
+    }
+
+
+def threat_brain(params: dict[str, Any]) -> Any:
+    """A ``threat`` brain built like ``resolve_brain`` builds an alias: from the table's full ``model_dump()``."""
+    from gomoku.settings import ThreatBrainSettings
+    from gomoku_brain import ThreatBrain
+
+    return ThreatBrain(**ThreatBrainSettings(**params).model_dump())
+
+
+def threat_counting_clock() -> CountingClock:
+    """A fresh ``CountingClock`` read by ``gomoku_brain.threat`` and ``gomoku_brain.alphabeta``."""
+    import types
+
+    import gomoku_brain.alphabeta as alphabeta_module
+    import gomoku_brain.threat as threat_module
+
+    clock = CountingClock()
+    namespace = types.SimpleNamespace(monotonic=clock)
+    threat_module.time = namespace  # type: ignore[assignment]
+    alphabeta_module.time = namespace  # type: ignore[assignment]
+    return clock
+
+
+def threat_choose(params: dict[str, Any], board: Board, side: Stone) -> list[Any]:
+    """``[move, clock reads]`` of a ``threat`` brain with *params* on a fresh counting clock."""
+    from gomoku_brain.brain_base import brain_session
+
+    brain = threat_brain(params)
+    clock = threat_counting_clock()
+    with brain_session("threat") as session:
+        move = brain.choose_move(board, side, session)
+    return [[move.row, move.col], clock.reads]
+
+
+def threat_fixture(positions: list[dict[str, Any]], defence_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``threat`` moves (JIT on, counting clock) for the side to move.
+
+    The ``threats.json`` positions (not full) with ``defaults`` and
+    ``forks_constrained``; every 4th also with ``vct`` and ``alias``, every
+    8th with ``split_threes`` and ``forks_split``. The ``defence.json`` positions (the opponent has a VCF)
+    with ``defaults`` and the three other defence policies. Each result is
+    ``[plan, move, reads]``; the PNS stages read the clock also without a
+    time limit, so every case runs on a fresh ``CountingClock``.
+    """
+    from gomoku_brain.evaluate import _should_use_jit
+
+    if not _should_use_jit():
+        msg = "generator check: the threat fixture needs Python's JIT kernels"
+        raise AssertionError(msg)
+    plans = threat_plans()
+
+    def row(pos: dict[str, Any], names: list[str]) -> dict[str, Any]:
+        board = board_of(pos["board_size"], pos["moves"])
+        side = to_move(pos["moves"])
+        results = [[name, *threat_choose(plans[name], board, side)] for name in names]
+        return {"id": pos["id"], "board_size": pos["board_size"], "moves": pos["moves"], "results": results}
+
+    rows = []
+    playable = [pos for pos in positions if not board_of(pos["board_size"], pos["moves"]).is_full()]
+    for index, pos in enumerate(playable):
+        names = ["defaults", "forks_constrained"]
+        if index % 4 == 0:
+            names += ["vct", "alias"]
+        if index % 8 == 0:
+            names += ["split_threes", "forks_split"]
+        rows.append(row(pos, names))
+    rows += [row(pos, ["defaults", "fixed", "adaptive", "constrained"]) for pos in defence_rows]
+    return rows
+
+
+def threat_timeout_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``threat`` with ``time_limit_s`` on a counting clock: move and clock reads.
+
+    Every 8th ``threats.json`` position (not full) with ``defaults`` and
+    ``forks_constrained``, every 16th also with ``alias``. For each, the run without a limit takes *R*
+    reads; the limits (in reads) are 1, 2, *R*/4, *R*/2, 3*R*/4, *R* and 2*R*,
+    so a timeout falls in every stage and the fallback. Each case is
+    ``[plan, limit in reads, move, reads]``.
+    """
+    plans = threat_plans()
+    playable = [pos for pos in positions if not board_of(pos["board_size"], pos["moves"]).is_full()]
+    rows = []
+    for index, pos in enumerate(playable):
+        if index % 8:
+            continue
+        board = board_of(pos["board_size"], pos["moves"])
+        side = to_move(pos["moves"])
+        cases = []
+        for name in ["defaults", "forks_constrained", *(["alias"] if index % 16 == 0 else [])]:
+            untimed = threat_choose(plans[name], board, side)[1]
+            limits = sorted({1, 2, untimed // 4, untimed // 2, 3 * untimed // 4, untimed, 2 * untimed} - {0})
+            for ticks in limits:
+                cases.append([name, ticks, *threat_choose({**plans[name], "time_limit_s": ticks * TICK_S}, board, side)])
+        rows.append({"id": pos["id"], "board_size": pos["board_size"], "moves": pos["moves"], "cases": cases})
+    return rows
+
+
+THREAT_GAMES = [
+    (size, black, white)
+    for size in (9, 15)
+    for black, white in [
+        (("threat", {}), ("alphabeta", {"depth": 2})),
+        (("alphabeta", {"depth": 2}), ("threat", {})),
+        (("threat", {}), ("negamax", {"depth": 2})),
+        (("negamax", {"depth": 2}), ("threat", {})),
+    ]
+]
+"""(board size, (black brain, settings), (white brain, settings)) of the ``threat`` games."""
+
+
+def threat_games_fixture() -> list[dict[str, Any]]:
+    """Whole games with ``threat`` through the Python Game loop (win length 5), one counting clock per game."""
+    from gomoku_brain import get_brain
+
+    def make(name: str, params: dict[str, Any]) -> Any:
+        return threat_brain(params) if name == "threat" else get_brain(name, **params)
+
+    rows = []
+    for size, (black_name, black_params), (white_name, white_params) in THREAT_GAMES:
+        black = make(black_name, black_params)
+        white = make(white_name, white_params)
+        clock = threat_counting_clock()
+        game = Game(GameConfig(board_size=size, win_length=5), black, white)
+        result = game.play()
+        rows.append(
+            {
+                "board_size": size,
+                "black": {"brain": black_name, "params": black_params, "settings": black.settings.model_dump()},
+                "white": {"brain": white_name, "params": white_params, "settings": white.settings.model_dump()},
+                "moves": [[m.row, m.col] for _, m in game.move_history],
+                "result": status_json(result),
+                "reads": clock.reads,
+            }
+        )
+    return rows
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -2041,6 +2298,14 @@ def main() -> int:
     defence_rows = defence_fixture(threat_positions)
     write_json_rows(out / "defence.json", "positions", defence_rows)
     write_json_rows(out / "alphabeta_defence.json", "positions", alphabeta_defence_fixture(defence_rows))
+    write_json_rows(out / "threat_settings.json", "cases", threat_settings_fixture())
+    write_json_rows(
+        out / "threat.json", "positions", threat_fixture(threat_positions, defence_rows), {"plans": threat_plans()}
+    )
+    write_json_rows(
+        out / "threat_timeout.json", "positions", threat_timeout_fixture(threat_positions), {"plans": threat_plans()}
+    )
+    write_json_rows(out / "threat_games.json", "games", threat_games_fixture())
     write_json(
         manifest_path,
         {

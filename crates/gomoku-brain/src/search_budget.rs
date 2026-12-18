@@ -111,6 +111,29 @@ impl<'c> SearchBudget<'c> {
         }
     }
 
+    /// The same budget with its deadline `seconds` earlier, without reading
+    /// the clock (Python's `replace(budget, deadline=budget.deadline -
+    /// seconds)`, used by the `threat` brain to keep time for its
+    /// fallback). A budget without a deadline is returned unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use gomoku_brain::search_budget::SearchBudget;
+    ///
+    /// let clock = || 10.0;
+    /// let budget = SearchBudget::start(5.0, &clock); // deadline 15
+    /// assert_eq!(budget.shortened(0.5).deadline(), Some(14.5));
+    /// assert_eq!(SearchBudget::start(0.0, &clock).shortened(0.5).deadline(), None);
+    /// ```
+    #[must_use]
+    pub fn shortened(&self, seconds: f64) -> Self {
+        Self {
+            deadline: self.deadline.map(|deadline| deadline - seconds),
+            clock: self.clock,
+        }
+    }
+
     /// Whether the deadline has passed (`clock() >= deadline`). Reads the
     /// clock once if there is a deadline, never otherwise.
     #[must_use]

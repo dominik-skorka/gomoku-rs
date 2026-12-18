@@ -7,15 +7,18 @@
 //!
 //! - A value is read as a TOML value (`8`, `true`, `"text"`); anything that
 //!   is not one is taken as a plain string (`evaluator=pattern_open3`).
-//! - Keys are checked against the brain's settings: a misspelt key is an
-//!   error. A dotted key (`a.b=1`) reaches into a nested table in Python;
-//!   no phase 1 brain has one, so it is rejected with Python's messages.
-//! - Overrides apply on top of the alias's settings and are then validated
-//!   by [`gomoku_brain::resolve_spec`], with the same rules as `gomoku.toml`.
+//! - Keys are checked against the brain's settings, nested tables
+//!   included: a misspelt key is an error. A dotted key (`a.b=1`) reaches
+//!   into a nested table (`threat,fallback.depth=3`,
+//!   `threat,threats.own.split_threes=true`).
+//! - Overrides apply on top of the alias's settings (nested tables merge
+//!   key by key) and are then validated by [`gomoku_brain::resolve_spec`],
+//!   with the same rules as `gomoku.toml`.
 //! - `keyboard` (the human player) exists only in the CLI, as in Python.
 
 use gomoku_brain::{
-    AVAILABLE_TYPES, BrainError, BrainSpec, NOT_PORTED, PLANNED_TYPES, resolve_spec,
+    AVAILABLE_TYPES, AlphaBetaSettings, BrainError, BrainSpec, NOT_PORTED, PLANNED_TYPES,
+    ThreatAttack, ThreatSettings, resolve_spec,
 };
 use serde_json::{Map, Value as Json};
 use toml::{Table, Value};
@@ -45,51 +48,15 @@ impl Resolved {
     /// The settings as Python's `model_dump()` writes them in a recording:
     /// `depth`, `evaluator`, `move_generator` for the phase 1 searches, the
     /// 28 fields of `AlphaBetaBrainSettings` in Python's order for
-    /// `alphabeta`, `{}` for `random` and `keyboard`.
+    /// `alphabeta`, the fields of `ThreatBrainSettings` with its nested
+    /// tables for `threat`, `{}` for `random` and `keyboard`.
     pub fn settings_json(self) -> Map<String, Json> {
         let mut map = Map::new();
         if let Self::Brain(BrainSpec::AlphaBeta(s)) = self {
-            let fields: [(&str, Json); 28] = [
-                ("defence_policy", s.defence_policy.name().into()),
-                ("depth", s.depth.into()),
-                ("top_candidates", s.top_candidates.into()),
-                ("vcf_depth", s.vcf_depth.into()),
-                ("qs_vcf_depth", s.qs_vcf_depth.into()),
-                ("threat_ordering", s.threat_ordering.into()),
-                ("threat_extensions", s.threat_extensions.into()),
-                ("null_move_pruning", s.null_move_pruning.into()),
-                ("null_move_reduction", s.null_move_reduction.into()),
-                ("lmr", s.lmr.into()),
-                ("lmr_threshold", s.lmr_threshold.into()),
-                ("lmr_min_depth", s.lmr_min_depth.into()),
-                ("early_game_radius", s.early_game_radius.into()),
-                ("early_game_threshold", s.early_game_threshold.into()),
-                (
-                    "early_game_max_candidates",
-                    s.early_game_max_candidates.into(),
-                ),
-                (
-                    "early_game_lmr_threshold",
-                    s.early_game_lmr_threshold.into(),
-                ),
-                (
-                    "early_game_futility_margin",
-                    s.early_game_futility_margin.into(),
-                ),
-                ("max_candidates", s.max_candidates.into()),
-                ("futility_margin", s.futility_margin.into()),
-                ("eval_ordering_depth", s.eval_ordering_depth.into()),
-                ("time_limit_s", s.time_limit_s.into()),
-                // Only the default path is accepted until the book is ported.
-                ("opening_book", "".into()),
-                ("selective_pns_nodes", s.selective_pns_nodes.into()),
-                ("vcf_breaker_pns_nodes", s.vcf_breaker_pns_nodes.into()),
-                ("vcf_breaker_time_s", s.vcf_breaker_time_s.into()),
-                ("probe_threads", s.probe_threads.into()),
-                ("evaluator", s.evaluator.name().into()),
-                ("move_generator", s.move_generator.name().into()),
-            ];
-            map.extend(fields.map(|(k, v)| (k.to_owned(), v)));
+            map = alphabeta_json(&s);
+        }
+        if let Self::Brain(BrainSpec::Threat(s)) = self {
+            map = threat_json(&s);
         }
         if let Self::Brain(
             BrainSpec::AlphaBetaBasic(settings)
@@ -106,6 +73,115 @@ impl Resolved {
         }
         map
     }
+}
+
+/// Python's `AlphaBetaBrainSettings.model_dump()`, in its field order.
+fn alphabeta_json(s: &AlphaBetaSettings) -> Map<String, Json> {
+    let fields: [(&str, Json); 28] = [
+        ("defence_policy", s.defence_policy.name().into()),
+        ("depth", s.depth.into()),
+        ("top_candidates", s.top_candidates.into()),
+        ("vcf_depth", s.vcf_depth.into()),
+        ("qs_vcf_depth", s.qs_vcf_depth.into()),
+        ("threat_ordering", s.threat_ordering.into()),
+        ("threat_extensions", s.threat_extensions.into()),
+        ("null_move_pruning", s.null_move_pruning.into()),
+        ("null_move_reduction", s.null_move_reduction.into()),
+        ("lmr", s.lmr.into()),
+        ("lmr_threshold", s.lmr_threshold.into()),
+        ("lmr_min_depth", s.lmr_min_depth.into()),
+        ("early_game_radius", s.early_game_radius.into()),
+        ("early_game_threshold", s.early_game_threshold.into()),
+        (
+            "early_game_max_candidates",
+            s.early_game_max_candidates.into(),
+        ),
+        (
+            "early_game_lmr_threshold",
+            s.early_game_lmr_threshold.into(),
+        ),
+        (
+            "early_game_futility_margin",
+            s.early_game_futility_margin.into(),
+        ),
+        ("max_candidates", s.max_candidates.into()),
+        ("futility_margin", s.futility_margin.into()),
+        ("eval_ordering_depth", s.eval_ordering_depth.into()),
+        ("time_limit_s", s.time_limit_s.into()),
+        // Only the default path is accepted until the book is ported.
+        ("opening_book", "".into()),
+        ("selective_pns_nodes", s.selective_pns_nodes.into()),
+        ("vcf_breaker_pns_nodes", s.vcf_breaker_pns_nodes.into()),
+        ("vcf_breaker_time_s", s.vcf_breaker_time_s.into()),
+        ("probe_threads", s.probe_threads.into()),
+        ("evaluator", s.evaluator.name().into()),
+        ("move_generator", s.move_generator.name().into()),
+    ];
+    fields.map(|(k, v)| (k.to_owned(), v)).into_iter().collect()
+}
+
+/// Python's `ThreatAttackSettings.model_dump()`.
+fn attack_json(a: ThreatAttack) -> Json {
+    let fields = [
+        ("fours", a.fours),
+        ("split_fours", a.split_fours),
+        ("threes", a.threes),
+        ("split_threes", a.split_threes),
+    ];
+    Json::Object(
+        fields
+            .map(|(k, v)| (k.to_owned(), Json::from(v)))
+            .into_iter()
+            .collect(),
+    )
+}
+
+/// Python's `ThreatBrainSettings.model_dump()`, in its field order: the
+/// fallback is `null` without a `fallback` table.
+fn threat_json(s: &ThreatSettings) -> Map<String, Json> {
+    let d = &s.threats.defence;
+    let defence = [
+        ("block_fours", d.block_fours),
+        ("block_threes", d.block_threes),
+        ("counter_fours", d.counter_fours),
+        ("split_counter_fours", d.split_counter_fours),
+        ("counter_threes", d.counter_threes),
+        ("split_counter_threes", d.split_counter_threes),
+        ("unblockable_four_defences", d.unblockable_four_defences),
+    ];
+    let defence: Map<String, Json> = defence
+        .map(|(k, v)| (k.to_owned(), Json::from(v)))
+        .into_iter()
+        .collect();
+    let forks = Map::from_iter([("split".to_owned(), Json::from(s.threats.forks.split))]);
+    let threats: Map<String, Json> = [
+        ("own", attack_json(s.threats.own)),
+        ("opponent", attack_json(s.threats.opponent)),
+        ("defence", Json::Object(defence)),
+        ("forks", Json::Object(forks)),
+    ]
+    .map(|(k, v)| (k.to_owned(), v))
+    .into_iter()
+    .collect();
+    let fields: [(&str, Json); 11] = [
+        ("defence_policy", s.defence_policy.name().into()),
+        ("depth", s.depth.into()),
+        ("vcf_depth", s.vcf_depth.into()),
+        ("vct_depth", s.vct_depth.into()),
+        ("threat_search", s.threat_search.name().into()),
+        ("pns_nodes", s.pns_nodes.into()),
+        ("time_limit_s", s.time_limit_s.into()),
+        ("pns_time_s", s.pns_time_s.into()),
+        ("probe_threads", s.probe_threads.into()),
+        ("threats", Json::Object(threats)),
+        (
+            "fallback",
+            s.fallback
+                .as_ref()
+                .map_or(Json::Null, |f| Json::Object(alphabeta_json(f))),
+        ),
+    ];
+    fields.map(|(k, v)| (k.to_owned(), v)).into_iter().collect()
 }
 
 /// Python's `repr()` of a string, as used in its error messages.
@@ -291,9 +367,53 @@ fn fields_of(brain_type: &str) -> &'static [&'static str] {
     match brain_type {
         "alphabeta" => &ALPHABETA_FIELDS,
         "alphabeta_basic" | "minimax" | "negamax" => &["depth", "evaluator", "move_generator"],
+        "threat" => &THREAT_FIELDS,
         _ => &[],
     }
 }
+
+/// The fields of the nested table at `path` of a `brain_type`'s settings,
+/// or `None` where `path` is a single value (Python's `_model_of`).
+fn table_fields(brain_type: &str, path: &[&str]) -> Option<&'static [&'static str]> {
+    match (brain_type, path) {
+        (_, []) => Some(fields_of(brain_type)),
+        ("threat", ["threats"]) => Some(&["defence", "forks", "opponent", "own"]),
+        ("threat", ["threats", "own" | "opponent"]) => Some(&THREAT_ATTACK_FIELDS),
+        ("threat", ["threats", "defence"]) => Some(&THREAT_DEFENCE_FIELDS),
+        ("threat", ["threats", "forks"]) => Some(&["split"]),
+        ("threat", ["fallback"]) => Some(&ALPHABETA_FIELDS),
+        _ => None,
+    }
+}
+
+/// The fields of Python's `ThreatBrainSettings`, in its order.
+const THREAT_FIELDS: [&str; 11] = [
+    "defence_policy",
+    "depth",
+    "vcf_depth",
+    "vct_depth",
+    "threat_search",
+    "pns_nodes",
+    "time_limit_s",
+    "pns_time_s",
+    "probe_threads",
+    "threats",
+    "fallback",
+];
+
+/// The fields of Python's `ThreatAttackSettings`.
+const THREAT_ATTACK_FIELDS: [&str; 4] = ["fours", "split_fours", "threes", "split_threes"];
+
+/// The fields of Python's `ThreatDefenceSettings`.
+const THREAT_DEFENCE_FIELDS: [&str; 7] = [
+    "block_fours",
+    "block_threes",
+    "counter_fours",
+    "split_counter_fours",
+    "counter_threes",
+    "split_counter_threes",
+    "unblockable_four_defences",
+];
 
 /// The fields of Python's `AlphaBetaBrainSettings`, in its order.
 const ALPHABETA_FIELDS: [&str; 28] = [
@@ -327,24 +447,75 @@ const ALPHABETA_FIELDS: [&str; 28] = [
     "move_generator",
 ];
 
-/// Python's `check_overrides`: every key must be a setting of the brain and
-/// a table only where the setting is a table (none in phase 1).
-fn check_overrides(fields: &[&str], overrides: &[(String, Value)]) -> Result<(), String> {
+/// Python's `check_overrides`: every key must be a setting of the brain (or
+/// of the nested table it is in) and a table only where the setting is one.
+fn check_overrides<'k>(
+    brain_type: &str,
+    path: &mut Vec<&'k str>,
+    overrides: impl IntoIterator<Item = (&'k String, &'k Value)>,
+) -> Result<(), String> {
+    let fields = table_fields(brain_type, path).unwrap_or(&[]);
+    let prefix: String = path.iter().flat_map(|p| [*p, "."]).collect();
     for (key, value) in overrides {
         if !fields.contains(&key.as_str()) {
             let mut valid = fields.to_vec();
             valid.sort_unstable();
             return Err(format!(
                 "unknown setting {}; valid here: {}",
-                py_repr(key),
+                py_repr(&format!("{prefix}{key}")),
                 valid.join(", ")
             ));
         }
-        if value.is_table() {
-            return Err(format!("{} is a single value, not a table", py_repr(key)));
+        if let Value::Table(nested) = value {
+            path.push(key);
+            if table_fields(brain_type, path).is_none() {
+                return Err(format!(
+                    "{} is a single value, not a table",
+                    py_repr(&format!("{prefix}{key}"))
+                ));
+            }
+            check_overrides(brain_type, path, nested)?;
+            path.pop();
         }
     }
     Ok(())
+}
+
+/// `base` with `value` set at `key`; nested tables merge key by key
+/// (Python's `merge`).
+fn merge_into(base: &mut Table, key: &str, value: &Value) {
+    match value {
+        Value::Table(nested) => {
+            let slot = base
+                .entry(key.to_owned())
+                .or_insert_with(|| Value::Table(Table::new()));
+            if !slot.is_table() {
+                *slot = Value::Table(Table::new());
+            }
+            if let Value::Table(target) = slot {
+                for (k, v) in nested {
+                    merge_into(target, k, v);
+                }
+            }
+        }
+        other => {
+            base.insert(key.to_owned(), other.clone());
+        }
+    }
+}
+
+/// The dotted paths of the values in `overrides` (`fallback.depth`).
+fn override_paths(prefix: &str, overrides: &[(&String, &Value)], out: &mut Vec<String>) {
+    for &(key, value) in overrides {
+        let path = format!("{prefix}{key}");
+        match value {
+            Value::Table(nested) => {
+                let nested: Vec<(&String, &Value)> = nested.iter().collect();
+                override_paths(&format!("{path}."), &nested, out);
+            }
+            _ => out.push(path),
+        }
+    }
 }
 
 /// Resolve a player against the `[brains]` table: the alias is validated
@@ -370,15 +541,25 @@ pub fn resolve(
         {
             return Err(format!("brains.{name}.{key}: unknown setting"));
         }
-        check_overrides(&[], &spec.overrides)?;
+        check_overrides(
+            KEYBOARD,
+            &mut Vec::new(),
+            spec.overrides.iter().map(|(k, v)| (k, v)),
+        )?;
         return Ok(Resolved::Keyboard);
     }
     let base_type = match resolve_spec(name, brains) {
         Ok(base) => base.brain_type(),
-        Err(BrainError::InvalidSetting { reason, .. }) if reason == NOT_PORTED => "alphabeta",
+        Err(BrainError::InvalidSetting { reason, .. }) if reason == NOT_PORTED => {
+            brain_type(name, brains).unwrap_or("alphabeta")
+        }
         Err(err) => return Err(err.to_string()),
     };
-    check_overrides(fields_of(base_type), &spec.overrides)?;
+    check_overrides(
+        base_type,
+        &mut Vec::new(),
+        spec.overrides.iter().map(|(k, v)| (k, v)),
+    )?;
 
     let mut alias = match brains.get(name) {
         Some(Value::Table(alias)) => alias.clone(),
@@ -389,7 +570,7 @@ pub fn resolve(
         alias.insert("top_candidates".to_owned(), Value::Integer(n));
     }
     for (key, value) in &spec.overrides {
-        alias.insert(key.clone(), value.clone());
+        merge_into(&mut alias, key, value);
     }
     let mut merged = brains.clone();
     merged.insert(name.to_owned(), Value::Table(alias));
@@ -405,8 +586,11 @@ fn override_error(name: &str, overrides: &[(String, Value)], error: &BrainError)
     match error {
         BrainError::InvalidSetting { field, reason } => {
             let prefix = format!("brains.{name}.");
+            let pairs: Vec<(&String, &Value)> = overrides.iter().map(|(k, v)| (k, v)).collect();
+            let mut paths = Vec::new();
+            override_paths("", &pairs, &mut paths);
             match field.strip_prefix(&prefix) {
-                Some(key) if overrides.iter().any(|(k, _)| k == key) => format!("{key}: {reason}"),
+                Some(key) if paths.iter().any(|p| p == key) => format!("{key}: {reason}"),
                 _ => error.to_string(),
             }
         }
@@ -683,6 +867,87 @@ mod tests {
                 .split(';')
                 .next(),
             Some("unknown setting 'vcf_dept'")
+        );
+    }
+
+    #[test]
+    fn threat_overrides_reach_nested_tables() {
+        let threat = |text: &str, table: &Table| match resolve_text(text, table) {
+            Ok(Resolved::Brain(BrainSpec::Threat(s))) => s,
+            other => panic!("{text}: {other:?}"),
+        };
+        let plain = threat("threat", &Table::new());
+        assert_eq!(plain.fallback, None);
+        assert_eq!(plain.fallback_settings().depth, 4);
+        let deeper = threat("threat,fallback.depth=3", &Table::new());
+        assert_eq!(deeper.fallback.map(|f| f.depth), Some(3));
+        let split = threat("threat,threats.own.split_threes=true", &Table::new());
+        assert!(split.threats.own.split_threes);
+        assert!(!split.threats.opponent.split_threes);
+        // Nested tables merge key by key with the alias.
+        let table = brains(
+            "[brains.t]\ntype = \"threat\"\n[brains.t.fallback]\nmax_candidates = 12\n\
+             [brains.t.threats.forks]\nsplit = true\n",
+        );
+        let merged = threat("t,fallback.depth=3,threats.own.fours=false", &table);
+        let fallback = merged.fallback.expect("fallback table");
+        assert_eq!((fallback.depth, fallback.max_candidates), (3, 12));
+        assert!(merged.threats.forks.split);
+        assert!(!merged.threats.own.fours);
+    }
+
+    #[test]
+    fn threat_override_errors_name_the_dotted_setting() {
+        assert_eq!(
+            resolve_text("threat,threats.own.five=true", &Table::new()).unwrap_err(),
+            "unknown setting 'threats.own.five'; valid here: fours, split_fours, split_threes, threes"
+        );
+        assert_eq!(
+            resolve_text("threat,depth.x=1", &Table::new()).unwrap_err(),
+            "'depth' is a single value, not a table"
+        );
+        assert_eq!(
+            resolve_text("threat,fallback.depth=0", &Table::new()).unwrap_err(),
+            "fallback.depth: must be 1-10"
+        );
+        assert_eq!(
+            resolve_text("threat,fallback.vcf_depth=4", &Table::new()).unwrap_err(),
+            format!("fallback.vcf_depth: {NOT_PORTED}")
+        );
+        assert_eq!(
+            resolve_text("threat,probe_threads=2", &Table::new()).unwrap_err(),
+            format!("probe_threads: {NOT_PORTED}")
+        );
+        // A not-ported setting of the alias is still checked as a threat.
+        let table = brains("[brains.t]\ntype = \"threat\"\nprobe_threads = 4\n");
+        assert_eq!(
+            resolve_text("t,threats.own.five=1", &table).unwrap_err(),
+            "unknown setting 'threats.own.five'; valid here: fours, split_fours, split_threes, threes"
+        );
+        assert!(matches!(
+            resolve_text("t,probe_threads=1", &table),
+            Ok(Resolved::Brain(BrainSpec::Threat(_)))
+        ));
+    }
+
+    #[test]
+    fn threat_recording_settings_are_pythons_model_dump() {
+        let resolved = resolve_text("threat,depth=5", &Table::new()).unwrap();
+        let json = serde_json::to_string(&resolved.settings_json()).unwrap();
+        // Python's ThreatBrainSettings(depth=5).model_dump().
+        assert_eq!(
+            json,
+            concat!(
+                r#"{"defence_policy":"baseline","depth":5,"vcf_depth":20,"vct_depth":12,"#,
+                r#""threat_search":"pns","pns_nodes":10000,"time_limit_s":0.0,"pns_time_s":5.0,"#,
+                r#""probe_threads":1,"threats":{"own":{"fours":true,"split_fours":true,"#,
+                r#""threes":true,"split_threes":false},"opponent":{"fours":true,"#,
+                r#""split_fours":true,"threes":true,"split_threes":false},"defence":{"#,
+                r#""block_fours":true,"block_threes":true,"counter_fours":true,"#,
+                r#""split_counter_fours":true,"counter_threes":true,"#,
+                r#""split_counter_threes":false,"unblockable_four_defences":true},"#,
+                r#""forks":{"split":false}},"fallback":null}"#
+            )
         );
     }
 

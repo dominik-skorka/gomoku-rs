@@ -60,6 +60,7 @@ mod search;
 pub mod search_budget;
 mod search_state;
 mod strategies;
+mod threat;
 pub mod threat_detect;
 pub mod threat_search;
 pub mod threat_space;
@@ -80,6 +81,10 @@ pub use search::{SearchOutcome, SearchSettings};
 pub use search_state::SearchState;
 pub use strategies::{
     Evaluator, EvaluatorName, MoveGenerator, MoveGeneratorName, PatternEvaluator, RadiusGenerator,
+};
+pub use threat::{
+    ThreatAttack, ThreatBrain, ThreatDefence, ThreatForks, ThreatSearchKind, ThreatSettings,
+    ThreatSpaces,
 };
 
 /// Returns the version of this crate.
