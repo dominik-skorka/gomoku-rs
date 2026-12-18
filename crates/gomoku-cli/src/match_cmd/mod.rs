@@ -62,8 +62,8 @@ pub struct MatchOptions {
 /// and, with `--fail-if-weaker`, a significantly weaker B (silent).
 pub fn run(options: &MatchOptions) -> Result<(), CliError> {
     let usage = |option, message: String| CliError::Usage { option, message };
-    let spec_a = EngineSpec::parse(&options.a).map_err(|m| usage("--a", m))?;
-    let spec_b = EngineSpec::parse(&options.b).map_err(|m| usage("--b", m))?;
+    let spec_a = EngineSpec::parse(&options.a).map_err(|e| usage("--a", e.to_string()))?;
+    let spec_b = EngineSpec::parse(&options.b).map_err(|e| usage("--b", e.to_string()))?;
     let move_timeout = Duration::try_from_secs_f64(options.move_timeout).map_err(|_| {
         usage(
             "--move-timeout",
@@ -74,7 +74,7 @@ pub fn run(options: &MatchOptions) -> Result<(), CliError> {
 
     let repo = find_repo();
     for (key, spec, label) in [("A", &spec_a, &label_a), ("B", &spec_b, &label_b)] {
-        let commit = describe_rev(spec, repo.as_deref()).map_err(CliError::Failure)?;
+        let commit = describe_rev(spec, repo.as_deref())?;
         println!("{key}: {label}  ({commit})");
     }
     println!("Starting engines (first start of a revision compiles)...");
@@ -86,10 +86,9 @@ pub fn run(options: &MatchOptions) -> Result<(), CliError> {
         spread: options.opening_spread,
         quiet: options.quiet_openings,
     };
-    let openings =
-        openings::generate_openings(pairs, options.seed, rules).map_err(CliError::Failure)?;
-    let program_a = resolve_program(&spec_a, repo.as_deref()).map_err(CliError::Failure)?;
-    let program_b = resolve_program(&spec_b, repo.as_deref()).map_err(CliError::Failure)?;
+    let openings = openings::generate_openings(pairs, options.seed, rules)?;
+    let program_a = resolve_program(&spec_a, repo.as_deref())?;
+    let program_b = resolve_program(&spec_b, repo.as_deref())?;
 
     let size = options.board_size;
     let start = || {
@@ -108,15 +107,14 @@ pub fn run(options: &MatchOptions) -> Result<(), CliError> {
         },
         options.jobs,
         |record| println!("{}", progress.line(record)),
-    )
-    .map_err(|e| CliError::Failure(e.0))?;
+    )?;
 
     let summary = stats::summarize(&records);
     println!();
     println!("{}", report::format_summary(&label_a, &label_b, &summary));
     if let Some(path) = &options.out {
         report::save_records(path, &label_a, &label_b, &records, &summary)
-            .map_err(|e| CliError::Failure(format!("Cannot write {}: {e}", path.display())))?;
+            .map_err(|e| CliError::from(format!("Cannot write {}: {e}", path.display())))?;
         println!("Games written to {}", path.display());
     }
     if options.fail_if_weaker && stats::b_is_significantly_weaker(&summary) {

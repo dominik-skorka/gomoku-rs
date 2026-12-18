@@ -17,18 +17,100 @@ use super::spec::EngineSpec;
 /// How long a worker may take to start (Python's 600 s).
 pub const START_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// An engine process died, timed out, or broke the protocol (Python's
-/// `EngineError`). The message names the engine.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EngineError(pub String);
-
-impl fmt::Display for EngineError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
+/// Why a game, a match or a review stopped (Python's `EngineError`): an
+/// engine process died, timed out or broke the protocol, or the schedule
+/// around the engines failed. Engine variants name the engine's label.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EngineError {
+    /// The worker process could not be started.
+    #[error("Engine {label} could not start: {reason}")]
+    Start {
+        /// The engine's label.
+        label: String,
+        /// The operating system's error.
+        reason: String,
+    },
+    /// The worker answered `{"error": ...}` (an unknown brain, an invalid
+    /// setting, a bad request).
+    #[error("Engine {label}: {message}")]
+    Reply {
+        /// The engine's label.
+        label: String,
+        /// The worker's message.
+        message: String,
+    },
+    /// The worker's input is closed.
+    #[error("Engine {label} is not accepting input")]
+    NotAcceptingInput {
+        /// The engine's label.
+        label: String,
+    },
+    /// The worker's output could not be read.
+    #[error("Engine {label} could not be read: {reason}")]
+    Unreadable {
+        /// The engine's label.
+        label: String,
+        /// The read error.
+        reason: String,
+    },
+    /// The worker did not answer in time; it has been killed.
+    #[error("Engine {label} did not answer within {:.0}s", .timeout.as_secs_f64())]
+    Timeout {
+        /// The engine's label.
+        label: String,
+        /// How long it had.
+        timeout: Duration,
+    },
+    /// The worker exited; `None` when it was killed by a signal.
+    #[error("Engine {label} exited (code {})", exit_code(*.code))]
+    Exited {
+        /// The engine's label.
+        label: String,
+        /// Its exit code.
+        code: Option<i32>,
+    },
+    /// The worker sent something that is not a valid reply.
+    #[error("Engine {label} broke the protocol: {detail}")]
+    Protocol {
+        /// The engine's label.
+        label: String,
+        /// What was wrong.
+        detail: String,
+    },
+    /// An opening could not be placed on the board.
+    #[error("Invalid opening {index}: {reason}")]
+    InvalidOpening {
+        /// The opening's index.
+        index: usize,
+        /// Why it is invalid.
+        reason: String,
+    },
+    /// The schedule names an opening that does not exist.
+    #[error("No opening {0}")]
+    MissingOpening(usize),
+    /// A game of the schedule has no result.
+    #[error("Game {0} was not played")]
+    NotPlayed(usize),
+    /// A worker thread panicked while playing a game.
+    #[error("{game} failed: a worker thread panicked")]
+    Panicked {
+        /// The game, as the schedule names it.
+        game: String,
+    },
+    /// A brain's settings cannot be escalated in a review.
+    #[error("Cannot escalate {brain_type}: {reason}")]
+    Escalation {
+        /// The brain type.
+        brain_type: String,
+        /// The missing or invalid setting.
+        reason: String,
+    },
 }
 
-impl std::error::Error for EngineError {}
+/// An exit code as Python prints it: the number, or `None`.
+fn exit_code(code: Option<i32>) -> String {
+    code.map_or_else(|| "None".to_owned(), |c| c.to_string())
+}
 
 /// An engine's answer to a move request.
 #[derive(Debug, Clone, PartialEq)]
@@ -116,7 +198,10 @@ impl Engine {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| EngineError(format!("Engine {label} could not start: {e}")))?;
+            .map_err(|e| EngineError::Start {
+                label: label.clone(),
+                reason: e.to_string(),
+            })?;
         let stdin = child.stdin.take();
         let stdout = child
             .stdout
@@ -140,16 +225,16 @@ impl Engine {
         let ready = engine.read(start_timeout)?;
         if let Some(error) = ready.get("error") {
             engine.close();
-            return Err(EngineError(format!(
-                "Engine {}: {}",
-                engine.label,
-                text(error)
-            )));
+            return Err(EngineError::Reply {
+                label: engine.label.clone(),
+                message: text(error),
+            });
         }
         Ok(engine)
     }
 
     /// The engine's label ([`EngineSpec::label`]).
+    #[cfg(test)]
     #[must_use]
     pub fn label(&self) -> &str {
         &self.label
@@ -206,18 +291,16 @@ impl Engine {
             None => Err(std::io::ErrorKind::BrokenPipe.into()),
         };
         if sent.is_err() {
-            return Err(EngineError(format!(
-                "Engine {} is not accepting input",
-                self.label
-            )));
+            return Err(EngineError::NotAcceptingInput {
+                label: self.label.clone(),
+            });
         }
         let reply = self.read(timeout.unwrap_or(self.timeout))?;
         if let Some(error) = reply.get("error") {
-            return Err(EngineError(format!(
-                "Engine {}: {}",
-                self.label,
-                text(error)
-            )));
+            return Err(EngineError::Reply {
+                label: self.label.clone(),
+                message: text(error),
+            });
         }
         Ok(reply)
     }
@@ -243,38 +326,33 @@ impl Engine {
                 Ok(Json::Object(map)) => Ok(map),
                 _ => Err(self.protocol_error(&format!("unexpected line {line:?}"))),
             },
-            Ok(Err(e)) => Err(EngineError(format!(
-                "Engine {} could not be read: {e}",
-                self.label
-            ))),
+            Ok(Err(e)) => Err(EngineError::Unreadable {
+                label: self.label.clone(),
+                reason: e.to_string(),
+            }),
             Err(RecvTimeoutError::Timeout) => {
                 self.close();
-                Err(EngineError(format!(
-                    "Engine {} did not answer within {:.0}s",
-                    self.label,
-                    timeout.as_secs_f64()
-                )))
+                Err(EngineError::Timeout {
+                    label: self.label.clone(),
+                    timeout,
+                })
             }
             Err(RecvTimeoutError::Disconnected) => {
-                let code = self
-                    .child
-                    .wait()
-                    .ok()
-                    .and_then(|status| status.code())
-                    .map_or_else(|| "None".to_owned(), |c| c.to_string());
-                Err(EngineError(format!(
-                    "Engine {} exited (code {code})",
-                    self.label
-                )))
+                let code = self.child.wait().ok().and_then(|status| status.code());
+                Err(EngineError::Exited {
+                    label: self.label.clone(),
+                    code,
+                })
             }
         }
     }
 
-    fn protocol_error(&self, detail: &str) -> EngineError {
-        EngineError(format!(
-            "Engine {} broke the protocol: {detail}",
-            self.label
-        ))
+    /// A [`EngineError::Protocol`] of this engine.
+    pub fn protocol_error(&self, detail: &str) -> EngineError {
+        EngineError::Protocol {
+            label: self.label.clone(),
+            detail: detail.to_owned(),
+        }
     }
 }
 
@@ -357,7 +435,10 @@ pub(crate) mod tests {
         engine.close();
         assert!(!engine.alive());
         let err = engine.think(&[], false).unwrap_err();
-        assert_eq!(err.0, "Engine minimax(depth=1) is not accepting input");
+        assert_eq!(
+            err.to_string(),
+            "Engine minimax(depth=1) is not accepting input"
+        );
     }
 
     #[test]
@@ -367,7 +448,7 @@ pub(crate) mod tests {
         let err = engine
             .think(&[Move::new(7, 7), Move::new(7, 7)], false)
             .unwrap_err();
-        assert!(err.0.starts_with("Engine minimax: "), "{err}");
+        assert!(err.to_string().starts_with("Engine minimax: "), "{err}");
         // The engine carries on.
         assert!(engine.think(&[], true).is_ok());
     }
@@ -376,7 +457,11 @@ pub(crate) mod tests {
     fn a_bad_brain_fails_at_start() {
         let err =
             Engine::start(&spec("nonsense"), &program(), 15, Duration::from_secs(60)).unwrap_err();
-        assert!(err.0.starts_with("Engine nonsense: Unknown brain"), "{err}");
+        assert!(
+            err.to_string()
+                .starts_with("Engine nonsense: Unknown brain"),
+            "{err}"
+        );
         let err = Engine::start(
             &spec("minimax,dept=1"),
             &program(),
@@ -384,7 +469,10 @@ pub(crate) mod tests {
             Duration::from_secs(60),
         )
         .unwrap_err();
-        assert!(err.0.starts_with("Engine minimax(dept=1): "), "{err}");
+        assert!(
+            err.to_string().starts_with("Engine minimax(dept=1): "),
+            "{err}"
+        );
     }
 
     #[test]
@@ -407,7 +495,10 @@ pub(crate) mod tests {
         let started = Instant::now();
         let err = engine.think(&moves, false).unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(5));
-        assert_eq!(err.0, "Engine alphabeta(depth=10) did not answer within 0s");
+        assert_eq!(
+            err.to_string(),
+            "Engine alphabeta(depth=10) did not answer within 0s"
+        );
         assert!(!engine.alive());
     }
 
@@ -416,14 +507,19 @@ pub(crate) mod tests {
     fn a_program_that_is_not_a_worker_exits_or_breaks_the_protocol() {
         let timeout = Duration::from_secs(5);
         let err = Engine::start(&spec("minimax"), Path::new("true"), 15, timeout).unwrap_err();
-        assert_eq!(err.0, "Engine minimax exited (code 0)");
+        assert_eq!(err.to_string(), "Engine minimax exited (code 0)");
         let err = Engine::start(&spec("minimax"), Path::new("echo"), 15, timeout).unwrap_err();
         assert!(
-            err.0.starts_with("Engine minimax broke the protocol"),
+            err.to_string()
+                .starts_with("Engine minimax broke the protocol"),
             "{err}"
         );
         let missing = Path::new("/nonexistent/gomoku");
         let err = Engine::start(&spec("minimax"), missing, 15, timeout).unwrap_err();
-        assert!(err.0.starts_with("Engine minimax could not start"), "{err}");
+        assert!(
+            err.to_string()
+                .starts_with("Engine minimax could not start"),
+            "{err}"
+        );
     }
 }

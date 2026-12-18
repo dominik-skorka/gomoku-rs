@@ -43,24 +43,22 @@ pub fn generate_openings(
     count: usize,
     seed: u64,
     rules: OpeningRules,
-) -> Result<Vec<Vec<Move>>, String> {
+) -> Result<Vec<Vec<Move>>, OpeningsError> {
     let side = 2 * rules.spread + 1;
     let centre = rules.size / 2;
     if rules.stones > side * side {
-        return Err(format!(
-            "Cannot place {} stones in a {side}x{side} area",
-            rules.stones
-        ));
+        return Err(OpeningsError::TooManyStones {
+            stones: rules.stones,
+            side,
+        });
     }
     let low = centre
         .checked_sub(rules.spread)
         .filter(|low| low + side <= rules.size)
         .and_then(|low| u8::try_from(low + side).ok().map(|_| low))
-        .ok_or_else(|| {
-            format!(
-                "A {side}x{side} opening area does not fit a {0}x{0} board; lower --opening-spread",
-                rules.size
-            )
+        .ok_or(OpeningsError::AreaOffBoard {
+            side,
+            size: rules.size,
         })?;
     let mut cells: Vec<Move> = (low..low + side)
         .flat_map(|r| (low..low + side).map(move |c| (r, c)))
@@ -74,9 +72,7 @@ pub fn generate_openings(
     while openings.len() < count {
         attempts += 1;
         if attempts > count.saturating_mul(1000) {
-            return Err(format!(
-                "Could not generate {count} distinct openings; raise --opening-spread"
-            ));
+            return Err(OpeningsError::TooFew(count));
         }
         let opening = sample(&mut rng, &mut cells, rules.stones);
         if drawn.contains(&opening)
@@ -89,6 +85,33 @@ pub fn generate_openings(
         openings.push(opening);
     }
     Ok(openings)
+}
+
+/// Why the openings could not be generated (Python's messages for the
+/// first and the last).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OpeningsError {
+    /// More stones than cells in the opening area.
+    #[error("Cannot place {stones} stones in a {side}x{side} area")]
+    TooManyStones {
+        /// Stones per opening.
+        stones: usize,
+        /// The side of the square area.
+        side: usize,
+    },
+    /// The area does not fit the board.
+    #[error(
+        "A {side}x{side} opening area does not fit a {size}x{size} board; lower --opening-spread"
+    )]
+    AreaOffBoard {
+        /// The side of the square area.
+        side: usize,
+        /// The board size.
+        size: usize,
+    },
+    /// Not enough acceptable openings within `count * 1000` attempts.
+    #[error("Could not generate {0} distinct openings; raise --opening-spread")]
+    TooFew(usize),
 }
 
 /// A coordinate already checked to fit in `u8`.
@@ -246,7 +269,7 @@ mod tests {
             ..DEFAULT
         };
         assert_eq!(
-            generate_openings(1, 1, too_many).unwrap_err(),
+            generate_openings(1, 1, too_many).unwrap_err().to_string(),
             "Cannot place 10 stones in a 3x3 area"
         );
         let empty = OpeningRules {
@@ -255,7 +278,7 @@ mod tests {
         };
         assert_eq!(generate_openings(1, 1, empty).unwrap(), vec![Vec::new()]);
         assert_eq!(
-            generate_openings(2, 1, empty).unwrap_err(),
+            generate_openings(2, 1, empty).unwrap_err().to_string(),
             "Could not generate 2 distinct openings; raise --opening-spread"
         );
         let off_board = OpeningRules {
@@ -266,6 +289,7 @@ mod tests {
         assert!(
             generate_openings(1, 1, off_board)
                 .unwrap_err()
+                .to_string()
                 .contains("does not fit")
         );
     }

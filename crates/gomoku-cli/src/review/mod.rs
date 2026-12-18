@@ -291,8 +291,8 @@ impl Programs {
         options: &ReviewOptions,
         repo: Option<&std::path::Path>,
     ) -> Result<Self, CliError> {
-        let a = resolve_program(spec_a, repo).map_err(CliError::Failure)?;
-        let b = resolve_program(spec_b, repo).map_err(CliError::Failure)?;
+        let a = resolve_program(spec_a, repo)?;
+        let b = resolve_program(spec_b, repo)?;
         let oracle_spec = EngineSpec {
             brain: "random".to_owned(),
             rev: match options.oracle_rev.as_deref() {
@@ -303,7 +303,7 @@ impl Programs {
             config: None,
             overrides: Vec::new(),
         };
-        let oracle = resolve_program(&oracle_spec, repo).map_err(CliError::Failure)?;
+        let oracle = resolve_program(&oracle_spec, repo)?;
         // The second oracle also runs when B is the oracle's code configured
         // to search differently (config= with its own threat space).
         let use_second = options.second_oracle && (b != oracle || spec_b.config.is_some());
@@ -370,8 +370,8 @@ fn play_and_review(
 /// and a FAIL verdict (silent, after the report).
 pub fn run(options: &ReviewOptions) -> Result<(), CliError> {
     let usage = |option, message: String| CliError::Usage { option, message };
-    let spec_a = EngineSpec::parse(&options.a).map_err(|m| usage("--a", m))?;
-    let spec_b = EngineSpec::parse(&options.b).map_err(|m| usage("--b", m))?;
+    let spec_a = EngineSpec::parse(&options.a).map_err(|e| usage("--a", e.to_string()))?;
+    let spec_b = EngineSpec::parse(&options.b).map_err(|e| usage("--b", e.to_string()))?;
     let seconds = |option, value: f64| {
         Duration::try_from_secs_f64(value)
             .map_err(|_| usage(option, format!("{value} is not a number of seconds.")))
@@ -382,7 +382,7 @@ pub fn run(options: &ReviewOptions) -> Result<(), CliError> {
 
     let repo = find_repo();
     for (key, spec, label) in [("A", &spec_a, &label_a), ("B", &spec_b, &label_b)] {
-        let commit = describe_rev(spec, repo.as_deref()).map_err(CliError::Failure)?;
+        let commit = describe_rev(spec, repo.as_deref())?;
         println!("{key}: {label}  ({commit})");
     }
     println!("Starting engines (first start of a revision compiles)...");
@@ -394,8 +394,7 @@ pub fn run(options: &ReviewOptions) -> Result<(), CliError> {
         spread: options.opening_spread,
         quiet: true,
     };
-    let openings =
-        openings::generate_openings(pairs, options.seed, rules).map_err(CliError::Failure)?;
+    let openings = openings::generate_openings(pairs, options.seed, rules)?;
     let programs = Programs::resolve(&spec_a, &spec_b, options, repo.as_deref())?;
     let Programs {
         a: program_a,
@@ -424,7 +423,7 @@ pub fn run(options: &ReviewOptions) -> Result<(), CliError> {
             slot(&oracle_spec, &program_oracle)?,
         ))
     };
-    let games = schedule(0..pairs, openings.len()).map_err(|e| CliError::Failure(e.0))?;
+    let games = schedule(0..pairs, openings.len())?;
     let game_rules = GameRules {
         size,
         max_moves: options.max_moves,
@@ -453,8 +452,7 @@ pub fn run(options: &ReviewOptions) -> Result<(), CliError> {
             done += 1;
             println!("{}", report::game_line(review, done, total));
         },
-    )
-    .map_err(|e| CliError::Failure(e.0))?;
+    )?;
 
     println!();
     println!(
@@ -463,7 +461,7 @@ pub fn run(options: &ReviewOptions) -> Result<(), CliError> {
     );
     if let Some(path) = &options.out {
         std::fs::write(path, report::review_json(&label_a, &label_b, &reviews))
-            .map_err(|e| CliError::Failure(format!("Cannot write {}: {e}", path.display())))?;
+            .map_err(|e| CliError::from(format!("Cannot write {}: {e}", path.display())))?;
         println!("Review written to {}", path.display());
     }
     if report::verdict(&report::tally(&reviews)).0 == report::Verdict::Fail {

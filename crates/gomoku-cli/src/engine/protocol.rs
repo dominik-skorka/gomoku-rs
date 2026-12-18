@@ -137,19 +137,38 @@ pub fn overrides_to_json(overrides: &[(String, Value)]) -> Map<String, Json> {
         .collect()
 }
 
+/// A JSON value that is not a setting value.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ValueError {
+    /// `null`, which no setting takes.
+    #[error("null is not a setting value")]
+    Null,
+    /// An integer beyond `i64`.
+    #[error("{0} is out of range")]
+    OutOfRange(serde_json::Number),
+    /// A rejected value of an override, with its key.
+    #[error("{key}: {source}")]
+    Key {
+        /// The override's key.
+        key: String,
+        /// Why its value was rejected.
+        source: Box<ValueError>,
+    },
+}
+
 /// `value` as a TOML value.
 ///
 /// # Errors
 ///
 /// `null`, which no setting takes, and integers beyond `i64`.
-pub fn json_to_toml(value: &Json) -> Result<Value, String> {
+pub fn json_to_toml(value: &Json) -> Result<Value, ValueError> {
     Ok(match value {
-        Json::Null => return Err("null is not a setting value".to_owned()),
+        Json::Null => return Err(ValueError::Null),
         Json::Bool(b) => Value::Boolean(*b),
         Json::Number(n) => match (n.as_i64(), n.as_f64()) {
             (Some(i), _) => Value::Integer(i),
             (None, Some(f)) if n.is_f64() => Value::Float(f),
-            _ => return Err(format!("{n} is out of range")),
+            _ => return Err(ValueError::OutOfRange(n.clone())),
         },
         Json::String(s) => Value::String(s.clone()),
         Json::Array(items) => {
@@ -158,7 +177,7 @@ pub fn json_to_toml(value: &Json) -> Result<Value, String> {
         Json::Object(map) => Value::Table(
             map.iter()
                 .map(|(k, v)| Ok((k.clone(), json_to_toml(v)?)))
-                .collect::<Result<_, String>>()?,
+                .collect::<Result<_, ValueError>>()?,
         ),
     })
 }
@@ -168,12 +187,15 @@ pub fn json_to_toml(value: &Json) -> Result<Value, String> {
 /// # Errors
 ///
 /// A value [`json_to_toml`] rejects, with its key.
-pub fn overrides_from_json(map: &Map<String, Json>) -> Result<Vec<(String, Value)>, String> {
+pub fn overrides_from_json(map: &Map<String, Json>) -> Result<Vec<(String, Value)>, ValueError> {
     map.iter()
         .map(|(k, v)| {
             json_to_toml(v)
                 .map(|v| (k.clone(), v))
-                .map_err(|e| format!("{k}: {e}"))
+                .map_err(|e| ValueError::Key {
+                    key: k.clone(),
+                    source: Box::new(e),
+                })
         })
         .collect()
 }
@@ -252,7 +274,7 @@ mod tests {
         assert_eq!(overrides_from_json(&json).unwrap(), overrides);
         let null: Map<String, Json> = serde_json::from_str(r#"{"depth": null}"#).unwrap();
         assert_eq!(
-            overrides_from_json(&null).unwrap_err(),
+            overrides_from_json(&null).unwrap_err().to_string(),
             "depth: null is not a setting value"
         );
     }

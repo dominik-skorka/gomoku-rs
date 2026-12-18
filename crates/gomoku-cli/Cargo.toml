@@ -20,6 +20,7 @@ gomoku-core = { path = "../gomoku-core" }
 serde.workspace = true
 # Exact float parsing: think times from engine workers, as Python reads them.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
 toml.workspace = true
 
 [dev-dependencies]

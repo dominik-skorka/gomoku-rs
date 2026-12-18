@@ -246,8 +246,84 @@ fn parse_value(text: &str) -> Value {
         .unwrap_or_else(|| Value::String(text.to_owned()))
 }
 
+/// Why a `KEY=VALUE` part was rejected.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OverrideError {
+    /// The part is not `KEY=VALUE` with both sides non-empty.
+    #[error("expected KEY=VALUE, got {}", py_repr(.0))]
+    NotKeyValue(String),
+    /// The key names a table that other parts fill.
+    #[error("{} is a table; set one of its keys instead", py_repr(.0))]
+    IsTable(String),
+    /// A segment of the dotted key already holds a value.
+    #[error("{}: {} is set to a value and also used as a table", py_repr(.key), py_repr(.name))]
+    TableConflict {
+        /// The dotted key.
+        key: String,
+        /// The segment that holds a value.
+        name: String,
+    },
+}
+
+/// Why a player text could not be parsed (the option name is added by
+/// the caller).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ParseError {
+    /// An empty name or a name containing `=`.
+    #[error("Invalid brain {}: expected NAME[,KEY=VALUE...]", py_repr(.0))]
+    Name(String),
+    /// A rejected `KEY=VALUE` part.
+    #[error("Invalid brain {}: {source}", py_repr(.text))]
+    Override {
+        /// The whole player text.
+        text: String,
+        /// The part's error.
+        source: OverrideError,
+    },
+}
+
+/// Why a player could not be resolved against `[brains]` (the option name
+/// is added by the caller).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ResolveError {
+    /// A `keyboard` alias with a setting.
+    #[error("brains.{name}.{key}: unknown setting")]
+    KeyboardSetting {
+        /// The alias.
+        name: String,
+        /// The setting.
+        key: String,
+    },
+    /// An override key that is not a setting of the brain there.
+    #[error("unknown setting {}; valid here: {}", py_repr(.path), .valid.join(", "))]
+    UnknownSetting {
+        /// The dotted key.
+        path: String,
+        /// The valid keys at that level, sorted.
+        valid: Vec<&'static str>,
+    },
+    /// An override that is a table where the setting is a single value.
+    #[error("{} is a single value, not a table", py_repr(.0))]
+    NotATable(String),
+    /// An invalid value of an override, named as typed (`depth: ...`).
+    #[error("{key}: {reason}")]
+    Override {
+        /// The dotted key as typed.
+        key: String,
+        /// Why the value is invalid.
+        reason: String,
+    },
+    /// The brain or its alias is invalid.
+    #[error(transparent)]
+    Brain(#[from] BrainError),
+}
+
 /// Set `a.b.c` in `overrides` as nested tables, like Python's `set_dotted`.
-fn set_dotted(overrides: &mut Vec<(String, Value)>, key: &str, value: Value) -> Result<(), String> {
+fn set_dotted(
+    overrides: &mut Vec<(String, Value)>,
+    key: &str,
+    value: Value,
+) -> Result<(), OverrideError> {
     let segments: Vec<&str> = key.split('.').collect();
     let (first, rest) = segments
         .split_first()
@@ -256,10 +332,7 @@ fn set_dotted(overrides: &mut Vec<(String, Value)>, key: &str, value: Value) -> 
     if rest.is_empty() {
         match existing {
             Some(index) if overrides[index].1.is_table() => {
-                return Err(format!(
-                    "{} is a table; set one of its keys instead",
-                    py_repr(key)
-                ));
+                return Err(OverrideError::IsTable(key.to_owned()));
             }
             Some(index) => overrides[index].1 = value,
             None => overrides.push((key.to_owned(), value)),
@@ -283,31 +356,27 @@ fn set_dotted(overrides: &mut Vec<(String, Value)>, key: &str, value: Value) -> 
             .ok_or_else(|| table_conflict(key, name))?;
     }
     if node.get(*last).is_some_and(Value::is_table) {
-        return Err(format!(
-            "{} is a table; set one of its keys instead",
-            py_repr(key)
-        ));
+        return Err(OverrideError::IsTable(key.to_owned()));
     }
     node.insert((*last).to_owned(), value);
     Ok(())
 }
 
-fn table_conflict(key: &str, name: &str) -> String {
-    format!(
-        "{}: {} is set to a value and also used as a table",
-        py_repr(key),
-        py_repr(name)
-    )
+fn table_conflict(key: &str, name: &str) -> OverrideError {
+    OverrideError::TableConflict {
+        key: key.to_owned(),
+        name: name.to_owned(),
+    }
 }
 
-pub(crate) fn parse_overrides(parts: &[String]) -> Result<Vec<(String, Value)>, String> {
+pub(crate) fn parse_overrides(parts: &[String]) -> Result<Vec<(String, Value)>, OverrideError> {
     let mut overrides = Vec::new();
     for part in parts {
         let (key, value) = match part.split_once('=') {
             Some((key, value)) if !key.trim().is_empty() && !value.trim().is_empty() => {
                 (key.trim(), value.trim())
             }
-            _ => return Err(format!("expected KEY=VALUE, got {}", py_repr(part))),
+            _ => return Err(OverrideError::NotKeyValue(part.clone())),
         };
         set_dotted(&mut overrides, key, parse_value(value))?;
     }
@@ -320,19 +389,18 @@ pub(crate) fn parse_overrides(parts: &[String]) -> Result<Vec<(String, Value)>, 
 ///
 /// A message in Python's wording for an empty name, a name containing `=`
 /// or a part that is not `KEY=VALUE`.
-pub fn parse(text: &str) -> Result<PlayerSpec, String> {
+pub fn parse(text: &str) -> Result<PlayerSpec, ParseError> {
     let parts = split_parts(text);
     let (name, rest) = parts
         .split_first()
         .expect("split_parts always yields at least one part");
     if name.is_empty() || name.contains('=') {
-        return Err(format!(
-            "Invalid brain {}: expected NAME[,KEY=VALUE...]",
-            py_repr(text)
-        ));
+        return Err(ParseError::Name(text.to_owned()));
     }
-    let overrides =
-        parse_overrides(rest).map_err(|e| format!("Invalid brain {}: {e}", py_repr(text)))?;
+    let overrides = parse_overrides(rest).map_err(|source| ParseError::Override {
+        text: text.to_owned(),
+        source,
+    })?;
     Ok(PlayerSpec {
         name: name.clone(),
         overrides,
@@ -453,26 +521,22 @@ fn check_overrides<'k>(
     brain_type: &str,
     path: &mut Vec<&'k str>,
     overrides: impl IntoIterator<Item = (&'k String, &'k Value)>,
-) -> Result<(), String> {
+) -> Result<(), ResolveError> {
     let fields = table_fields(brain_type, path).unwrap_or(&[]);
     let prefix: String = path.iter().flat_map(|p| [*p, "."]).collect();
     for (key, value) in overrides {
         if !fields.contains(&key.as_str()) {
             let mut valid = fields.to_vec();
             valid.sort_unstable();
-            return Err(format!(
-                "unknown setting {}; valid here: {}",
-                py_repr(&format!("{prefix}{key}")),
-                valid.join(", ")
-            ));
+            return Err(ResolveError::UnknownSetting {
+                path: format!("{prefix}{key}"),
+                valid,
+            });
         }
         if let Value::Table(nested) = value {
             path.push(key);
             if table_fields(brain_type, path).is_none() {
-                return Err(format!(
-                    "{} is a single value, not a table",
-                    py_repr(&format!("{prefix}{key}"))
-                ));
+                return Err(ResolveError::NotATable(format!("{prefix}{key}")));
             }
             check_overrides(brain_type, path, nested)?;
             path.pop();
@@ -533,13 +597,16 @@ pub fn resolve(
     spec: &PlayerSpec,
     brains: &Table,
     top_candidates: usize,
-) -> Result<Resolved, String> {
+) -> Result<Resolved, ResolveError> {
     let name = spec.name.as_str();
     if brain_type(name, brains) == Some(KEYBOARD) {
         if let Some(Value::Table(alias)) = brains.get(name)
             && let Some(key) = alias.keys().find(|k| k.as_str() != "type")
         {
-            return Err(format!("brains.{name}.{key}: unknown setting"));
+            return Err(ResolveError::KeyboardSetting {
+                name: name.to_owned(),
+                key: key.clone(),
+            });
         }
         check_overrides(
             KEYBOARD,
@@ -553,7 +620,7 @@ pub fn resolve(
         Err(BrainError::InvalidSetting { reason, .. }) if reason == NOT_PORTED => {
             brain_type(name, brains).unwrap_or("alphabeta")
         }
-        Err(err) => return Err(err.to_string()),
+        Err(err) => return Err(err.into()),
     };
     check_overrides(
         base_type,
@@ -576,26 +643,28 @@ pub fn resolve(
     merged.insert(name.to_owned(), Value::Table(alias));
     resolve_spec(name, &merged)
         .map(Resolved::Brain)
-        .map_err(|e| override_error(name, &spec.overrides, &e))
+        .map_err(|e| override_error(name, &spec.overrides, e))
 }
 
 /// An error on an override names the setting as typed (`depth: ...`), not
 /// as the alias field (`brains.minimax.depth: ...`); other errors keep the
 /// alias field.
-fn override_error(name: &str, overrides: &[(String, Value)], error: &BrainError) -> String {
-    match error {
-        BrainError::InvalidSetting { field, reason } => {
-            let prefix = format!("brains.{name}.");
-            let pairs: Vec<(&String, &Value)> = overrides.iter().map(|(k, v)| (k, v)).collect();
-            let mut paths = Vec::new();
-            override_paths("", &pairs, &mut paths);
-            match field.strip_prefix(&prefix) {
-                Some(key) if paths.iter().any(|p| p == key) => format!("{key}: {reason}"),
-                _ => error.to_string(),
-            }
+fn override_error(name: &str, overrides: &[(String, Value)], error: BrainError) -> ResolveError {
+    if let BrainError::InvalidSetting { field, reason } = &error {
+        let prefix = format!("brains.{name}.");
+        let pairs: Vec<(&String, &Value)> = overrides.iter().map(|(k, v)| (k, v)).collect();
+        let mut paths = Vec::new();
+        override_paths("", &pairs, &mut paths);
+        if let Some(key) = field.strip_prefix(&prefix)
+            && paths.iter().any(|p| p == key)
+        {
+            return ResolveError::Override {
+                key: key.to_owned(),
+                reason: reason.clone(),
+            };
         }
-        other => other.to_string(),
     }
+    error.into()
 }
 
 #[cfg(test)]
@@ -614,7 +683,8 @@ mod tests {
     }
 
     fn resolve_text(text: &str, table: &Table) -> Result<Resolved, String> {
-        resolve(&parse(text)?, table, 10)
+        let spec = parse(text).map_err(|e| e.to_string())?;
+        resolve(&spec, table, 10).map_err(|e| e.to_string())
     }
 
     #[test]
@@ -658,31 +728,31 @@ mod tests {
     #[test]
     fn malformed_specs_use_python_messages() {
         assert_eq!(
-            parse("").unwrap_err(),
+            parse("").unwrap_err().to_string(),
             "Invalid brain '': expected NAME[,KEY=VALUE...]"
         );
         assert_eq!(
-            parse("depth=2").unwrap_err(),
+            parse("depth=2").unwrap_err().to_string(),
             "Invalid brain 'depth=2': expected NAME[,KEY=VALUE...]"
         );
         assert_eq!(
-            parse("minimax,depth").unwrap_err(),
+            parse("minimax,depth").unwrap_err().to_string(),
             "Invalid brain 'minimax,depth': expected KEY=VALUE, got 'depth'"
         );
         assert_eq!(
-            parse("minimax,depth=").unwrap_err(),
+            parse("minimax,depth=").unwrap_err().to_string(),
             "Invalid brain 'minimax,depth=': expected KEY=VALUE, got 'depth='"
         );
         assert_eq!(
-            parse("minimax,=2").unwrap_err(),
+            parse("minimax,=2").unwrap_err().to_string(),
             "Invalid brain 'minimax,=2': expected KEY=VALUE, got '=2'"
         );
         assert_eq!(
-            parse("minimax,a=1,a.b=2").unwrap_err(),
+            parse("minimax,a=1,a.b=2").unwrap_err().to_string(),
             "Invalid brain 'minimax,a=1,a.b=2': 'a.b': 'a' is set to a value and also used as a table"
         );
         assert_eq!(
-            parse("minimax,a.b=1,a=2").unwrap_err(),
+            parse("minimax,a.b=1,a=2").unwrap_err().to_string(),
             "Invalid brain 'minimax,a.b=1,a=2': 'a' is a table; set one of its keys instead"
         );
     }

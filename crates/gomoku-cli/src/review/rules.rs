@@ -146,7 +146,10 @@ pub type Variant = (&'static str, Map<String, Json>);
 /// # Errors
 ///
 /// A setting the variants build on is missing or not a number.
-pub fn escalations(brain_type: &str, settings: &Map<String, Json>) -> Result<Vec<Variant>, String> {
+pub fn escalations(
+    brain_type: &str,
+    settings: &Map<String, Json>,
+) -> Result<Vec<Variant>, EscalationError> {
     let mut variants = Vec::new();
     match brain_type {
         "threat" => {
@@ -182,7 +185,7 @@ pub fn escalations(brain_type: &str, settings: &Map<String, Json>) -> Result<Vec
                         )])),
                     )]),
                 ),
-                Some(_) => return Err("fallback is not a table".to_owned()),
+                Some(_) => return Err(EscalationError::FallbackNotTable),
                 // A fallback table replaces the top-level depth, so keep it.
                 None => {
                     let depth = number(settings, "depth")?;
@@ -258,33 +261,73 @@ fn table<const N: usize>(items: [(&str, Json); N]) -> Map<String, Json> {
     items.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
 }
 
-fn number(settings: &Map<String, Json>, key: &str) -> Result<Json, String> {
+/// Why a brain's settings cannot be escalated.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum EscalationError {
+    /// A setting the variants build on is absent.
+    #[error("setting {0} is missing")]
+    Missing(String),
+    /// A setting the variants build on is not a number.
+    #[error("setting {key} is not a number: {value}")]
+    NotANumber {
+        /// The setting.
+        key: String,
+        /// Its value.
+        value: Json,
+    },
+    /// `fallback` is neither a table nor `null`.
+    #[error("fallback is not a table")]
+    FallbackNotTable,
+    /// An escalated integer does not fit in 64 bits.
+    #[error("{value} {op} {k} overflows")]
+    Overflow {
+        /// The setting's value.
+        value: i64,
+        /// `*` or `+`.
+        op: char,
+        /// The factor or term.
+        k: i64,
+    },
+}
+
+fn number(settings: &Map<String, Json>, key: &str) -> Result<Json, EscalationError> {
     match settings.get(key) {
         Some(value @ Json::Number(_)) => Ok(value.clone()),
-        Some(other) => Err(format!("setting {key} is not a number: {other}")),
-        None => Err(format!("setting {key} is missing")),
+        Some(other) => Err(EscalationError::NotANumber {
+            key: key.to_owned(),
+            value: other.clone(),
+        }),
+        None => Err(EscalationError::Missing(key.to_owned())),
     }
 }
 
 /// Python's `value * k`: an `int` stays an `int`.
-fn mul(value: &Json, k: i64) -> Result<Json, String> {
+fn mul(value: &Json, k: i64) -> Result<Json, EscalationError> {
     match value.as_i64() {
         Some(i) => i
             .checked_mul(k)
             .map(Json::from)
-            .ok_or_else(|| format!("{i} * {k} overflows")),
+            .ok_or(EscalationError::Overflow {
+                value: i,
+                op: '*',
+                k,
+            }),
         #[allow(clippy::cast_precision_loss, reason = "small factors")]
         None => Ok(Json::from(value.as_f64().unwrap_or(f64::NAN) * k as f64)),
     }
 }
 
 /// Python's `value + k`.
-fn add(value: &Json, k: i64) -> Result<Json, String> {
+fn add(value: &Json, k: i64) -> Result<Json, EscalationError> {
     match value.as_i64() {
         Some(i) => i
             .checked_add(k)
             .map(Json::from)
-            .ok_or_else(|| format!("{i} + {k} overflows")),
+            .ok_or(EscalationError::Overflow {
+                value: i,
+                op: '+',
+                k,
+            }),
         #[allow(clippy::cast_precision_loss, reason = "small terms")]
         None => Ok(Json::from(value.as_f64().unwrap_or(f64::NAN) + k as f64)),
     }

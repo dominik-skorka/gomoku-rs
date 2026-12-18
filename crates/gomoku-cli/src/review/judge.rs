@@ -156,12 +156,21 @@ pub fn retry_request(moves: &[Cell], overrides: &Map<String, Json>) -> Request {
 /// # Errors
 ///
 /// The reply is not a status.
-pub fn parse_status(reply: Map<String, Json>) -> Result<Answer, String> {
-    let reply: StatusReply =
-        serde_json::from_value(Json::Object(reply)).map_err(|e| e.to_string())?;
-    let status =
-        Status::parse(&reply.status).ok_or_else(|| format!("unknown status {:?}", reply.status))?;
+pub fn parse_status(reply: Map<String, Json>) -> Result<Answer, ReplyError> {
+    let reply: StatusReply = serde_json::from_value(Json::Object(reply))?;
+    let status = Status::parse(&reply.status).ok_or(ReplyError::UnknownStatus(reply.status))?;
     Ok((status, reply.mv.map(|[r, c]| (r, c))))
+}
+
+/// Why an oracle or engine reply could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum ReplyError {
+    /// The reply does not have the expected fields.
+    #[error(transparent)]
+    Shape(#[from] serde_json::Error),
+    /// The status is not one of Python's.
+    #[error("unknown status {0:?}")]
+    UnknownStatus(String),
 }
 
 /// A `settings` reply as `(type, settings)`.
@@ -169,9 +178,8 @@ pub fn parse_status(reply: Map<String, Json>) -> Result<Answer, String> {
 /// # Errors
 ///
 /// The reply is not a settings table.
-pub fn parse_settings(reply: Map<String, Json>) -> Result<(String, Map<String, Json>), String> {
-    let reply: SettingsReply =
-        serde_json::from_value(Json::Object(reply)).map_err(|e| e.to_string())?;
+pub fn parse_settings(reply: Map<String, Json>) -> Result<(String, Map<String, Json>), ReplyError> {
+    let reply: SettingsReply = serde_json::from_value(Json::Object(reply))?;
     Ok((reply.brain_type, reply.settings))
 }
 
@@ -211,12 +219,7 @@ impl Oracle for EngineOracle<'_> {
         let timeout =
             Duration::try_from_secs_f64(time_s * 4.0 + 60.0).unwrap_or(Duration::from_secs(60));
         let reply = self.engine.query(&request, Some(timeout))?;
-        parse_status(reply).map_err(|e| {
-            EngineError(format!(
-                "Engine {} broke the protocol: {e}",
-                self.engine.label()
-            ))
-        })
+        parse_status(reply).map_err(|e| self.engine.protocol_error(&e.to_string()))
     }
 }
 
@@ -254,12 +257,8 @@ impl Retry for EngineSlot {
             return Ok(settings.clone());
         }
         let reply = self.engine.query(&settings_request(), None)?;
-        let settings = parse_settings(reply).map_err(|e| {
-            EngineError(format!(
-                "Engine {} broke the protocol: {e}",
-                self.engine.label()
-            ))
-        })?;
+        let settings =
+            parse_settings(reply).map_err(|e| self.engine.protocol_error(&e.to_string()))?;
         self.settings = Some(settings.clone());
         Ok(settings)
     }
@@ -738,8 +737,10 @@ fn escalate(
     let (brain_type, settings) = slot.settings()?;
     let mut variants = vec![("repeat", Map::new())];
     variants.extend(
-        escalations(&brain_type, &settings)
-            .map_err(|e| EngineError(format!("Cannot escalate {brain_type}: {e}")))?,
+        escalations(&brain_type, &settings).map_err(|e| EngineError::Escalation {
+            brain_type: brain_type.clone(),
+            reason: e.to_string(),
+        })?,
     );
 
     for (name, overrides) in variants {

@@ -211,6 +211,7 @@ dependencies = [
  "gomoku-core",
  "serde",
  "serde_json",
+ "thiserror",
  "toml",
 ]
 

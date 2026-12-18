@@ -223,8 +223,16 @@ the decision's own `SearchState`.
 | `KeyboardPlayer` | cli | Human `Player` reading `H8` | `gomoku_cli.keyboard` |
 
 Errors are typed enums in the library crates (`ConfigError`, `MoveError`,
-`GameError`, `RecordError`, `SettingsError`, `BrainError`); the CLI turns them
-into messages and exit codes.
+`GameError`, `RecordError`, `SettingsError`, `BrainError`) and in the CLI
+(#55): `ParseError`, `OverrideError` and `ResolveError` (player specs),
+`EngineSpecError`, `SourceError` (`rev=` builds), `ValueError` (JSON override
+values), the worker's private `WorkerError` (sent as `{"error": ...}`),
+`EngineError` (engine processes and the match schedule), `ReplyError`,
+`EscalationError`, `OpeningsError` and `PlaybackError`. Their `Display` text
+is Python's message. A command returns `CliError`: `Usage` (exit code 2,
+printed with the usage line), `Failure` (any error boxed through `From`, so
+`?` works on all of them; exit code 1) or `Silent`. clap value parsers keep
+clap's `String` errors.
 
 ## `gomoku play`
 
