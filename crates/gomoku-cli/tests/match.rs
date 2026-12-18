@@ -238,6 +238,34 @@ fn an_engine_that_fails_ends_the_match_and_leaves_no_workers() {
         processes_in(&dir)
     );
 
+    // Engines that time out during games on four threads.
+    let output = gomoku_match(
+        &dir,
+        &[
+            "--a",
+            "minimax,depth=2",
+            "--b",
+            "random",
+            "--games",
+            "8",
+            "--jobs",
+            "4",
+            "--move-timeout",
+            "0",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("did not answer within 0s"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        processes_in(&dir).is_empty(),
+        "workers left: {:?}",
+        processes_in(&dir)
+    );
+
     let output = gomoku_match(
         &dir,
         &["--a", "no_such_brain", "--b", "random", "--jobs", "4"],
