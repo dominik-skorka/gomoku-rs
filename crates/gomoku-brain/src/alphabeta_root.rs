@@ -19,6 +19,7 @@ use gomoku_core::{Board, Move, Stone};
 use crate::alphabeta::DefencePolicy;
 use crate::alphabeta_ordering::scored_moves;
 use crate::candidates::radius;
+use crate::decision_path::DecisionPath;
 use crate::defence::{DefenceLimits, compare_breakers};
 use crate::pns::{PnsLimits, PnsStatus, pns_threat_status};
 use crate::probe::{Verdict, probe_in_order};
@@ -70,6 +71,11 @@ pub struct RootVcfLimits {
 ///    threat-space PNS finds no win, else the first unproven, else the
 ///    best evaluated.
 ///
+/// The move comes with Python's decision path: `instant_win` (step 1),
+/// `vcf_win` (step 2), `vcf_precheck` (the classification ran out of time
+/// without a confirmed breaker), `vcf_block_no_breaker` (no breaker), else
+/// `vcf_breaker`.
+///
 /// `None` when neither side has a VCF: the main search decides.
 ///
 /// # Errors
@@ -84,12 +90,12 @@ pub fn root_vcf(
     policy: DefencePolicy,
     budget: SearchBudget<'_>,
     rank: impl FnOnce(&[Move], SearchBudget<'_>) -> Option<Move>,
-) -> Result<Option<Move>, SearchTimeout> {
+) -> Result<Option<(Move, DecisionPath)>, SearchTimeout> {
     let Some(opponent) = stone.opponent() else {
         return Ok(None);
     };
     if let Some(win) = find_winning_move(board, stone) {
-        return Ok(Some(win));
+        return Ok(Some((win, DecisionPath::InstantWin)));
     }
     let space = ThreatSpace::default();
     // Each VCF has a cache of its own, as Python's `_vcf` without one.
@@ -97,7 +103,7 @@ pub fn root_vcf(
     if let Some(attack) =
         ThreatSearch::new(budget).vcf(&mut own, stone, limits.vcf_depth, &space)?
     {
-        return Ok(Some(attack));
+        return Ok(Some((attack, DecisionPath::VcfWin)));
     }
     let mut theirs = SearchState::from_board(board, opponent);
     let Some(attack) =
@@ -117,10 +123,15 @@ pub fn root_vcf(
     );
     let breakers = match classified {
         Ok(breakers) => breakers,
-        Err(BreakerTimeout { confirmed }) => return Ok(Some(confirmed.unwrap_or_else(block))),
+        Err(BreakerTimeout {
+            confirmed: Some(breaker),
+        }) => return Ok(Some((breaker, DecisionPath::VcfBreaker))),
+        Err(BreakerTimeout { confirmed: None }) => {
+            return Ok(Some((block(), DecisionPath::VcfPrecheck)));
+        }
     };
     let Some(&first) = breakers.all.first() else {
-        return Ok(Some(block()));
+        return Ok(Some((block(), DecisionPath::VcfBlockNoBreaker)));
     };
     let effective = if breakers.durable.is_empty() {
         &breakers.all
@@ -139,22 +150,26 @@ pub fn root_vcf(
                 .unwrap_or(preferred)
         };
         let chosen = compare_breakers(&mut own, stone, &breakers, stage, policy, &defence, rank);
-        return Ok(Some(chosen.unwrap_or(preferred)));
+        return Ok(Some((
+            chosen.unwrap_or(preferred),
+            DecisionPath::VcfBreaker,
+        )));
     }
 
+    let breaker = |mv| Ok(Some((mv, DecisionPath::VcfBreaker)));
     if effective.len() == 1 {
-        return Ok(Some(preferred));
+        return breaker(preferred);
     }
     let Ok(scored) = scored_moves(&mut own, effective, stone, budget) else {
-        return Ok(Some(preferred));
+        return breaker(preferred);
     };
     let moves: Vec<Move> = scored.iter().map(|&(_, mv)| mv).collect();
     if limits.breaker_nodes > 0
         && let Some(probed) = probe_breakers(&mut own, stone, &moves, limits, budget)
     {
-        return Ok(Some(probed));
+        return breaker(probed);
     }
-    Ok(Some(moves.first().copied().unwrap_or(preferred)))
+    breaker(moves.first().copied().unwrap_or(preferred))
 }
 
 /// The breaker after which the opponent's threat-space PNS finds no win,
@@ -257,7 +272,7 @@ mod tests {
         breaker_time_s: 2.0,
     };
 
-    fn root(b: &Board, stone: Stone) -> Option<Move> {
+    fn root(b: &Board, stone: Stone) -> Option<(Move, DecisionPath)> {
         root_vcf(
             b,
             stone,
@@ -286,10 +301,12 @@ mod tests {
         let mut stones: Vec<(u8, u8, Stone)> = (3..7).map(|c| (4, c, Stone::Black)).collect();
         stones.extend((3..6).map(|c| (9, c, Stone::White)));
         let both = board(&stones);
-        let win = root(&both, Stone::Black).expect("a win");
+        let (win, path) = root(&both, Stone::Black).expect("a win");
         assert!(win == Move::new(4, 2) || win == Move::new(4, 7), "{win:?}");
+        assert_eq!(path, DecisionPath::InstantWin);
         // White must stop the open four: it cannot be broken, so White blocks.
-        let block = root(&both, Stone::White).expect("a block");
+        let (block, path) = root(&both, Stone::White).expect("a block");
+        assert_eq!(path, DecisionPath::VcfBlockNoBreaker);
         assert!(
             block == Move::new(4, 2) || block == Move::new(4, 7),
             "{block:?}"

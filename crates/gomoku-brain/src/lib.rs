@@ -15,7 +15,10 @@
 //! - [`AlphaBetaBrain`] (`alphabeta`): the search core of Python's
 //!   alpha-beta brain (book, iterative deepening, TT, null move, LMR,
 //!   futility, extensions, quiescence) with [`AlphaBetaSettings`],
-//! - [`SearchOutcome`]: move, score and node count of one search,
+//! - [`SearchOutcome`]: move, score, node count and decision path of one
+//!   search,
+//! - [`DecisionPath`], [`Decide`]: which stage chose a move (Python's
+//!   `decision_path`), reported by `alphabeta` and `threat`,
 //! - [`SearchState`], [`zobrist`]: the make/unmake search board with its
 //!   Zobrist hash, and the transposition table (for `alphabeta`, ADR 0006),
 //! - [`alphabeta_ordering`], [`line_patterns`], [`priors`], [`opening`]: the
@@ -44,6 +47,7 @@ pub mod alphabeta_ordering;
 pub mod alphabeta_quiescence;
 pub mod alphabeta_root;
 pub mod candidates;
+pub mod decision_path;
 pub mod defence;
 mod error;
 pub mod evaluate;
@@ -71,6 +75,7 @@ pub use alphabeta::{
     AlphaBetaBrain, AlphaBetaSettings, DefencePolicy, MIDGAME_RADIUS, emergency_move,
 };
 pub use alphabeta_basic::AlphaBetaBasicBrain;
+pub use decision_path::{Choice, Decide, DecisionPath};
 pub use error::BrainError;
 pub use minimax::MinimaxBrain;
 pub use negamax::NegamaxBrain;

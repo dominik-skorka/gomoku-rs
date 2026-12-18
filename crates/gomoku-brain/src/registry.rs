@@ -8,12 +8,12 @@
 //! known, so that their aliases give a clear error and never stop the
 //! file from loading.
 
-use gomoku_core::Player;
 use gomoku_core::settings::{lax_bool, lax_f64, lax_usize};
 use toml::{Table, Value};
 
 use crate::alphabeta::{AlphaBetaBrain, AlphaBetaSettings, DefencePolicy};
 use crate::alphabeta_basic::AlphaBetaBasicBrain;
+use crate::decision_path::Decide;
 use crate::error::BrainError;
 use crate::minimax::MinimaxBrain;
 use crate::negamax::NegamaxBrain;
@@ -75,7 +75,7 @@ impl BrainSpec {
     /// The brain. `seed` fixes the choices of a `random` brain; the
     /// searches are deterministic and ignore it.
     #[must_use]
-    pub fn build(&self, seed: Option<u64>) -> Box<dyn Player> {
+    pub fn build(&self, seed: Option<u64>) -> Box<dyn Decide> {
         match *self {
             Self::AlphaBeta(settings) => Box::new(AlphaBetaBrain::new(settings)),
             Self::AlphaBetaBasic(settings) => Box::new(AlphaBetaBasicBrain::new(settings)),
@@ -108,7 +108,7 @@ pub fn resolve_brain(
     name: &str,
     brains: &Table,
     seed: Option<u64>,
-) -> Result<Box<dyn Player>, BrainError> {
+) -> Result<Box<dyn Decide>, BrainError> {
     Ok(resolve_spec(name, brains)?.build(seed))
 }
 

@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Lines, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use gomoku_brain::resolve_spec;
+use gomoku_brain::{DecisionPath, resolve_spec};
 use gomoku_core::{Board, Move, Stone};
 use serde_json::{Value, json};
 use toml::Table;
@@ -95,8 +95,12 @@ fn a_worker_answers_move_settings_and_status() {
     assert!(reply["ms"].as_f64().is_some_and(|ms| ms >= 0.0), "{reply}");
     assert!(reply.get("path").is_none(), "{reply}");
 
+    // The opening book answers the first move; a later move is searched.
     let reply = worker.ask(&json!({"moves": [[7, 7]], "diagnostics": true}));
-    assert_eq!(reply["path"], Value::Null, "{reply}");
+    assert_eq!(reply["path"], "opening_book", "{reply}");
+    let reply =
+        worker.ask(&json!({"moves": [[7, 7], [0, 0], [7, 8], [0, 14]], "diagnostics": true}));
+    assert_eq!(reply["path"], "alphabeta", "{reply}");
 
     let reply = worker.ask(&json!({"op": "settings"}));
     assert_eq!(reply["type"], "alphabeta");
@@ -221,6 +225,7 @@ fn a_worker_plays_the_brain_s_own_moves() {
             .parse()
             .unwrap();
         let mut brain = resolve_spec(name, &alias).unwrap().build(None);
+        let mut paths = Vec::new();
         for moves in positions() {
             let mut board = Board::new(15).unwrap();
             let mut stone = Stone::Black;
@@ -228,15 +233,25 @@ fn a_worker_plays_the_brain_s_own_moves() {
                 board = board.place_stone(mv, stone).unwrap();
                 stone = stone.opponent().unwrap();
             }
-            let expected = brain.get_move(&board, stone);
+            let expected = brain.decide(&board, stone);
             let request: Vec<[u8; 2]> = moves.iter().map(|m| [m.row, m.col]).collect();
             let reply = worker.ask(&json!({ "moves": request }));
-            assert_eq!(
-                reply["move"],
-                json!([expected.row, expected.col]),
-                "{name} after {request:?}"
-            );
+            let mv = json!([expected.mv.row, expected.mv.col]);
+            assert_eq!(reply["move"], mv, "{name} after {request:?}");
+            assert!(reply.get("path").is_none(), "{reply}");
+            let reply = worker.ask(&json!({ "moves": request, "diagnostics": true }));
+            assert_eq!(reply["move"], mv, "{name} after {request:?}");
+            let path = expected.path.map(DecisionPath::as_str);
+            assert_eq!(reply["path"], json!(path), "{name} after {request:?}");
+            paths.push(path);
         }
+        // Only `alphabeta` and `threat` report paths.
+        let reported = paths.iter().any(Option::is_some);
+        assert_eq!(
+            reported,
+            matches!(name, "alphabeta" | "threat"),
+            "{name}: {paths:?}"
+        );
         worker.finish();
     }
 }

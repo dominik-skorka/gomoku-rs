@@ -13,9 +13,9 @@ use std::time::Instant;
 use gomoku_brain::pns::{PnsLimits, PnsStatus, pns_threat_status};
 use gomoku_brain::search_budget::{SearchBudget, monotonic_clock};
 use gomoku_brain::threat_space::ThreatSpace;
-use gomoku_brain::{BrainSpec, SearchState};
+use gomoku_brain::{BrainSpec, Choice, Decide, SearchState};
 use gomoku_core::settings::Settings;
-use gomoku_core::{Board, Move, Player, Stone};
+use gomoku_core::{Board, Move, Stone};
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
 use toml::Value;
@@ -46,7 +46,7 @@ struct Worker {
     settings: Settings,
     base_overrides: Vec<(String, Value)>,
     base: BrainSpec,
-    brains: HashMap<String, Box<dyn Player>>,
+    brains: HashMap<String, Box<dyn Decide>>,
 }
 
 /// Run the worker on stdin and stdout until an empty line or the end of
@@ -202,12 +202,14 @@ impl Worker {
             .get_mut(&key)
             .expect("the brain for this key was inserted above");
         let started = Instant::now();
-        let mv = brain.get_move(&board, stone);
+        let Choice { mv, path } = brain.decide(&board, stone);
         let ms = started.elapsed().as_secs_f64() * 1000.0;
         json(&ThinkReply {
             mv: [mv.row, mv.col],
             ms,
-            path: request.diagnostics.then_some(None),
+            path: request
+                .diagnostics
+                .then(|| path.map(|path| path.as_str().to_owned())),
         })
     }
 

@@ -5,6 +5,7 @@
 
 use gomoku_core::{Board, Move, Player, Stone};
 
+use crate::decision_path::Decide;
 use crate::error::BrainError;
 use crate::search::{SearchOutcome, SearchSettings, WIN, check_depth, check_side, play};
 use crate::strategies::{Evaluator, MoveGenerator, PatternEvaluator, RadiusGenerator};
@@ -94,6 +95,7 @@ impl<E: Evaluator, G: MoveGenerator> NegamaxBrain<E, G> {
             best_move,
             score,
             nodes,
+            path: None,
         })
     }
 
@@ -148,3 +150,6 @@ impl<E: Evaluator, G: MoveGenerator> Player for NegamaxBrain<E, G> {
         }
     }
 }
+
+/// No decision paths: [`Decide::decide`] reports `None`.
+impl<E: Evaluator, G: MoveGenerator> Decide for NegamaxBrain<E, G> {}
