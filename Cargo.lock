@@ -209,6 +209,7 @@ dependencies = [
  "crossterm",
  "gomoku-brain",
  "gomoku-core",
+ "serde",
  "serde_json",
  "toml",
 ]

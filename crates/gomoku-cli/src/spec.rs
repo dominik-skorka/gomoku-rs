@@ -211,7 +211,7 @@ pub fn py_repr(text: &str) -> String {
 }
 
 /// Split `text` on commas outside brackets and quotes; parts are trimmed.
-fn split_parts(text: &str) -> Vec<String> {
+pub(crate) fn split_parts(text: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut depth: i32 = 0;
     let mut quote: Option<char> = None;
@@ -300,7 +300,7 @@ fn table_conflict(key: &str, name: &str) -> String {
     )
 }
 
-fn parse_overrides(parts: &[String]) -> Result<Vec<(String, Value)>, String> {
+pub(crate) fn parse_overrides(parts: &[String]) -> Result<Vec<(String, Value)>, String> {
     let mut overrides = Vec::new();
     for part in parts {
         let (key, value) = match part.split_once('=') {
