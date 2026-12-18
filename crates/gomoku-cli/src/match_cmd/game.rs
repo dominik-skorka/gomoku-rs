@@ -2,7 +2,7 @@
 
 use gomoku_core::{Board, Move, Stone, check_winner};
 
-use crate::engine::client::{Engine, EngineError};
+use crate::engine::client::{Engine, EngineError, Thought};
 use crate::pyfmt::PyJson;
 
 /// Five in a row wins, whatever the brains are set to (Python's
@@ -47,7 +47,8 @@ pub struct GameRecord {
     pub a_ms: Vec<f64>,
     /// Engine B's think time per move, in milliseconds.
     pub b_ms: Vec<f64>,
-    /// Decision path of every engine move (diagnostics only; empty here).
+    /// Decision path of every engine move, with diagnostics (`review`);
+    /// empty without (`match`).
     pub paths: Vec<Option<String>>,
 }
 
@@ -94,17 +95,17 @@ impl GameRecord {
 /// (Python's duck-typed `Engine.ask`).
 pub trait MoveSource {
     /// The move for the position after `moves` (Black first) and the think
-    /// time in milliseconds.
+    /// time; with `diagnostics`, also the decision path.
     ///
     /// # Errors
     ///
     /// The source failed (an engine died, timed out or broke the protocol).
-    fn think(&mut self, moves: &[Move]) -> Result<(Move, f64), EngineError>;
+    fn think(&mut self, moves: &[Move], diagnostics: bool) -> Result<Thought, EngineError>;
 }
 
 impl MoveSource for Engine {
-    fn think(&mut self, moves: &[Move]) -> Result<(Move, f64), EngineError> {
-        Engine::think(self, moves)
+    fn think(&mut self, moves: &[Move], diagnostics: bool) -> Result<Thought, EngineError> {
+        Engine::think(self, moves, diagnostics)
     }
 }
 
@@ -119,7 +120,8 @@ pub struct GameRules {
 
 /// Play one game from `opening` (Python's `play_game`): an illegal move
 /// loses on the spot, five in a row wins, and the game is drawn at
-/// `max_moves` or on a full board.
+/// `max_moves` or on a full board. With `diagnostics`, each engine move's
+/// decision path is kept in [`GameRecord::paths`].
 ///
 /// # Errors
 ///
@@ -131,6 +133,7 @@ pub fn play_game(
     index: usize,
     a_is_black: bool,
     rules: GameRules,
+    diagnostics: bool,
 ) -> Result<GameRecord, EngineError> {
     let invalid = |e: &dyn std::fmt::Display| EngineError(format!("Invalid opening {index}: {e}"));
     let mut board = Board::new(rules.size).map_err(|e| invalid(&e))?;
@@ -155,11 +158,18 @@ pub fn play_game(
     let cells = rules.size * rules.size;
     while moves.len() < rules.max_moves.min(cells) {
         let a_to_move = (stone == Stone::Black) == a_is_black;
-        let (mv, think_ms) = if a_to_move {
-            engine_a.think(&moves)?
+        let Thought {
+            mv,
+            ms: think_ms,
+            path,
+        } = if a_to_move {
+            engine_a.think(&moves, diagnostics)?
         } else {
-            engine_b.think(&moves)?
+            engine_b.think(&moves, diagnostics)?
         };
+        if diagnostics {
+            record.paths.push(path);
+        }
         if a_to_move {
             record.a_ms.push(think_ms);
         } else {
@@ -207,18 +217,23 @@ fn pairs(moves: &[Move]) -> Vec<(u8, u8)> {
 pub(crate) mod tests {
     use super::*;
 
-    /// Plays the given moves in order, with a think time of its index.
+    /// Plays the given moves in order, with a think time of its index;
+    /// with diagnostics, the path is `p<index>`.
     pub(crate) struct Script(pub Vec<(u8, u8)>, pub usize);
 
     impl MoveSource for Script {
-        fn think(&mut self, _moves: &[Move]) -> Result<(Move, f64), EngineError> {
+        fn think(&mut self, _moves: &[Move], diagnostics: bool) -> Result<Thought, EngineError> {
             let (r, c) = *self
                 .0
                 .get(self.1)
                 .ok_or_else(|| EngineError("script ended".to_owned()))?;
             self.1 += 1;
             #[allow(clippy::cast_precision_loss, reason = "small test index")]
-            Ok((Move::new(r, c), self.1 as f64))
+            Ok(Thought {
+                mv: Move::new(r, c),
+                ms: self.1 as f64,
+                path: diagnostics.then(|| format!("p{}", self.1)),
+            })
         }
     }
 
@@ -232,20 +247,41 @@ pub(crate) mod tests {
         // A is White: opening is one black stone, then White (A) moves first.
         let mut a = Script((0..5).map(|c| (0, c)).collect(), 0);
         let mut b = Script((0..5).map(|c| (14, c + 2)).collect(), 0);
-        let record = play_game(&mut a, &mut b, &[Move::new(7, 7)], 3, false, RULES).unwrap();
+        let record = play_game(&mut a, &mut b, &[Move::new(7, 7)], 3, false, RULES, false).unwrap();
         assert_eq!(record.winner, Some(Side::A));
         assert_eq!(record.reason, "five in a row");
         assert_eq!(record.moves.len(), 1 + 5 + 4);
         assert_eq!(record.a_ms, vec![1.0, 2.0, 3.0, 4.0, 5.0]);
         assert_eq!(record.b_ms.len(), 4);
         assert_eq!(record.opening, 3);
+        assert!(record.paths.is_empty(), "no paths without diagnostics");
+    }
+
+    #[test]
+    fn diagnostics_keep_every_engine_move_s_path() {
+        let mut a = Script((0..5).map(|c| (0, c)).collect(), 0);
+        let mut b = Script(vec![(14, 2), (14, 3), (14, 4), (14, 6)], 0);
+        let record = play_game(&mut a, &mut b, &[], 0, true, RULES, true).unwrap();
+        assert_eq!(record.winner, Some(Side::A));
+        // One path per engine move, in move order (A and B alternate).
+        let paths: Vec<_> = record.paths.iter().map(|p| p.as_deref().unwrap()).collect();
+        assert_eq!(
+            paths,
+            ["p1", "p1", "p2", "p2", "p3", "p3", "p4", "p4", "p5"]
+        );
+
+        // The path of an illegal move is kept too, as in Python.
+        let mut a = Script(vec![(7, 7)], 0);
+        let mut b = Script(vec![], 0);
+        let record = play_game(&mut a, &mut b, &[Move::new(7, 7)], 0, false, RULES, true).unwrap();
+        assert_eq!(record.paths, vec![Some("p1".to_owned())]);
     }
 
     #[test]
     fn an_illegal_move_loses_and_is_not_recorded() {
         let mut a = Script(vec![(7, 7)], 0); // occupied by the opening
         let mut b = Script(vec![], 0);
-        let record = play_game(&mut a, &mut b, &[Move::new(7, 7)], 0, false, RULES).unwrap();
+        let record = play_game(&mut a, &mut b, &[Move::new(7, 7)], 0, false, RULES, false).unwrap();
         assert_eq!(record.winner, Some(Side::B));
         assert_eq!(record.reason, "illegal move H8");
         assert_eq!(record.moves, vec![(7, 7)]);
@@ -253,7 +289,7 @@ pub(crate) mod tests {
 
         let mut a = Script(vec![(0, 0)], 0);
         let mut b = Script(vec![(20, 1)], 0); // off the board
-        let record = play_game(&mut a, &mut b, &[], 0, true, RULES).unwrap();
+        let record = play_game(&mut a, &mut b, &[], 0, true, RULES, false).unwrap();
         assert_eq!(record.winner, Some(Side::A));
         assert_eq!(record.reason, "illegal move B21");
     }
@@ -273,7 +309,7 @@ pub(crate) mod tests {
             spread.iter().enumerate().partition(|(i, _)| i % 2 == 0);
         let mut a = Script(odd.into_iter().map(|(_, m)| *m).collect(), 0);
         let mut b = Script(even.into_iter().map(|(_, m)| *m).collect(), 0);
-        let record = play_game(&mut a, &mut b, &[], 0, true, limited).unwrap();
+        let record = play_game(&mut a, &mut b, &[], 0, true, limited, false).unwrap();
         assert_eq!(
             (record.winner, record.reason.as_str()),
             (None, "move limit")
@@ -291,7 +327,7 @@ pub(crate) mod tests {
         };
         let mut a = Script(order.iter().copied().step_by(2).collect(), 0);
         let mut b = Script(order.iter().copied().skip(1).step_by(2).collect(), 0);
-        let record = play_game(&mut a, &mut b, &[], 0, true, small).unwrap();
+        let record = play_game(&mut a, &mut b, &[], 0, true, small, false).unwrap();
         assert_eq!(
             (record.winner, record.reason.as_str()),
             (None, "board full")
@@ -303,7 +339,7 @@ pub(crate) mod tests {
     fn an_engine_error_ends_the_game() {
         let mut a = Script(vec![], 0);
         let mut b = Script(vec![], 0);
-        let err = play_game(&mut a, &mut b, &[], 0, true, RULES).unwrap_err();
+        let err = play_game(&mut a, &mut b, &[], 0, true, RULES, false).unwrap_err();
         assert_eq!(err.0, "script ended");
     }
 }

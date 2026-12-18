@@ -317,7 +317,7 @@ mod tests {
             Duration::from_secs(60),
         )
         .unwrap();
-        assert!(engine.think(&[]).is_ok());
+        assert!(engine.think(&[], false).is_ok());
         engine.close();
         let _ = fs::remove_dir_all(&root);
     }
