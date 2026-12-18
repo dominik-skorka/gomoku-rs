@@ -149,7 +149,6 @@ impl Engine {
         Ok(engine)
     }
 
-    #[allow(dead_code, reason = "used by gomoku review (#47)")]
     /// The engine's label ([`EngineSpec::label`]).
     #[must_use]
     pub fn label(&self) -> &str {
@@ -223,8 +222,8 @@ impl Engine {
         Ok(reply)
     }
 
-    #[allow(dead_code, reason = "used by gomoku review (#47)")]
     /// Whether the worker process is still running.
+    #[cfg(test)]
     pub fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }

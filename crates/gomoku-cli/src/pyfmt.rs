@@ -138,6 +138,46 @@ impl From<&str> for PyJson {
     }
 }
 
+impl From<&serde_json::Value> for PyJson {
+    /// A parsed JSON value as Python's `json.loads` gives it: whole numbers
+    /// without a fraction or exponent are `int`, the rest `float`.
+    fn from(value: &serde_json::Value) -> Self {
+        use serde_json::Value as Json;
+        match value {
+            Json::Null => Self::Null,
+            Json::Bool(b) => Self::Bool(*b),
+            Json::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
+                (Some(i), _, _) => Self::Int(i),
+                (None, Some(u), _) => Self::Int(i64::try_from(u).unwrap_or(i64::MAX)),
+                (None, None, f) => Self::Float(f.unwrap_or(f64::NAN)),
+            },
+            Json::String(s) => Self::Str(s.clone()),
+            Json::Array(items) => Self::List(items.iter().map(Self::from).collect()),
+            Json::Object(map) => Self::Dict(
+                map.iter()
+                    .map(|(k, v)| (k.clone(), Self::from(v)))
+                    .collect(),
+            ),
+        }
+    }
+}
+
+/// Python's `str(value)` of a parsed JSON scalar (`True`, `None`, `8.0`,
+/// text without quotes); lists and tables as JSON text.
+#[must_use]
+pub fn py_str(value: &serde_json::Value) -> String {
+    use serde_json::Value as Json;
+    match value {
+        Json::Null => "None".to_owned(),
+        Json::Bool(true) => "True".to_owned(),
+        Json::Bool(false) => "False".to_owned(),
+        Json::Number(n) if n.is_f64() => py_float(n.as_f64().unwrap_or(f64::NAN)),
+        Json::Number(n) => n.to_string(),
+        Json::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
 fn newline(out: &mut String, indent: usize, level: usize) {
     out.push('\n');
     out.extend(std::iter::repeat_n(' ', indent * level));
