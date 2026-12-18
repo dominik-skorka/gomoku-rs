@@ -8,8 +8,8 @@
 //! Python keeps one mutable slot per move, shared by nested searches (the
 //! `threat` brain's fallback `alphabeta` writes into it), and writes it
 //! two ways: `path = X` and `path = path or X`. The crate keeps that slot
-//! as [`PathSlot`] and threads it through the stages that write it, so an
-//! earlier value survives where Python keeps it.
+//! as the crate-internal `PathSlot` and threads it through the stages that
+//! write it, so an earlier value survives where Python keeps it.
 
 use std::fmt;
 use std::str::FromStr;
