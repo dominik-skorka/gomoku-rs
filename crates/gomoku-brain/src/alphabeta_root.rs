@@ -64,10 +64,11 @@ pub struct RootVcfLimits {
 ///    [`compare_breakers`] on a stage of `breaker_time_s`, ranking with
 ///    `rank` (the brain's `search_defence`; `None` stands for the first
 ///    of the moves it was given). Otherwise one breaker (durable ones
-///    preferred), or the breakers by evaluation ([`scored_moves`]; the first breaker if the
-///    scoring runs out of time), probed when `breaker_nodes > 0`: the
-///    first after which the opponent's threat-space PNS finds no win, else
-///    the first unproven, else the best evaluated.
+///    preferred), or the breakers by evaluation ([`scored_moves`]; the
+///    first breaker if the scoring runs out of time), probed when
+///    `breaker_nodes > 0`: the first after which the opponent's
+///    threat-space PNS finds no win, else the first unproven, else the
+///    best evaluated.
 ///
 /// `None` when neither side has a VCF: the main search decides.
 ///
