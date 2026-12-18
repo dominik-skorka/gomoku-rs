@@ -4,6 +4,7 @@
 //! `gomoku play` and `gomoku playback`.
 
 mod display;
+mod engine;
 mod keyboard;
 mod play;
 mod playback;
@@ -51,6 +52,26 @@ enum Command {
     /// In a terminal: → next, ← previous, q quit. When stdin is not a
     /// terminal, lines n (next), p (previous) and q (quit); end of input quits.
     Playback(PlaybackArgs),
+    /// Run one brain as a worker for match and review (JSON lines on
+    /// stdin and stdout).
+    #[command(hide = true)]
+    Engine(EngineArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct EngineArgs {
+    /// Brain type or alias.
+    #[arg(long, value_name = "NAME")]
+    brain: String,
+    /// Board size (N x N).
+    #[arg(long, value_name = "N", default_value_t = 15)]
+    size: usize,
+    /// Path to gomoku.toml config file.
+    #[arg(long, value_name = "PATH")]
+    config: Option<PathBuf>,
+    /// Brain settings to change, as a JSON object.
+    #[arg(long, value_name = "JSON")]
+    overrides: Option<String>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -147,6 +168,17 @@ fn main() -> ExitCode {
                 .map_err(|e| CliError::Failure(e.to_string()))
                 .and_then(|record| playback::run(&record, args.from_move));
             ("playback", result)
+        }
+        Command::Engine(args) => {
+            let options = engine::worker::WorkerOptions {
+                brain: args.brain,
+                size: args.size,
+                config: args.config,
+                overrides: args.overrides,
+            };
+            let result =
+                engine::worker::run(&options).map_err(|e| CliError::Failure(e.to_string()));
+            ("engine", result)
         }
     };
     match result {

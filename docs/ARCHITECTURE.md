@@ -21,7 +21,7 @@ flowchart TD
 |---|---|---|
 | `crates/gomoku-core` | `Board`, rules and win detection, `Game` loop, `Settings` from `gomoku.toml`, `GameRecorder` and recordings | `packages/gomoku` |
 | `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only), `alphabeta` (search core, #18), `threat` (#32); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
-| `crates/gomoku-cli` | `gomoku play`, `gomoku playback` | `packages/gomoku-cli` |
+| `crates/gomoku-cli` | `gomoku play`, `gomoku playback`; the engine worker for `match` and `review` (`gomoku engine`, #44) | `packages/gomoku-cli` |
 
 ## Interfaces
 
@@ -268,6 +268,35 @@ board up to it, and prints the board, the move line and, at the end, the
 result. Keys come from a `KeySource`: `TerminalKeys` (crossterm, raw mode
 only while waiting for a key) when stdin is a terminal, `LineKeys` (`n`,
 `p`, `q`) otherwise ([ADR 0004](adr/0004-cli-libraries.md)).
+
+## Engine workers (`match`, `review`)
+
+`gomoku match` and `gomoku review` (#45, #47) let two *engines* play each
+other. An engine is `brain=NAME[,rev=REV][,config=PATH][,KEY=VALUE...]`
+(`engine::spec::EngineSpec`; `KEY=VALUE` parts follow the `play` rules).
+Each engine is a process of its own, the hidden `gomoku engine --brain NAME
+--size N [--config PATH] [--overrides JSON]` subcommand, which speaks
+Python's `match_worker.py` protocol: one JSON object per line, `ready` at
+start-up, then a move per request (`{"moves": [...]}`), `{"op": "settings"}`
+or `{"op": "status"}` (a PNS threat search for the review oracle), and
+`{"error": ...}` for a bad request without stopping (`engine::protocol`,
+`engine::worker`). Settings and request overrides go through the same
+`spec::resolve` as `play`.
+
+`engine::client::Engine` starts a worker, waits for `ready` and sends
+requests; a reader thread forwards stdout lines over a channel, so each
+request has a timeout (`recv_timeout`), after which the process is killed.
+Dropping an `Engine` kills and reaps it.
+
+Without `rev=` the worker is the running binary. With `rev=`,
+`engine::source` resolves the commit, exports `Cargo.toml`, `Cargo.lock`,
+`rust-toolchain.toml` and `crates/` with `git archive` into
+`<temp>/gomoku-match/<sha>/src` and builds it with `cargo build --release`
+into a target directory shared by all revisions (about 20 s cold, 5 s for a
+further revision); the binary is kept as `<temp>/gomoku-match/<sha>/gomoku`
+behind a `.complete` marker and a per-commit lock file. Only revisions that
+have `gomoku engine` (#44 onwards) can be engines. Delete
+`<temp>/gomoku-match` to clear the cache.
 
 ## Parity
 

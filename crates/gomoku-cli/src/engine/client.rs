@@ -1,0 +1,382 @@
+//! A brain running in a worker process (Python's `Engine`).
+
+use std::fmt;
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::thread;
+use std::time::Duration;
+
+use gomoku_core::Move;
+use serde_json::{Map, Value as Json};
+
+use super::protocol::{Request, ThinkReply, overrides_to_json};
+use super::spec::EngineSpec;
+
+/// How long a worker may take to start (Python's 600 s).
+pub const START_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// An engine process died, timed out, or broke the protocol (Python's
+/// `EngineError`). The message names the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineError(pub String);
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+/// A brain in a worker process; dropping it kills the process.
+pub struct Engine {
+    label: String,
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: Receiver<std::io::Result<String>>,
+    timeout: Duration,
+}
+
+impl fmt::Debug for Engine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Engine")
+            .field("label", &self.label)
+            .field("pid", &self.child.id())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Engine {
+    /// Start `program engine` for `spec` on a `size` board and wait for it
+    /// to be ready; each later request may take up to `move_timeout`.
+    ///
+    /// # Errors
+    ///
+    /// The process could not start, did not answer within
+    /// [`START_TIMEOUT`], or reported an error (unknown brain or setting).
+    pub fn start(
+        spec: &EngineSpec,
+        program: &Path,
+        size: usize,
+        move_timeout: Duration,
+    ) -> Result<Self, EngineError> {
+        Self::start_with(spec, program, size, move_timeout, START_TIMEOUT)
+    }
+
+    /// [`Engine::start`] with a start-up timeout of its own.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::start`].
+    pub fn start_with(
+        spec: &EngineSpec,
+        program: &Path,
+        size: usize,
+        move_timeout: Duration,
+        start_timeout: Duration,
+    ) -> Result<Self, EngineError> {
+        let label = spec.label();
+        let mut command = Command::new(program);
+        command
+            .arg("engine")
+            .args(["--brain", &spec.brain, "--size", &size.to_string()]);
+        if let Some(config) = &spec.config {
+            let config = config.canonicalize().unwrap_or_else(|_| config.clone());
+            command.arg("--config").arg(config);
+        }
+        if !spec.overrides.is_empty() {
+            let overrides = Json::Object(overrides_to_json(&spec.overrides));
+            command.args(["--overrides", &overrides.to_string()]);
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| EngineError(format!("Engine {label} could not start: {e}")))?;
+        let stdin = child.stdin.take();
+        let stdout = child
+            .stdout
+            .take()
+            .expect("stdout is piped, so the child has one");
+        let (sender, lines) = channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut engine = Self {
+            label,
+            child,
+            stdin,
+            lines,
+            timeout: move_timeout,
+        };
+        let ready = engine.read(start_timeout)?;
+        if let Some(error) = ready.get("error") {
+            engine.close();
+            return Err(EngineError(format!(
+                "Engine {}: {}",
+                engine.label,
+                text(error)
+            )));
+        }
+        Ok(engine)
+    }
+
+    /// The engine's label ([`EngineSpec::label`]).
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// The move for the position after `moves` (Black first) and the think
+    /// time in milliseconds.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::query`], or a reply without a valid move.
+    pub fn think(&mut self, moves: &[Move]) -> Result<(Move, f64), EngineError> {
+        let request = Request {
+            moves: Some(
+                moves
+                    .iter()
+                    .map(|m| [i64::from(m.row), i64::from(m.col)])
+                    .collect(),
+            ),
+            ..Request::default()
+        };
+        let reply = self.query(&request, None)?;
+        let reply: ThinkReply = serde_json::from_value(Json::Object(reply))
+            .map_err(|e| self.protocol_error(&e.to_string()))?;
+        Ok((Move::new(reply.mv[0], reply.mv[1]), reply.ms))
+    }
+
+    /// Send one request and return the reply, waiting up to `timeout` (the
+    /// move timeout when `None`).
+    ///
+    /// # Errors
+    ///
+    /// The worker is not accepting input, did not answer in time (it is
+    /// then killed), exited, sent something that is not a JSON object, or
+    /// answered `{"error": ...}`.
+    pub fn query(
+        &mut self,
+        request: &Request,
+        timeout: Option<Duration>,
+    ) -> Result<Map<String, Json>, EngineError> {
+        let line =
+            serde_json::to_string(request).map_err(|e| self.protocol_error(&e.to_string()))?;
+        let sent = match self.stdin.as_mut() {
+            Some(stdin) => writeln!(stdin, "{line}").and_then(|()| stdin.flush()),
+            None => Err(std::io::ErrorKind::BrokenPipe.into()),
+        };
+        if sent.is_err() {
+            return Err(EngineError(format!(
+                "Engine {} is not accepting input",
+                self.label
+            )));
+        }
+        let reply = self.read(timeout.unwrap_or(self.timeout))?;
+        if let Some(error) = reply.get("error") {
+            return Err(EngineError(format!(
+                "Engine {}: {}",
+                self.label,
+                text(error)
+            )));
+        }
+        Ok(reply)
+    }
+
+    /// Whether the worker process is still running.
+    pub fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Kill the worker (if it still runs) and reap it.
+    pub fn close(&mut self) {
+        self.stdin = None;
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+
+    fn read(&mut self, timeout: Duration) -> Result<Map<String, Json>, EngineError> {
+        match self.lines.recv_timeout(timeout) {
+            Ok(Ok(line)) => match serde_json::from_str(&line) {
+                Ok(Json::Object(map)) => Ok(map),
+                _ => Err(self.protocol_error(&format!("unexpected line {line:?}"))),
+            },
+            Ok(Err(e)) => Err(EngineError(format!(
+                "Engine {} could not be read: {e}",
+                self.label
+            ))),
+            Err(RecvTimeoutError::Timeout) => {
+                self.close();
+                Err(EngineError(format!(
+                    "Engine {} did not answer within {:.0}s",
+                    self.label,
+                    timeout.as_secs_f64()
+                )))
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                let code = self
+                    .child
+                    .wait()
+                    .ok()
+                    .and_then(|status| status.code())
+                    .map_or_else(|| "None".to_owned(), |c| c.to_string());
+                Err(EngineError(format!(
+                    "Engine {} exited (code {code})",
+                    self.label
+                )))
+            }
+        }
+    }
+
+    fn protocol_error(&self, detail: &str) -> EngineError {
+        EngineError(format!(
+            "Engine {} broke the protocol: {detail}",
+            self.label
+        ))
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// A JSON error value as text (a string without quotes).
+fn text(value: &Json) -> String {
+    match value {
+        Json::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::time::Instant;
+
+    use super::*;
+
+    /// The `gomoku` binary of this build (`target/<profile>/gomoku`), which
+    /// `cargo test` builds for the integration tests; unit tests of a
+    /// binary get no `CARGO_BIN_EXE_gomoku`.
+    fn program() -> PathBuf {
+        let name = format!("gomoku{}", std::env::consts::EXE_SUFFIX);
+        let exe = std::env::current_exe().expect("the test binary has a path");
+        exe.ancestors()
+            .map(|dir| dir.join(&name))
+            .find(|path| path.is_file() && path.with_file_name("build").is_dir())
+            .expect("cargo test builds target/<profile>/gomoku for the integration tests")
+    }
+
+    fn spec(text: &str) -> EngineSpec {
+        EngineSpec::parse(text).unwrap()
+    }
+
+    #[test]
+    fn an_engine_plays_and_answers_queries() {
+        let mut engine = Engine::start(
+            &spec("minimax,depth=1"),
+            &program(),
+            15,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        assert_eq!(engine.label(), "minimax(depth=1)");
+        let (mv, ms) = engine.think(&[Move::new(7, 7)]).unwrap();
+        assert!(mv.row < 15 && mv.col < 15 && ms >= 0.0);
+        let settings = engine
+            .query(
+                &Request {
+                    op: Some("settings".into()),
+                    ..Request::default()
+                },
+                None,
+            )
+            .unwrap();
+        assert_eq!(settings["type"], "minimax");
+        assert!(engine.alive());
+        engine.close();
+        assert!(!engine.alive());
+        let err = engine.think(&[]).unwrap_err();
+        assert_eq!(err.0, "Engine minimax(depth=1) is not accepting input");
+    }
+
+    #[test]
+    fn an_error_reply_names_the_engine() {
+        let mut engine =
+            Engine::start(&spec("minimax"), &program(), 15, Duration::from_secs(60)).unwrap();
+        let err = engine
+            .think(&[Move::new(7, 7), Move::new(7, 7)])
+            .unwrap_err();
+        assert!(err.0.starts_with("Engine minimax: "), "{err}");
+        // The engine carries on.
+        assert!(engine.think(&[]).is_ok());
+    }
+
+    #[test]
+    fn a_bad_brain_fails_at_start() {
+        let err =
+            Engine::start(&spec("nonsense"), &program(), 15, Duration::from_secs(60)).unwrap_err();
+        assert!(err.0.starts_with("Engine nonsense: Unknown brain"), "{err}");
+        let err = Engine::start(
+            &spec("minimax,dept=1"),
+            &program(),
+            15,
+            Duration::from_secs(60),
+        )
+        .unwrap_err();
+        assert!(err.0.starts_with("Engine minimax(dept=1): "), "{err}");
+    }
+
+    #[test]
+    fn a_slow_engine_is_killed_after_the_timeout() {
+        let mut engine = Engine::start(
+            &spec("alphabeta,depth=10"),
+            &program(),
+            15,
+            Duration::from_millis(200),
+        )
+        .unwrap();
+        let moves = [
+            Move::new(7, 7),
+            Move::new(6, 8),
+            Move::new(8, 6),
+            Move::new(6, 6),
+            Move::new(7, 9),
+            Move::new(9, 7),
+        ];
+        let started = Instant::now();
+        let err = engine.think(&moves).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(err.0, "Engine alphabeta(depth=10) did not answer within 0s");
+        assert!(!engine.alive());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_is_not_a_worker_exits_or_breaks_the_protocol() {
+        let timeout = Duration::from_secs(5);
+        let err = Engine::start(&spec("minimax"), Path::new("true"), 15, timeout).unwrap_err();
+        assert_eq!(err.0, "Engine minimax exited (code 0)");
+        let err = Engine::start(&spec("minimax"), Path::new("echo"), 15, timeout).unwrap_err();
+        assert!(
+            err.0.starts_with("Engine minimax broke the protocol"),
+            "{err}"
+        );
+        let missing = Path::new("/nonexistent/gomoku");
+        let err = Engine::start(&spec("minimax"), missing, 15, timeout).unwrap_err();
+        assert!(err.0.starts_with("Engine minimax could not start"), "{err}");
+    }
+}
