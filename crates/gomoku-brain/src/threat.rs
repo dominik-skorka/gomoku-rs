@@ -32,6 +32,7 @@ use gomoku_core::{Board, Move, Player, SearchBoard, Stone};
 use crate::alphabeta::{AlphaBetaBrain, AlphaBetaSettings, DefencePolicy, emergency_move};
 use crate::alphabeta_ordering::{ScoringTimeout, scored_moves};
 use crate::candidates::radius;
+use crate::decision_path::{Choice, Decide, DecisionPath, PathSlot};
 use crate::defence::{DefenceLimits, compare_breakers};
 use crate::error::BrainError;
 use crate::evaluate::find_fork_cells;
@@ -41,8 +42,8 @@ use crate::search::{check_depth, check_side};
 use crate::search_budget::{Clock, SearchBudget, SearchTimeout, monotonic_clock};
 use crate::search_state::SearchState;
 use crate::threat_detect::{
-    count_distinct_three_cells, find_four_threats, find_three_threats, has_any_four_threat,
-    probe_immediate,
+    Immediate, count_distinct_three_cells, find_four_threats, find_three_threats,
+    has_any_four_threat, probe_immediate,
 };
 use crate::threat_search::{BreakerTimeout, ThreatCache, ThreatSearch};
 use crate::threat_space::ThreatSpace;
@@ -351,8 +352,22 @@ impl ThreatBrain {
     /// When the fallback's move generator breaks its contract (see
     /// [`AlphaBetaBrain::search`]).
     pub fn choose(&self, board: &Board, stone: Stone) -> Result<Move, BrainError> {
+        self.decide_move(board, stone).map(|choice| choice.mv)
+    }
+
+    /// [`choose`](Self::choose) with the stage that chose the move
+    /// (Python's `decision_path`).
+    ///
+    /// # Errors
+    ///
+    /// As [`choose`](Self::choose).
+    ///
+    /// # Panics
+    ///
+    /// As [`choose`](Self::choose).
+    pub fn decide_move(&self, board: &Board, stone: Stone) -> Result<Choice, BrainError> {
         let clock = monotonic_clock();
-        self.choose_with_clock(board, stone, &clock)
+        self.decide_with_clock(board, stone, &clock)
     }
 
     /// [`choose`](Self::choose) with the time kept on `clock` (seconds,
@@ -373,6 +388,32 @@ impl ThreatBrain {
         stone: Stone,
         clock: Clock<'_>,
     ) -> Result<Move, BrainError> {
+        self.decide_with_clock(board, stone, clock)
+            .map(|choice| choice.mv)
+    }
+
+    /// [`choose_with_clock`](Self::choose_with_clock) with the stage that
+    /// chose the move. The path is written where Python writes it, into
+    /// one slot per move that the fallback `alphabeta` shares: a tactical
+    /// stage's path; `vcf_aware_search` only if the fallback inside the
+    /// defence wrote none; `threat_timeout` and `threat_fallback_timeout`
+    /// for the emergency moves; the fallback's own path (`alphabeta` if it
+    /// wrote none), replaced by `threat_reserved_fallback` when a tactical
+    /// stage ran out of time.
+    ///
+    /// # Errors
+    ///
+    /// As [`choose`](Self::choose).
+    ///
+    /// # Panics
+    ///
+    /// As [`choose`](Self::choose).
+    pub fn decide_with_clock(
+        &self,
+        board: &Board,
+        stone: Stone,
+        clock: Clock<'_>,
+    ) -> Result<Choice, BrainError> {
         let opponent = check_side(board, stone)?;
         // Python's models reject such settings when they are built; checking
         // here keeps every path (also the defence searches) failing alike.
@@ -405,6 +446,7 @@ impl ThreatBrain {
             vcf_cache: ThreatCache::new(),
             tactics,
             parent,
+            path: PathSlot::default(),
         };
         let outcome = decision.run();
         debug_assert!(
@@ -415,33 +457,52 @@ impl ThreatBrain {
                 && decision.opponent_state.ply() == 0,
             "the tactics must restore both search states"
         );
+        let mut path = decision.path;
+        let chose = |mv, path: PathSlot| Choice {
+            mv,
+            path: path.get(),
+        };
         match outcome {
-            Ok(Some(mv)) => return Ok(mv),
+            Ok(Some(mv)) => return Ok(chose(mv, path)),
             Ok(None) | Err(Interrupt::Timeout) => {}
             Err(Interrupt::Failed(err)) => return Err(err),
         }
-        // Python reads the clock here for its diagnostics (`interrupted =
-        // tactics.expired()`); the read keeps the clock in step.
-        let _ = tactics.expired();
+        let interrupted = tactics.expired();
+        let emergency = |path: &mut PathSlot, stage| {
+            let mv = emergency_move(board, stone).ok_or(BrainError::NoMove)?;
+            path.set(stage);
+            Ok(chose(mv, *path))
+        };
         if parent.expired() {
-            return emergency_move(board, stone).ok_or(BrainError::NoMove);
+            return emergency(&mut path, DecisionPath::ThreatTimeout);
         }
-        match self.fallback_move(board, stone, parent) {
-            Ok(mv) => Ok(mv),
-            Err(Interrupt::Timeout) => emergency_move(board, stone).ok_or(BrainError::NoMove),
+        match self.fallback_move(board, stone, parent, &mut path) {
+            Ok(mv) => {
+                path.set_if_empty(DecisionPath::Alphabeta);
+                if interrupted {
+                    path.set(DecisionPath::ThreatReservedFallback);
+                }
+                Ok(chose(mv, path))
+            }
+            Err(Interrupt::Timeout) => emergency(&mut path, DecisionPath::ThreatFallbackTimeout),
             Err(Interrupt::Failed(err)) => Err(err),
         }
     }
 
-    /// The fallback's move on `budget` (Python's `_fallback_move`).
+    /// The fallback's move on `budget` (Python's `_fallback_move`); the
+    /// fallback writes its decision path into `path`.
     fn fallback_move(
         &self,
         board: &Board,
         stone: Stone,
         budget: SearchBudget<'_>,
+        path: &mut PathSlot,
     ) -> Result<Move, Interrupt> {
         budget.checkpoint()?;
-        match self.fallback.search_on_budget(board, stone, budget) {
+        match self
+            .fallback
+            .search_on_budget_into(board, stone, budget, path)
+        {
             Ok(outcome) => Ok(outcome.best_move),
             Err(BrainError::Timeout) => Err(Interrupt::Timeout),
             Err(err) => Err(Interrupt::Failed(err)),
@@ -462,6 +523,20 @@ impl Player for ThreatBrain {
     fn get_move(&mut self, board: &Board, stone: Stone) -> Move {
         match self.choose(board, stone) {
             Ok(mv) => mv,
+            Err(err) => panic!("threat called outside its contract: {err}"),
+        }
+    }
+}
+
+impl Decide for ThreatBrain {
+    /// The move of [`decide_move`](ThreatBrain::decide_move).
+    ///
+    /// # Panics
+    ///
+    /// As [`Player::get_move`].
+    fn decide(&mut self, board: &Board, stone: Stone) -> Choice {
+        match self.decide_move(board, stone) {
+            Ok(choice) => choice,
             Err(err) => panic!("threat called outside its contract: {err}"),
         }
     }
@@ -500,6 +575,8 @@ struct Decision<'a, 'c> {
     tactics: SearchBudget<'c>,
     /// The budget of the whole move.
     parent: SearchBudget<'c>,
+    /// The move's decision path (Python's `diag.decision_path`).
+    path: PathSlot,
 }
 
 /// What a reply probe needs besides its search (Python's closure `probe`).
@@ -579,6 +656,10 @@ impl<'c> Decision<'_, 'c> {
         let (own, theirs) = (self.brain.own_space, self.brain.opponent_space);
 
         if let Some(immediate) = probe_immediate(&self.state, stone) {
+            self.path.set(match immediate {
+                Immediate::Win(_) => DecisionPath::ImmediateWin,
+                Immediate::Block(_) => DecisionPath::BlockImmediateWin,
+            });
             return Ok(Some(immediate.mv()));
         }
         self.tactics.checkpoint()?;
@@ -587,7 +668,7 @@ impl<'c> Decision<'_, 'c> {
         let found = search.vcf(&mut self.state, stone, s.vcf_depth, &own);
         self.restore(search);
         if let Some(mv) = found? {
-            return Ok(Some(mv));
+            return Ok(Some(self.decided(mv, DecisionPath::VcfWin)));
         }
 
         match s.threat_search {
@@ -599,7 +680,7 @@ impl<'c> Decision<'_, 'c> {
                 };
                 let status = pns_threat_status(&mut self.state, stone, &limits, &own, self.tactics);
                 if let PnsStatus::Proved(mv) = status {
-                    return Ok(Some(mv));
+                    return Ok(Some(self.decided(mv, DecisionPath::PnsWin)));
                 }
             }
             ThreatSearchKind::Vct => {
@@ -607,7 +688,7 @@ impl<'c> Decision<'_, 'c> {
                 let found = search.vct(&mut self.state, stone, s.vct_depth, &own);
                 self.restore(search);
                 if let Some(mv) = found? {
-                    return Ok(Some(mv));
+                    return Ok(Some(self.decided(mv, DecisionPath::VctWin)));
                 }
             }
         }
@@ -617,11 +698,14 @@ impl<'c> Decision<'_, 'c> {
         let found = search.vcf(&mut self.opponent_state, opponent, s.vcf_depth, &theirs);
         self.restore(search);
         if let Some(attack) = found? {
-            return self.vcf_aware(attack).map(Some);
+            let mv = self.vcf_aware(attack)?;
+            // A path the fallback wrote inside the defence stays.
+            self.path.set_if_empty(DecisionPath::VcfAwareSearch);
+            return Ok(Some(mv));
         }
 
         if let Some(mv) = self.check_opponent_vct()? {
-            return Ok(Some(mv));
+            return Ok(Some(self.decided(mv, DecisionPath::VctAwareSearch)));
         }
 
         self.tactics.checkpoint()?;
@@ -632,9 +716,16 @@ impl<'c> Decision<'_, 'c> {
         if s.defence_policy == DefencePolicy::Constrained && !self.tactics.expired() {
             // An unfinished alternative cannot displace the completed block.
             let budget = self.tactics.child(s.pns_time_s);
-            return Ok(Some(self.rank_fork(&forks, block, budget)));
+            let mv = self.rank_fork(&forks, block, budget);
+            return Ok(Some(self.decided(mv, DecisionPath::BlockFork)));
         }
-        Ok(Some(block))
+        Ok(Some(self.decided(block, DecisionPath::BlockFork)))
+    }
+
+    /// `mv`, chosen by the stage `path` (Python's `diag.decision_path = path`).
+    fn decided(&mut self, mv: Move, path: DecisionPath) -> Move {
+        self.path.set(path);
+        mv
     }
 
     /// The time of our own PNS (Python's `_own_pns_time`): under a time
@@ -759,7 +850,8 @@ impl<'c> Decision<'_, 'c> {
         if self.board.is_valid_move(attack) {
             return Ok(attack);
         }
-        self.brain.fallback_move(self.board, stone, self.tactics)
+        self.brain
+            .fallback_move(self.board, stone, self.tactics, &mut self.path)
     }
 
     /// Probe the scored replies, best first, for the opponent's forced win
@@ -946,7 +1038,9 @@ impl<'c> Decision<'_, 'c> {
             if self.board.is_valid_move(attack) {
                 return Ok(attack);
             }
-            return self.brain.fallback_move(self.board, stone, self.tactics);
+            return self
+                .brain
+                .fallback_move(self.board, stone, self.tactics, &mut self.path);
         };
         let effective = if breakers.durable.is_empty() {
             &breakers.all

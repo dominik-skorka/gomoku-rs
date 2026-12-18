@@ -10,6 +10,7 @@
 
 use gomoku_core::{Board, Move, Stone, check_winner};
 
+use crate::decision_path::DecisionPath;
 use crate::error::BrainError;
 use crate::strategies::{EvaluatorName, MoveGeneratorName};
 
@@ -92,6 +93,9 @@ pub struct SearchOutcome {
     pub score: i64,
     /// Positions searched: one per candidate move played, the root excluded.
     pub nodes: u64,
+    /// The stage that chose the move (`alphabeta` only; `None` for the
+    /// other searches).
+    pub path: Option<DecisionPath>,
 }
 
 pub(crate) fn check_depth(depth: u8) -> Result<(), BrainError> {

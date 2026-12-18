@@ -6,6 +6,7 @@
 use gomoku_core::{Board, Move, Player, Stone};
 
 use crate::candidates::{self, DEFAULT_RADIUS};
+use crate::decision_path::Decide;
 use crate::error::BrainError;
 use crate::rng::SplitMix64;
 
@@ -68,3 +69,6 @@ impl Player for RandomBrain {
         }
     }
 }
+
+/// No decision paths: [`Decide::decide`] reports `None`.
+impl Decide for RandomBrain {}

@@ -27,6 +27,7 @@ use crate::alphabeta_quiescence::{
     INFINITY, MAX_QS_DEPTH, MAX_QS_FORCED_PLIES, QuiesceCtx, WIN, quiesce,
 };
 use crate::alphabeta_root::{RootVcfLimits, root_vcf, selective_pns};
+use crate::decision_path::{Choice, Decide, DecisionPath, PathSlot};
 use crate::error::BrainError;
 use crate::opening::{deduplicate_by_symmetry, lookup_opening_book};
 use crate::priors::compute_priors;
@@ -365,7 +366,7 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
         check_depth(self.settings.depth)?;
         check_side(board, stone)?;
         let budget = SearchBudget::start(self.settings.time_limit_s, clock);
-        self.run(board, stone, budget, false)
+        self.run(board, stone, budget, false, &mut PathSlot::default())
     }
 
     /// The move chosen on a caller's budget (Python's `choose_move` with
@@ -397,6 +398,20 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
         stone: Stone,
         parent: SearchBudget<'_>,
     ) -> Result<SearchOutcome, BrainError> {
+        self.search_on_budget_into(board, stone, parent, &mut PathSlot::default())
+    }
+
+    /// [`search_on_budget`](Self::search_on_budget) writing its decision
+    /// path into the caller's `path` (the `threat` brain's fallback writes
+    /// into the threat brain's slot, as Python's nested sessions share one
+    /// diagnostics record).
+    pub(crate) fn search_on_budget_into(
+        &self,
+        board: &Board,
+        stone: Stone,
+        parent: SearchBudget<'_>,
+        path: &mut PathSlot,
+    ) -> Result<SearchOutcome, BrainError> {
         check_depth(self.settings.depth)?;
         check_side(board, stone)?;
         let limit = self.settings.time_limit_s;
@@ -405,7 +420,7 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
         } else {
             parent.child(limit)
         };
-        self.run(board, stone, budget, true)
+        self.run(board, stone, budget, true, path)
     }
 
     /// Iterative deepening over the root moves `moves` only (Python's
@@ -483,30 +498,39 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
     /// iterative deepening on `budget`. With `owner_times_out`, a budget with a deadline that ends
     /// before any iteration found a move is [`BrainError::Timeout`];
     /// otherwise the emergency move is played.
+    ///
+    /// Writes the decision path into `path` where Python writes it, and
+    /// returns the slot's value with the move: `opening_book`, the root
+    /// stage's path, `alphabeta` for the main search if the slot is still
+    /// empty, `alphabeta` for the emergency move.
     fn run(
         &self,
         board: &Board,
         stone: Stone,
         budget: SearchBudget<'_>,
         owner_times_out: bool,
+        path: &mut PathSlot,
     ) -> Result<SearchOutcome, BrainError> {
-        if let Some(best_move) = lookup_opening_book(board) {
-            return Ok(SearchOutcome {
+        let decided = |best_move, path: &mut PathSlot, stage| {
+            path.set(stage);
+            Ok(SearchOutcome {
                 best_move,
                 score: 0,
                 nodes: 0,
-            });
+                path: path.get(),
+            })
+        };
+        if let Some(best_move) = lookup_opening_book(board) {
+            return decided(best_move, path, DecisionPath::OpeningBook);
         }
         match self.root_stages(board, stone, budget) {
-            Ok(Some(best_move)) => {
-                return Ok(SearchOutcome {
-                    best_move,
-                    score: 0,
-                    nodes: 0,
-                });
-            }
+            // Python's `root_vcf` sets its path and the brain then writes
+            // `path or "vcf_precheck"`, which keeps it.
+            Ok(Some((best_move, stage))) => return decided(best_move, path, stage),
             Ok(None) => {}
-            Err(SearchTimeout) => return Self::timed_out(board, stone, budget, owner_times_out),
+            Err(SearchTimeout) => {
+                return Self::timed_out(board, stone, budget, owner_times_out, path);
+            }
         }
         let mut search = Search::new(self, board, stone, budget);
         let found = search.iterate(stone);
@@ -515,30 +539,32 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
             "the search restores its board and hash"
         );
         let Some((best_move, score)) = found else {
-            return Self::timed_out(board, stone, budget, owner_times_out).map(|outcome| {
+            return Self::timed_out(board, stone, budget, owner_times_out, path).map(|outcome| {
                 SearchOutcome {
                     nodes: search.nodes,
                     ..outcome
                 }
             });
         };
+        path.set_if_empty(DecisionPath::Alphabeta);
         Ok(SearchOutcome {
             best_move,
             score,
             nodes: search.nodes,
+            path: path.get(),
         })
     }
 
     /// Python's stages between the opening book and the main search, each
     /// after a budget check: the root VCF pre-check (`vcf_depth > 0`) and
     /// the selective PNS (also `selective_pns_nodes > 0`). `Some` when one
-    /// of them decided the move.
+    /// of them decided the move, with its decision path.
     fn root_stages(
         &self,
         board: &Board,
         stone: Stone,
         budget: SearchBudget<'_>,
-    ) -> Result<Option<Move>, SearchTimeout> {
+    ) -> Result<Option<(Move, DecisionPath)>, SearchTimeout> {
         let s = &self.settings;
         budget.checkpoint()?;
         if s.vcf_depth > 0 {
@@ -550,8 +576,9 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
             let rank = |moves: &[Move], stage: SearchBudget<'_>| {
                 self.search_defence(board, stone, moves, stage)
             };
-            if let Some(mv) = root_vcf(board, stone, &limits, s.defence_policy, budget, rank)? {
-                return Ok(Some(mv));
+            if let Some(decided) = root_vcf(board, stone, &limits, s.defence_policy, budget, rank)?
+            {
+                return Ok(Some(decided));
             }
         }
         budget.checkpoint()?;
@@ -559,7 +586,7 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
             && s.selective_pns_nodes > 0
             && let Some(mv) = selective_pns(board, stone, s.selective_pns_nodes as usize, budget)
         {
-            return Ok(Some(mv));
+            return Ok(Some((mv, DecisionPath::PnsWin)));
         }
         budget.checkpoint()?;
         Ok(None)
@@ -567,20 +594,24 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
 
     /// The end of a move whose budget ran out before a move was found: the
     /// owner's timeout when it asked for one and the budget has a deadline,
-    /// else the emergency move.
+    /// else the emergency move (path `alphabeta`).
     fn timed_out(
         board: &Board,
         stone: Stone,
         budget: SearchBudget<'_>,
         owner_times_out: bool,
+        path: &mut PathSlot,
     ) -> Result<SearchOutcome, BrainError> {
         if owner_times_out && budget.deadline().is_some() {
             return Err(BrainError::Timeout);
         }
+        let best_move = emergency_move(board, stone).ok_or(BrainError::NoMove)?;
+        path.set(DecisionPath::Alphabeta);
         Ok(SearchOutcome {
-            best_move: emergency_move(board, stone).ok_or(BrainError::NoMove)?,
+            best_move,
             score: 0,
             nodes: 0,
+            path: path.get(),
         })
     }
 
@@ -610,6 +641,23 @@ impl<E: Evaluator, G: MoveGenerator> Player for AlphaBetaBrain<E, G> {
     fn get_move(&mut self, board: &Board, stone: Stone) -> Move {
         match self.choose(board, stone) {
             Ok(mv) => mv,
+            Err(err) => panic!("alphabeta called outside its contract: {err}"),
+        }
+    }
+}
+
+impl<E: Evaluator, G: MoveGenerator> Decide for AlphaBetaBrain<E, G> {
+    /// The move of [`search`](Self::search) with its path.
+    ///
+    /// # Panics
+    ///
+    /// As [`Player::get_move`].
+    fn decide(&mut self, board: &Board, stone: Stone) -> Choice {
+        match self.search(board, stone) {
+            Ok(outcome) => Choice {
+                mv: outcome.best_move,
+                path: outcome.path,
+            },
             Err(err) => panic!("alphabeta called outside its contract: {err}"),
         }
     }
