@@ -3,28 +3,33 @@
 //!
 //! Without `rev=` the engine is the running `gomoku` binary, the build of
 //! the working tree. A `rev=` is exported once with `git archive` into
-//! `<temp>/gomoku-match/<sha>/src` and built with `cargo build --release`
-//! into a target directory shared by all revisions, so dependencies compile
-//! once; the binary is kept as `<temp>/gomoku-match/<sha>/gomoku`. A
-//! `.complete` marker makes this a one-time step per commit. Delete
-//! `<temp>/gomoku-match` to clear the cache.
+//! `<cache>/<sha>/src` and built with `cargo build --release` into a target
+//! directory shared by all revisions, so dependencies compile once; the
+//! binary is kept as `<cache>/<sha>/gomoku`. A `.complete` marker makes this
+//! a one-time step per commit. `<cache>` is [`cache_root`], a per-user
+//! directory, so no other user can plant a binary there. Delete it to clear
+//! the cache.
 
 use std::fs::{self, OpenOptions};
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
 
 use super::spec::EngineSpec;
 
-/// How long to wait for another process building the same revision.
-const LOCK_WAIT: Duration = Duration::from_mins(15);
-
-/// The cache of built revisions: `<temp>/gomoku-match`.
+/// The cache of built revisions: `$XDG_CACHE_HOME/gomoku-match`, else
+/// `$HOME/.cache/gomoku-match`, else `<temp>/gomoku-match` (Python uses
+/// the shared temporary directory).
 #[must_use]
 pub fn cache_root() -> PathBuf {
-    std::env::temp_dir().join("gomoku-match")
+    let absolute = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    absolute("XDG_CACHE_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".cache")))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("gomoku-match")
 }
 
 /// Run `git args` in `cwd` and return its trimmed stdout.
@@ -58,7 +63,7 @@ pub fn find_repo() -> Option<PathBuf> {
 ///
 /// `rev=` outside a git repository, an unknown revision, a failed export
 /// or build, a revision without the `engine` subcommand, or a build lock
-/// held for longer than 15 minutes.
+/// that cannot be taken.
 pub fn resolve_program(spec: &EngineSpec, repo: Option<&Path>) -> Result<PathBuf, String> {
     let Some(rev) = &spec.rev else {
         return std::env::current_exe()
@@ -86,33 +91,23 @@ fn build_revision(repo: &Path, sha: &str, root: &Path) -> Result<PathBuf, String
         return Ok(binary);
     }
     fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;
+    // An advisory lock: a second build of the same commit waits here, and
+    // the system releases it if this process dies mid-build, so a stale
+    // lock file never blocks later builds.
     let lock = root.join(format!("{sha}.lock"));
-    let started = Instant::now();
-    loop {
-        match OpenOptions::new().write(true).create_new(true).open(&lock) {
-            Ok(_) => break,
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                if dir.join(".complete").exists() {
-                    return Ok(binary);
-                }
-                if started.elapsed() > LOCK_WAIT {
-                    return Err(format!(
-                        "another build of {sha} holds {}; delete it if no build is running",
-                        lock.display()
-                    ));
-                }
-                thread::sleep(Duration::from_millis(500));
-            }
-            Err(e) => return Err(format!("cannot create {}: {e}", lock.display())),
-        }
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock)
+        .map_err(|e| format!("cannot create {}: {e}", lock.display()))?;
+    lock_file
+        .lock()
+        .map_err(|e| format!("cannot lock {}: {e}", lock.display()))?;
+    if dir.join(".complete").exists() {
+        return Ok(binary);
     }
-    let result = if dir.join(".complete").exists() {
-        Ok(())
-    } else {
-        export_and_build(repo, sha, root, &dir, &binary)
-    };
-    let _ = fs::remove_file(&lock);
-    result.map(|()| binary)
+    export_and_build(repo, sha, root, &dir, &binary).map(|()| binary)
 }
 
 fn export_and_build(
@@ -241,6 +236,9 @@ pub fn describe_rev(spec: &EngineSpec, repo: Option<&Path>) -> Result<String, St
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     #[test]
@@ -279,7 +277,8 @@ mod tests {
         }
     }
 
-    /// Builds `HEAD` twice in parallel into a fresh cache, then once more
+    /// Builds `HEAD` twice in parallel into a fresh cache that holds a stale
+    /// lock file, then once more
     /// from the cache, and starts the result as a worker. Needs the git
     /// history and cargo, and takes about 20 s cold: run with
     /// `cargo test -p gomoku-cli -- --ignored --nocapture rev_head`.
@@ -290,6 +289,9 @@ mod tests {
         let sha = git(&["rev-parse", "HEAD"], &repo).unwrap();
         let root = std::env::temp_dir().join(format!("gomoku-match-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
+        // A lock file left by an interrupted build must not block.
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(format!("{sha}.lock")), b"").unwrap();
         let started = Instant::now();
         let builds: Vec<_> = (0..2)
             .map(|_| {

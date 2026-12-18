@@ -291,12 +291,15 @@ Dropping an `Engine` kills and reaps it.
 Without `rev=` the worker is the running binary. With `rev=`,
 `engine::source` resolves the commit, exports `Cargo.toml`, `Cargo.lock`,
 `rust-toolchain.toml` and `crates/` with `git archive` into
-`<temp>/gomoku-match/<sha>/src` and builds it with `cargo build --release`
-into a target directory shared by all revisions (about 20 s cold, 5 s for a
-further revision); the binary is kept as `<temp>/gomoku-match/<sha>/gomoku`
-behind a `.complete` marker and a per-commit lock file. Only revisions that
-have `gomoku engine` (#44 onwards) can be engines. Delete
-`<temp>/gomoku-match` to clear the cache.
+`<cache>/<sha>/src` and builds it with `cargo build --release` into a target
+directory shared by all revisions (about 20 s cold, 5 s for a further
+revision); the binary is kept as `<cache>/<sha>/gomoku` behind a `.complete`
+marker. A second build of the same commit waits on an advisory file lock,
+which the system releases if a build is interrupted. `<cache>` is per user:
+`$XDG_CACHE_HOME/gomoku-match`, else `~/.cache/gomoku-match`, so no other
+user can plant a binary in it. Only revisions that have `gomoku engine` (#44
+onwards) can be engines; a `rev` starting with `-` is rejected. Delete
+`<cache>` to clear the cache.
 
 ## Parity
 

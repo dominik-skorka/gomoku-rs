@@ -264,20 +264,35 @@ fn text(value: &Json) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::OnceLock;
     use std::time::Instant;
 
     use super::*;
 
-    /// The `gomoku` binary of this build (`target/<profile>/gomoku`), which
-    /// `cargo test` builds for the integration tests; unit tests of a
-    /// binary get no `CARGO_BIN_EXE_gomoku`.
+    /// The `gomoku` binary of the code under test: built once per test
+    /// run with the test profile (cheap, the libraries are already built),
+    /// since unit tests of a binary get no `CARGO_BIN_EXE_gomoku`.
     fn program() -> PathBuf {
-        let name = format!("gomoku{}", std::env::consts::EXE_SUFFIX);
-        let exe = std::env::current_exe().expect("the test binary has a path");
-        exe.ancestors()
-            .map(|dir| dir.join(&name))
-            .find(|path| path.is_file() && path.with_file_name("build").is_dir())
-            .expect("cargo test builds target/<profile>/gomoku for the integration tests")
+        static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+        PROGRAM
+            .get_or_init(|| {
+                let output = Command::new(env!("CARGO"))
+                    .args(["build", "--profile", "test", "--bin", "gomoku"])
+                    .args(["--message-format", "json-render-diagnostics"])
+                    .arg("--manifest-path")
+                    .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+                    .stderr(Stdio::inherit())
+                    .output()
+                    .expect("cargo runs");
+                assert!(output.status.success(), "cargo build of gomoku failed");
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Json>(line).ok())
+                    .filter_map(|msg| msg["executable"].as_str().map(PathBuf::from))
+                    .next_back()
+                    .expect("cargo reports the gomoku executable")
+            })
+            .clone()
     }
 
     fn spec(text: &str) -> EngineSpec {
