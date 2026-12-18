@@ -401,6 +401,20 @@ flowchart LR
   oracle is used when B's binary differs from the oracle's or B has
   `config=`. Openings are always quiet, as in Python.
 
+## CI workflows
+
+`.github/workflows/` holds three workflows (#48; see the README's CI
+section): `ci.yml` (fmt, clippy, tests, docs; required), `review.yml`
+(`gomoku review` of the PR's `threat` against its base on engine pull
+requests) and `match.yml` (review gate plus `gomoku match --fail-if-weaker`,
+on the `match` label). The last two build the PR with `cargo build --release`
+and the base through `rev=<base SHA>` ([engine workers](#engine-workers-match-review)),
+whose cache directory is kept between runs with `actions/cache` keyed by the
+base SHA, so an entry holds the shared `target/` and one engine. There is no
+fallback to an older entry: `git archive` gives the exported files their
+commit time, so cargo could take an older build in the shared `target/` as
+fresh for a revision committed before that build.
+
 ## Parity
 
 Deterministic brains choose the same moves as Python. Golden fixtures

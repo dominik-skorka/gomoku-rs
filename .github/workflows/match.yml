@@ -1,0 +1,95 @@
+name: Strength match
+
+# A long engine match of the PR's threat brain against its base revision
+# (see `gomoku match` in the README). Too slow for every push, so it runs
+# when the `match` label is added to a pull request (remove and re-add it to
+# run again) or by hand. The blunder review runs first, as a gate. Fails only
+# when this revision is significantly weaker than the base. Not a required
+# check.
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Baseline revision"
+        default: "origin/main"
+      games:
+        description: "Games (even, 2-10000)"
+        default: "1000"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Per label, so adding another label does not cancel a running match.
+  group: match-${{ github.event.pull_request.number || github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Third-party actions are pinned to commit SHAs, as in ci.yml.
+jobs:
+  match:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'match'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
+      GAMES: ${{ inputs.games || '1000' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the baseline revision is exported from history
+          persist-credentials: false
+      - name: Resolve the baseline
+        run: |
+          sha=$(git rev-parse --verify "$BASE^{commit}")
+          echo "BASE_SHA=$sha" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Built `rev=` engines (`gomoku match` cache), one entry per baseline.
+      # No fallback to an older entry: `git archive` gives the exported files
+      # their commit time, so cargo could take an older build in the shared
+      # target as fresh. Saved below even when the review or match fails (not when
+      # the run is cancelled, which could store a half-built engine).
+      - id: engines
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gomoku-match
+          key: gomoku-match-${{ runner.os }}-${{ env.BASE_SHA }}
+      - name: Build
+        run: cargo build --release --locked
+      - name: Blunder review
+        run: |
+          set -o pipefail
+          mkdir -p match
+          target/release/gomoku review --a "brain=threat,rev=$BASE_SHA" --b brain=threat \
+            --games 20 --jobs "$(nproc)" --out match/review.json 2>&1 | tee match/review.txt
+      - name: Match
+        run: |
+          set -o pipefail
+          target/release/gomoku match --a "brain=threat,rev=$BASE_SHA" --b brain=threat \
+            --games "$GAMES" --jobs "$(nproc)" --fail-if-weaker --out match/match.json 2>&1 | tee match/match.txt
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '### Blunder review'; echo '```'
+            cat match/review.txt 2>/dev/null || echo 'Review incomplete'
+            echo '```'
+            echo "### Match (A = base ${BASE_SHA:0:7}, B = this revision)"; echo '```'
+            sed -n '/^Games:/,$p' match/match.txt 2>/dev/null
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && env.BASE_SHA != '' && steps.engines.outputs.cache-hit != 'true' }}
+        with:
+          path: ~/.cache/gomoku-match
+          key: gomoku-match-${{ runner.os }}-${{ env.BASE_SHA }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: match
+          path: match/
+          if-no-files-found: warn
