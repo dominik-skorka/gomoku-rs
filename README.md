@@ -28,7 +28,8 @@ brain: negamax with plain alpha-beta pruning, checked to choose the same moves
 as negamax while searching fewer positions (see
 [docs/PARITY.md](docs/PARITY.md)). `alphabeta` (parent issue
 [#14](https://github.com/dominik-skorka/gomoku-rs/issues/14)) is the port of
-Python's alpha-beta brain without its VCF and PNS searches yet;
+Python's alpha-beta brain, with its root VCF pre-check, selective PNS and
+quiescence VCF (issue [#33](https://github.com/dominik-skorka/gomoku-rs/issues/33));
 it chooses Python's moves. `threat` (issue
 [#32](https://github.com/dominik-skorka/gomoku-rs/issues/32)) looks for
 forced wins by threats (VCF, PNS or VCT) for both sides, answers the
@@ -75,9 +76,11 @@ gomoku play --black alphabeta,depth=4,lmr=true --white negamax,depth=2
 # A time limit per move: the deepest completed iteration within 0.5 s.
 gomoku play --black alphabeta,depth=10,time_limit_s=0.5 --white negamax,depth=2
 
-# Python's gomoku.toml aliases of alphabeta switch on VCF, which is not
-# ported yet; turn it off to play the alias.
-gomoku play --black alphabeta,vcf_depth=0,qs_vcf_depth=0,selective_pns_nodes=0
+# Python's shipped [brains.alphabeta] and [brains.alphabeta_depth_6] aliases
+# (VCF, selective PNS, breaker probes) play as they are; [brains.alphabeta]
+# allows up to 120 s per move.
+gomoku play --black alphabeta --white threat --board-size 15
+gomoku play --black alphabeta,vcf_depth=20,qs_vcf_depth=6,defence_policy=constrained
 
 # The threat brain; Python's shipped [brains.threat] alias in gomoku.toml
 # plays as it is. Dotted keys reach nested tables.
@@ -101,15 +104,17 @@ Type moves as a column letter and a row number, e.g. `H8` or `h8`.
 Brain settings: `depth` (1-10, default 3), `evaluator` (`pattern`,
 `pattern_open3`), `move_generator` (`radius`). `alphabeta` takes every
 setting of Python's `AlphaBetaBrainSettings` (default depth 4) with Python's
-ranges; a non-default `vcf_depth`, `qs_vcf_depth`, `selective_pns_nodes`
-or `opening_book` is an error ("not available in the Rust port yet").
+ranges, including the VCF and PNS settings (`vcf_depth`, `qs_vcf_depth`,
+`selective_pns_nodes`, `vcf_breaker_pns_nodes`, `vcf_breaker_time_s`,
+`defence_policy`); a non-empty `opening_book` or `probe_threads` above 1 is
+an error ("not available in the Rust port yet").
 `time_limit_s` (seconds, 0 = none) stops the search when it runs out and
 plays the move of the last completed iteration. `threat` takes every
 setting of Python's `ThreatBrainSettings` with its nested tables
 (`threats.own`, `threats.opponent`, `threats.defence`, `threats.forks`,
 `fallback`); its `time_limit_s` covers the whole move, fallback included;
-`probe_threads` above 1 and the fallback settings not ported in `alphabeta`
-are errors. As in Python, `[diagnostics] top_candidates` is recorded as the
+`probe_threads` above 1 (its own or the fallback's) and a fallback
+`opening_book` are errors. As in Python, `[diagnostics] top_candidates` is recorded as the
 `alphabeta` setting of that name unless the alias sets it.
 
 ### Playback

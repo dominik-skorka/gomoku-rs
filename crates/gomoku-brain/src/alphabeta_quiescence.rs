@@ -1,14 +1,15 @@
 //! Quiescence search of the `alphabeta` brain.
 //!
 //! Port of `gomoku_brain/alphabeta_quiescence.py` at Python `57bead3`,
-//! without its VCF branch (`qs_vcf_depth = 0`, Python's default; the VCF
-//! probe comes with the `threat` phase).
+//! with its VCF probe at the leaves (`qs_vcf_depth > 0`; off by default).
 //!
 //! At the leaves of the main search, [`quiesce`] goes on along forcing
 //! lines only: immediate wins, mandatory blocks, and moves that make or
 //! block a four, so a leaf is never scored in the middle of a tactical
 //! sequence. Scores are `i64` where Python uses `float`; every Python value
 //! here is an integer (the win score, the clamped evaluation, 0).
+
+use std::mem;
 
 use gomoku_core::{BoardView, Move, SearchBoard, Stone};
 
@@ -17,7 +18,9 @@ use crate::candidates;
 use crate::search_budget::{SearchBudget, SearchTimeout};
 use crate::search_state::SearchState;
 use crate::strategies::Evaluator;
-use crate::threat_detect::find_winning_move;
+use crate::threat_detect::{find_winning_move, has_any_four_threat};
+use crate::threat_search::{ThreatCache, ThreatSearch};
+use crate::threat_space::ThreatSpace;
 use crate::zobrist::ZobristMap;
 
 /// Score of a won position for the side to move (Python's `_WIN`).
@@ -39,8 +42,11 @@ pub const INFINITY: i64 = i64::MAX;
 /// hash encodes it), shared by quiescence and the main search.
 pub type EvalCache = ZobristMap<i64>;
 
-/// What one search's quiescence calls share (Python's `QuiesceCtx`
-/// without its VCF fields).
+/// Entries above which the quiescence VCF cache is cleared before a probe
+/// (Python's `_VCF_CACHE_MAX`).
+pub const VCF_CACHE_MAX: usize = 500_000;
+
+/// What one search's quiescence calls share (Python's `QuiesceCtx`).
 #[derive(Debug)]
 pub struct QuiesceCtx<'e, E: Evaluator + ?Sized> {
     /// The brain's static evaluation, for the stand-pat score.
@@ -52,6 +58,12 @@ pub struct QuiesceCtx<'e, E: Evaluator + ?Sized> {
     pub nodes: u64,
     /// The move's time budget, checked at every call.
     pub budget: SearchBudget<'e>,
+    /// Plies of the VCF probe at a leaf where the side to move has a four
+    /// threat; 0 (the default) turns the probe off.
+    pub qs_vcf_depth: u32,
+    /// VCF results shared by every probe of one search, cleared when it
+    /// holds more than [`VCF_CACHE_MAX`] entries.
+    pub vcf_cache: ThreatCache,
 }
 
 impl<'e, E: Evaluator + ?Sized> QuiesceCtx<'e, E> {
@@ -69,6 +81,8 @@ impl<'e, E: Evaluator + ?Sized> QuiesceCtx<'e, E> {
             eval_cache: EvalCache::default(),
             nodes: 0,
             budget,
+            qs_vcf_depth: 0,
+            vcf_cache: ThreatCache::new(),
         }
     }
 }
@@ -184,7 +198,21 @@ pub fn quiesce<E: Evaluator + ?Sized>(
         return Ok(0);
     }
 
-    // Python's VCF probe would go here (qs_vcf_depth > 0 only).
+    // A multi-move forced win the one-ply loop below would miss. The
+    // opponent has no winning cell here, so our VCF may start; it needs a
+    // four threat, so the cheap scan goes first.
+    if ctx.qs_vcf_depth > 0 && has_any_four_threat(state, stone, true) {
+        if ctx.vcf_cache.len() > VCF_CACHE_MAX {
+            ctx.vcf_cache.clear();
+        }
+        let mut search = ThreatSearch::new(ctx.budget);
+        search.vcf_cache = mem::take(&mut ctx.vcf_cache);
+        let found = search.vcf(state, stone, ctx.qs_vcf_depth, &ThreatSpace::default());
+        ctx.vcf_cache = search.vcf_cache;
+        if found?.is_some() {
+            return Ok(WIN);
+        }
+    }
 
     // Standing pat: legal here, as no defence is mandatory.
     let stand = stand_pat(state, stone, ctx);

@@ -838,29 +838,19 @@ mod tests {
     fn overrides_can_turn_off_settings_not_ported_yet() {
         let table = brains(
             "[brains.alphabeta]\ntype = \"alphabeta\"\nvcf_depth = 20\nqs_vcf_depth = 6\n\
-             time_limit_s = 120.0\ndepth = 6\n",
+             probe_threads = 4\ntime_limit_s = 120.0\ndepth = 6\n",
         );
         assert_eq!(
             resolve_text("alphabeta", &table).unwrap_err(),
-            format!("brains.alphabeta.vcf_depth: {NOT_PORTED}")
+            format!("brains.alphabeta.probe_threads: {NOT_PORTED}")
         );
-        assert_eq!(
-            resolve_text("alphabeta,vcf_depth=0", &table).unwrap_err(),
-            format!("brains.alphabeta.qs_vcf_depth: {NOT_PORTED}")
-        );
-        let Ok(Resolved::Brain(BrainSpec::AlphaBeta(timed))) =
-            resolve_text("alphabeta,vcf_depth=0,qs_vcf_depth=0", &table)
+        let Ok(Resolved::Brain(BrainSpec::AlphaBeta(s))) =
+            resolve_text("alphabeta,probe_threads=1", &table)
         else {
-            panic!("the time limit is ported (#20)");
+            panic!("the override turns the threads off; VCF and PNS are ported (#33)");
         };
-        assert_eq!(timed.time_limit_s, 120.0);
-        let Ok(Resolved::Brain(BrainSpec::AlphaBeta(s))) = resolve_text(
-            "alphabeta,vcf_depth=0,qs_vcf_depth=0,time_limit_s=0",
-            &table,
-        ) else {
-            panic!("the overrides turn the features off");
-        };
-        assert_eq!(s.depth, 6);
+        assert_eq!((s.depth, s.vcf_depth, s.qs_vcf_depth), (6, 20, 6));
+        assert_eq!(s.time_limit_s, 120.0);
         assert_eq!(
             resolve_text("alphabeta,vcf_dept=0", &table)
                 .unwrap_err()
@@ -911,8 +901,8 @@ mod tests {
             "fallback.depth: must be 1-10"
         );
         assert_eq!(
-            resolve_text("threat,fallback.vcf_depth=4", &Table::new()).unwrap_err(),
-            format!("fallback.vcf_depth: {NOT_PORTED}")
+            resolve_text("threat,fallback.probe_threads=4", &Table::new()).unwrap_err(),
+            format!("fallback.probe_threads: {NOT_PORTED}")
         );
         assert_eq!(
             resolve_text("threat,probe_threads=2", &Table::new()).unwrap_err(),

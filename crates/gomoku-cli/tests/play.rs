@@ -257,39 +257,28 @@ fn cli_alphabeta_games_match_python() {
     }
 }
 
-/// Python's own `[brains.alphabeta]` alias sets features not ported yet:
-/// it is a usage error until overrides turn them off, and the recording
-/// then carries `[diagnostics] top_candidates`.
+/// An `alphabeta` alias with Python's VCF and PNS features plays (#33),
+/// and the recording carries `[diagnostics] top_candidates`.
 #[test]
-fn python_alphabeta_alias_needs_its_vcf_turned_off() {
+fn an_alphabeta_alias_with_vcf_plays_and_records_top_candidates() {
     let dir = scratch_dir("alphabeta-alias");
     let text = "[diagnostics]\ntop_candidates = 5\n\
                 [brains.alphabeta]\ntype = \"alphabeta\"\ndepth = 2\nvcf_depth = 20\n\
-                qs_vcf_depth = 12\ntime_limit_s = 120.0\n";
+                qs_vcf_depth = 12\nselective_pns_nodes = 1000\ntime_limit_s = 120.0\n";
     let cfg = config(&dir, text);
-    let base = [
+    let args = [
         "--config",
         cfg.to_str().unwrap(),
         "--board-size",
         "9",
         "--white",
         "negamax,depth=1",
+        "--black",
+        "alphabeta",
+        "--record",
+        "--record-dir",
+        "rec",
     ];
-    let output = play(&dir, &[&base[..], &["--black", "alphabeta"]].concat(), "");
-    assert_eq!(output.status.code(), Some(2));
-    assert!(
-        stderr(&output).contains(
-            "--black alphabeta: brains.alphabeta.vcf_depth: not available in the Rust port yet"
-        ),
-        "{}",
-        stderr(&output)
-    );
-    let on = "alphabeta,vcf_depth=0,qs_vcf_depth=0,time_limit_s=0";
-    let args = [
-        &base[..],
-        &["--black", on, "--record", "--record-dir", "rec"],
-    ]
-    .concat();
     let output = play(&dir, &args, "");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let record: Value =
@@ -297,8 +286,92 @@ fn python_alphabeta_alias_needs_its_vcf_turned_off() {
     let settings = &record["players"][0]["settings"];
     assert_eq!(settings["depth"], 2);
     assert_eq!(settings["top_candidates"], 5);
-    assert_eq!(settings["vcf_depth"], 0);
-    assert_eq!(settings["time_limit_s"], 0.0);
+    assert_eq!(settings["vcf_depth"], 20);
+    assert_eq!(settings["qs_vcf_depth"], 12);
+    assert_eq!(settings["selective_pns_nodes"], 1000);
+    assert_eq!(settings["time_limit_s"], 120.0);
+}
+
+/// Python's shipped `[brains.alphabeta]` alias plays (#33), and the
+/// recording holds Python's `model_dump()` of it in Python's key order.
+#[test]
+fn python_alphabeta_alias_plays_and_records_pythons_settings() {
+    let dir = scratch_dir("alphabeta-shipped");
+    let toml = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/parity/settings/gomoku.toml"),
+    )
+    .unwrap();
+    let cfg = config(&dir, &toml);
+    let args = [
+        "--config",
+        cfg.to_str().unwrap(),
+        "--board-size",
+        "9",
+        "--black",
+        "alphabeta",
+        "--white",
+        "negamax,depth=1",
+        "--record",
+        "--record-dir",
+        "rec",
+    ];
+    let output = play(&dir, &args, "");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let record: Value =
+        serde_json::from_str(&fs::read_to_string(recording(&dir.join("rec"))).unwrap()).unwrap();
+    let recorded = &record["players"][0]["settings"];
+    let cases = fixture("alphabeta_settings.json");
+    let alias = cases["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["settings"]["selective_pns_nodes"] == 200_000)
+        .expect("the shipped alias is a settings case");
+    let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    // The fixture's keys are sorted; Python's model_dump() follows the
+    // field order of `AlphaBetaBrainSettings`.
+    assert_eq!(
+        keys(recorded),
+        [
+            "defence_policy",
+            "depth",
+            "top_candidates",
+            "vcf_depth",
+            "qs_vcf_depth",
+            "threat_ordering",
+            "threat_extensions",
+            "null_move_pruning",
+            "null_move_reduction",
+            "lmr",
+            "lmr_threshold",
+            "lmr_min_depth",
+            "early_game_radius",
+            "early_game_threshold",
+            "early_game_max_candidates",
+            "early_game_lmr_threshold",
+            "early_game_futility_margin",
+            "max_candidates",
+            "futility_margin",
+            "eval_ordering_depth",
+            "time_limit_s",
+            "opening_book",
+            "selective_pns_nodes",
+            "vcf_breaker_pns_nodes",
+            "vcf_breaker_time_s",
+            "probe_threads",
+            "evaluator",
+            "move_generator"
+        ]
+    );
+    let mut sorted = keys(recorded);
+    sorted.sort();
+    assert_eq!(sorted, keys(&alias["valid"]));
+    for (key, value) in alias["valid"].as_object().unwrap() {
+        if key != "top_candidates" {
+            assert_eq!(&recorded[key], value, "{key}");
+        }
+    }
 }
 
 /// Python's shipped `[brains.threat]` alias plays (#32), and the recording

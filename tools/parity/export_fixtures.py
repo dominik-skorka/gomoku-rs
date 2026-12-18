@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 13
+GENERATOR_VERSION = 14
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -2225,6 +2225,278 @@ def threat_games_fixture() -> list[dict[str, Any]]:
     return rows
 
 
+# ── alphabeta root VCF, selective PNS and quiescence VCF (#33) ─────────────
+
+
+def alphabeta_vcf_plans() -> dict[str, dict[str, Any]]:
+    """Named ``alphabeta`` settings tables of the #33 fixtures (``alias``, ``alias6``: the shipped aliases)."""
+    import tomllib
+
+    aliases = tomllib.loads((python_checkout() / "gomoku.toml").read_text(encoding="utf-8"))["brains"]
+    breakers = {"depth": 2, "vcf_depth": 20, "vcf_breaker_pns_nodes": 10_000}
+    return {
+        "vcf_d2": {"depth": 2, "vcf_depth": 20},
+        "vcf_d4": {"depth": 4, "vcf_depth": 20},
+        "breakers_d3": {"depth": 3, "vcf_depth": 20, "vcf_breaker_pns_nodes": 10_000},
+        "qs6_d3": {"depth": 3, "qs_vcf_depth": 6},
+        "qs12_d4": {"depth": 4, "qs_vcf_depth": 12},
+        "selective_d3": {"depth": 3, "vcf_depth": 20, "selective_pns_nodes": 200_000},
+        "alias": {k: v for k, v in aliases["alphabeta"].items() if k != "type"},
+        "alias6": {k: v for k, v in aliases["alphabeta_depth_6"].items() if k != "type"},
+        "baseline": breakers,
+        "fixed": {**breakers, "defence_policy": "fixed"},
+        "adaptive": {**breakers, "defence_policy": "adaptive"},
+        "constrained": {**breakers, "defence_policy": "constrained"},
+    }
+
+
+def alphabeta_brain(params: dict[str, Any]) -> Any:
+    """An ``alphabeta`` brain built like ``resolve_brain`` builds an alias: from the table's full ``model_dump()``."""
+    from gomoku.settings import AlphaBetaBrainSettings
+    from gomoku_brain import AlphaBetaBrain
+
+    return AlphaBetaBrain(**AlphaBetaBrainSettings(**params).model_dump())
+
+
+class RootWatch:
+    """Wraps ``root_vcf`` and ``selective_pns`` as ``gomoku_brain.alphabeta`` calls them (Python's code unchanged).
+
+    ``decided`` tells whether one of them returned a move: Python's
+    ``node_count`` then counts only the last ``search_defence`` (it resets
+    the counter), so the fixtures leave it out for those moves.
+    """
+
+    def __init__(self) -> None:
+        import gomoku_brain.alphabeta as alphabeta_module
+
+        self.module = alphabeta_module
+        self.real = (alphabeta_module.root_vcf, alphabeta_module.selective_pns)
+        self.decided = False
+
+        def watch(real: Any) -> Any:
+            def wrapper(*args: Any, **kwargs: Any) -> Any:
+                move = real(*args, **kwargs)
+                if move is not None:
+                    self.decided = True
+                return move
+
+            return wrapper
+
+        alphabeta_module.root_vcf = watch(self.real[0])  # type: ignore[assignment]
+        alphabeta_module.selective_pns = watch(self.real[1])  # type: ignore[assignment]
+
+    def restore(self) -> None:
+        self.module.root_vcf, self.module.selective_pns = self.real  # type: ignore[assignment]
+
+
+def alphabeta_choose(params: dict[str, Any], board: Board, side: Stone) -> tuple[list[int], int, int, bool]:
+    """``(move, node_count, clock reads, decided at the root)`` of ``alphabeta`` with *params* on a fresh counting clock."""
+    import types
+
+    import gomoku_brain.alphabeta as alphabeta_module
+    from gomoku_brain.brain_base import brain_session
+
+    brain = alphabeta_brain(params)
+    clock = CountingClock()
+    real_time = alphabeta_module.time
+    alphabeta_module.time = types.SimpleNamespace(monotonic=clock)  # type: ignore[assignment]
+    watch = RootWatch()
+    try:
+        with brain_session("alphabeta") as session:
+            move = brain.choose_move(board, side, session)
+    finally:
+        watch.restore()
+        alphabeta_module.time = real_time
+    return [move.row, move.col], brain.node_count, clock.reads, watch.decided
+
+
+def alphabeta_vcf_fixture(positions: list[dict[str, Any]], defence_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``alphabeta`` moves with the VCF and PNS features (JIT on, counting clock) for the side to move.
+
+    The ``threats.json`` positions (not full) with ``vcf_d2``, ``breakers_d3``
+    and ``selective_d3``; every 2nd also with ``vcf_d4`` and ``qs6_d3``, every
+    4th with ``qs12_d4`` and ``alias``, every 8th with ``alias6``. The
+    ``defence.json`` positions (the opponent has a VCF) with ``baseline`` and
+    the three other defence policies. Then every ``threats.json`` position
+    again with ``selective_d3`` for the side *not* to move (the row's
+    ``side``), where the selective PNS proves attacks. The root stages read the clock also
+    without a time limit, so every case runs on a fresh ``CountingClock``.
+    Each result is ``[plan, move, reads]``.
+    """
+    from gomoku_brain.evaluate import _should_use_jit
+
+    if not _should_use_jit():
+        msg = "generator check: the alphabeta VCF fixture needs Python's JIT kernels"
+        raise AssertionError(msg)
+    plans = alphabeta_vcf_plans()
+
+    def row(pos: dict[str, Any], names: list[str], other_side: bool = False) -> dict[str, Any]:
+        board = board_of(pos["board_size"], pos["moves"])
+        side = to_move(pos["moves"])
+        if other_side:
+            side = side.opponent()
+        results = []
+        for name in names:
+            move, _, reads, _ = alphabeta_choose(plans[name], board, side)
+            results.append([name, move, reads])
+        extra = {"side": side.value} if other_side else {}
+        return {"id": pos["id"], "board_size": pos["board_size"], "moves": pos["moves"], **extra, "results": results}
+
+    rows = []
+    playable = [pos for pos in positions if not board_of(pos["board_size"], pos["moves"]).is_full()]
+    for index, pos in enumerate(playable):
+        names = ["vcf_d2", "breakers_d3", "selective_d3"]
+        if index % 2 == 0:
+            names += ["vcf_d4", "qs6_d3"]
+        if index % 4 == 0:
+            names += ["qs12_d4", "alias"]
+        if index % 8 == 0:
+            names += ["alias6"]
+        rows.append(row(pos, names))
+    rows += [row(pos, ["baseline", "fixed", "adaptive", "constrained"]) for pos in defence_rows]
+    # In these positions the selective PNS proves its attacks (within the
+    # counting clock's 5 s stage) only for the side that is not to move.
+    rows += [row(pos, ["selective_d3"], other_side=True) for pos in playable]
+    return rows
+
+
+def alphabeta_vcf_timeout_plans() -> dict[str, dict[str, Any]]:
+    """Named ``alphabeta`` settings tables of the #33 timeout fixture (``alias_d3``: the shipped alias at depth 3)."""
+    plans = alphabeta_vcf_plans()
+    return {
+        "breakers_d3": plans["breakers_d3"],
+        "selective_d3": plans["selective_d3"],
+        "alias_d3": {**plans["alias"], "depth": 3},
+        "scoring_d1": {"depth": 1, "vcf_depth": 20},
+    }
+
+
+def alphabeta_vcf_timeout_fixture(
+    positions: list[dict[str, Any]], defence_rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """``alphabeta`` with the VCF and PNS features and ``time_limit_s`` on a counting clock.
+
+    Every 8th ``threats.json`` position (not full) with ``breakers_d3`` and
+    ``selective_d3``, every 16th also with ``alias`` at depth 3. For each, the
+    run with a time limit of 600 s takes *R* reads; the limits (in reads) are
+    1, 2, *R*/4, *R*/2, 3*R*/4, *R* and 2*R*, so a timeout falls in the root
+    stages and in the search. Each case is ``[plan, limit in reads, move,
+    nodes, reads]``; ``nodes`` is ``null`` when a root stage decided the move.
+    Then the ``defence.json`` positions with ``scoring_d1`` and limits inside
+    the root's breaker scoring (``scoring_timeout_cases``).
+    """
+    named = alphabeta_vcf_timeout_plans()
+    playable = [pos for pos in positions if not board_of(pos["board_size"], pos["moves"]).is_full()]
+    rows = []
+    for index, pos in enumerate(playable):
+        if index % 8:
+            continue
+        board = board_of(pos["board_size"], pos["moves"])
+        side = to_move(pos["moves"])
+        cases = []
+        for name in ["breakers_d3", "selective_d3", *(["alias_d3"] if index % 16 == 0 else [])]:
+            untimed = alphabeta_choose({**named[name], "time_limit_s": 600.0}, board, side)[2]
+            limits = sorted({1, 2, untimed // 4, untimed // 2, 3 * untimed // 4, untimed, 2 * untimed} - {0})
+            for ticks in limits:
+                move, nodes, reads, decided = alphabeta_choose(
+                    {**named[name], "time_limit_s": ticks * TICK_S}, board, side
+                )
+                cases.append([name, ticks, move, None if decided else nodes, reads])
+        rows.append({"id": pos["id"], "board_size": pos["board_size"], "moves": pos["moves"], "cases": cases})
+    for pos in defence_rows:
+        cases = scoring_timeout_cases(named, pos)
+        if cases:
+            rows.append({"id": pos["id"], "board_size": pos["board_size"], "moves": pos["moves"], "cases": cases})
+    return rows
+
+
+def scoring_timeout_cases(named: dict[str, dict[str, Any]], pos: dict[str, Any]) -> list[list[Any]]:
+    """Cases of ``scoring_d1`` whose limits fall inside the root's ``_scored_moves`` (none if it is not called).
+
+    The generator wraps ``gomoku_brain.alphabeta_root._scored_moves`` (Python's
+    code unchanged) to learn the clock reads at its start and end in the run
+    with 600 s; the limits are the start, the middle and the end less 2, so
+    the deadline passes while the breakers are scored.
+    """
+    import gomoku_brain.alphabeta as alphabeta_module
+    import gomoku_brain.alphabeta_root as root_module
+
+    board = board_of(pos["board_size"], pos["moves"])
+    side = to_move(pos["moves"])
+    spans: list[tuple[int, int]] = []
+    real = root_module._scored_moves
+
+    def watch(*args: Any, **kwargs: Any) -> Any:
+        clock = alphabeta_module.time.monotonic
+        start = clock.reads
+        try:
+            return real(*args, **kwargs)
+        finally:
+            spans.append((start, clock.reads))
+
+    root_module._scored_moves = watch  # type: ignore[assignment]
+    try:
+        alphabeta_choose({**named["scoring_d1"], "time_limit_s": 600.0}, board, side)
+    finally:
+        root_module._scored_moves = real  # type: ignore[assignment]
+    if not spans or spans[0][1] - spans[0][0] < 3:
+        return []
+    start, end = spans[0]
+    cases = []
+    for ticks in sorted({start, (start + end) // 2, end - 2}):
+        move, nodes, reads, decided = alphabeta_choose(
+            {**named["scoring_d1"], "time_limit_s": ticks * TICK_S}, board, side
+        )
+        cases.append(["scoring_d1", ticks, move, None if decided else nodes, reads])
+    return cases
+
+
+ALPHABETA_VCF_GAMES = [
+    (size, black, white)
+    for size in (9, 15)
+    for black, white in [
+        (("alphabeta", "alias"), ("negamax", {"depth": 2})),
+        (("negamax", {"depth": 2}), ("alphabeta", "alias")),
+        (("alphabeta", "alias6"), ("threat", {})),
+        (("threat", {}), ("alphabeta", "alias")),
+    ]
+]
+"""(board size, (black brain, settings or plan), (white brain, settings or plan)) of the #33 games."""
+
+
+def alphabeta_vcf_games_fixture() -> list[dict[str, Any]]:
+    """Whole games with the shipped ``alphabeta`` aliases through the Python Game loop, one counting clock per game."""
+    from gomoku_brain import get_brain
+
+    plans = alphabeta_vcf_plans()
+
+    def make(name: str, params: Any) -> tuple[Any, dict[str, Any]]:
+        if name == "alphabeta":
+            return alphabeta_brain(plans[params]), plans[params]
+        if name == "threat":
+            return threat_brain(params), params
+        return get_brain(name, **params), params
+
+    rows = []
+    for size, (black_name, black_params), (white_name, white_params) in ALPHABETA_VCF_GAMES:
+        black, black_table = make(black_name, black_params)
+        white, white_table = make(white_name, white_params)
+        clock = threat_counting_clock()
+        game = Game(GameConfig(board_size=size, win_length=5), black, white)
+        result = game.play()
+        rows.append(
+            {
+                "board_size": size,
+                "black": {"brain": black_name, "params": black_table, "settings": black.settings.model_dump()},
+                "white": {"brain": white_name, "params": white_table, "settings": white.settings.model_dump()},
+                "moves": [[m.row, m.col] for _, m in game.move_history],
+                "result": status_json(result),
+                "reads": clock.reads,
+            }
+        )
+    return rows
+
+
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -2306,6 +2578,17 @@ def main() -> int:
         out / "threat_timeout.json", "positions", threat_timeout_fixture(threat_positions), {"plans": threat_plans()}
     )
     write_json_rows(out / "threat_games.json", "games", threat_games_fixture())
+    vcf_plans = {"plans": alphabeta_vcf_plans()}
+    write_json_rows(
+        out / "alphabeta_vcf.json", "positions", alphabeta_vcf_fixture(threat_positions, defence_rows), vcf_plans
+    )
+    write_json_rows(
+        out / "alphabeta_vcf_timeout.json",
+        "positions",
+        alphabeta_vcf_timeout_fixture(threat_positions, defence_rows),
+        {"plans": alphabeta_vcf_timeout_plans()},
+    )
+    write_json_rows(out / "alphabeta_vcf_games.json", "games", alphabeta_vcf_games_fixture())
     write_json(
         manifest_path,
         {

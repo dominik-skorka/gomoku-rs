@@ -1,7 +1,8 @@
 //! The `alphabeta` brain: the search core of Python's `AlphaBetaBrain`.
 //!
-//! Port of `gomoku_brain/alphabeta.py` with VCF/PNS off (`vcf_depth = 0`,
-//! `qs_vcf_depth = 0`): opening book, then iterative deepening with aspiration windows over a negamax
+//! Port of `gomoku_brain/alphabeta.py`: opening book, the root stages of
+//! [`crate::alphabeta_root`] (with `vcf_depth > 0`), then iterative
+//! deepening with aspiration windows over a negamax
 //! alpha-beta search with a transposition table, null-move pruning, late
 //! move reductions, futility pruning, threat extensions, killer and history
 //! move ordering, and quiescence at the leaves. With the same settings it
@@ -11,8 +12,8 @@
 //! Python does (#20): when it runs out, the move of the last completed
 //! iteration is played, or the emergency move if none completed.
 //!
-//! The registry validates its settings (`registry.rs`, #19); VCF and PNS
-//! come with the `threat` brain.
+//! The registry validates its settings (`registry.rs`, #19); the VCF and
+//! PNS features came with #33, the file opening book waits for #34.
 
 use std::collections::HashMap;
 
@@ -25,6 +26,7 @@ use crate::alphabeta_ordering::{
 use crate::alphabeta_quiescence::{
     INFINITY, MAX_QS_DEPTH, MAX_QS_FORCED_PLIES, QuiesceCtx, WIN, quiesce,
 };
+use crate::alphabeta_root::{RootVcfLimits, root_vcf, selective_pns};
 use crate::error::BrainError;
 use crate::opening::{deduplicate_by_symmetry, lookup_opening_book};
 use crate::priors::compute_priors;
@@ -58,7 +60,8 @@ const TT_ENTRIES: usize = 500_000;
 
 /// How the root VCF check picks a defence (Python's `DefencePolicy`).
 ///
-/// Validated and recorded only: the root VCF check is not ported yet.
+/// Used by the root VCF pre-check ([`crate::alphabeta_root::root_vcf`])
+/// and by the `threat` brain's reply to the opponent's VCF.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DefencePolicy {
     /// `baseline` (default).
@@ -102,31 +105,29 @@ impl DefencePolicy {
 /// Settings of the `alphabeta` brain: Python's `AlphaBetaBrainSettings`,
 /// with Python's defaults.
 ///
-/// The search uses the core fields and `time_limit_s` (#20). The fields of
-/// features not ported yet (`defence_policy`, `top_candidates`,
-/// `vcf_depth`, `qs_vcf_depth`, `selective_pns_nodes`,
-/// `vcf_breaker_pns_nodes`, `vcf_breaker_time_s`, `probe_threads`) are
-/// kept so that settings are validated and recorded like Python's; the
-/// search ignores them, and the registry ([`crate::resolve_spec`]) rejects
-/// a non-default `vcf_depth`, `qs_vcf_depth` or `selective_pns_nodes`
-/// (#19). Python's
-/// `opening_book` path is not stored: only its default `""` is accepted.
+/// The search uses every field but `top_candidates` (diagnostics) and
+/// `probe_threads`: the breaker probes run on one thread, and the registry
+/// ([`crate::resolve_spec`]) rejects `probe_threads` above 1. Python's
+/// `opening_book` path is not stored: only its default `""` is accepted
+/// (#34).
 ///
 /// The fields are public; [`crate::resolve_spec`] checks Python's ranges.
 /// Out-of-range values set in code do not panic; [`AlphaBetaBrain::search`]
 /// rejects a depth outside 1-10.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AlphaBetaSettings {
-    /// Root VCF defence policy (default `baseline`; not ported yet).
+    /// How the root VCF pre-check chooses among several breakers of the
+    /// opponent's VCF (default `baseline`).
     pub defence_policy: DefencePolicy,
     /// Deepest iteration in plies (1-10, default 4).
     pub depth: u8,
     /// Candidates a diagnostics ranking records (1-50, default 10;
     /// diagnostics are not ported yet).
     pub top_candidates: u8,
-    /// Root VCF search depth (0-40, default 0 = off; not ported yet).
+    /// Root VCF search depth (0-40, default 0 = off); also turns on the
+    /// selective PNS.
     pub vcf_depth: u8,
-    /// VCF depth inside quiescence (0-40, default 0 = off; not ported yet).
+    /// VCF depth inside quiescence (0-40, default 0 = off).
     pub qs_vcf_depth: u8,
     /// Order deep nodes' threats (fours, blocks, forks) before other moves
     /// (default true).
@@ -165,15 +166,16 @@ pub struct AlphaBetaSettings {
     pub eval_ordering_depth: u8,
     /// Seconds per move (0-600, default 0 = no limit, #20).
     pub time_limit_s: f64,
-    /// PNS budget for competing live threes (0-1,000,000, default 0;
-    /// not ported yet).
+    /// PNS budget for competing live threes (0-1,000,000, default 0 = off;
+    /// needs `vcf_depth > 0`).
     pub selective_pns_nodes: u32,
-    /// PNS budget per VCF breaker (0-1,000,000, default 0; not ported yet).
+    /// PNS budget per VCF breaker probe (0-1,000,000, default 0 = no
+    /// probes).
     pub vcf_breaker_pns_nodes: u32,
-    /// Time cap of the breaker probes in seconds (0.1-60, default 2.0;
-    /// not ported yet).
+    /// Time cap of the breaker probes or comparison in seconds (0.1-60,
+    /// default 2.0).
     pub vcf_breaker_time_s: f64,
-    /// Threads of the breaker probes (1-64, default 1; not ported yet).
+    /// Threads of the breaker probes (1-64, default 1; only 1 is ported).
     pub probe_threads: u8,
     /// Static evaluation (default `pattern`).
     pub evaluator: EvaluatorName,
@@ -316,7 +318,8 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
     /// The move chosen, with the score of the last completed iteration and
     /// the search nodes (Python's `node_count`: calls of the alpha-beta
     /// search, root included, quiescence excluded, the nodes of an
-    /// iteration cut by the time limit included). A book move has score
+    /// iteration cut by the time limit included). A book move and a move
+    /// decided by the root stages ([`crate::alphabeta_root`]) have score
     /// and nodes 0; an emergency move (no iteration completed, or none
     /// found a move) has score 0.
     ///
@@ -339,10 +342,12 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
     /// [`search`](Self::search) with `time_limit_s` kept on `clock`
     /// (seconds, never decreasing), which Python reads at the same places:
     /// once to start the budget (before the opening book), three times
-    /// before iterative deepening, at every alpha-beta and quiescence node
-    /// and for every move the evaluation ordering scores. A counting clock
-    /// makes timeouts reproducible; with `time_limit_s = 0` the clock is
-    /// never read.
+    /// around the root stages, in the root stages themselves, at every
+    /// alpha-beta and quiescence node and for every move the evaluation
+    /// ordering scores. A counting clock makes timeouts reproducible. With
+    /// `time_limit_s = 0` the clock is read only by the root stages
+    /// (`vcf_depth > 0`): the breaker probes and comparison and the
+    /// selective PNS run on stages of their own.
     ///
     /// # Errors
     ///
@@ -369,7 +374,7 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
     /// The search runs on `parent.child(time_limit_s)` when the brain has
     /// a time limit (one clock read), else on `parent` itself. Otherwise it
     /// is [`search_with_clock`](Self::search_with_clock): opening book,
-    /// three budget checks, iterative deepening.
+    /// the root stages with their budget checks, iterative deepening.
     ///
     /// Rust's [`SearchBudget::UNLIMITED`] has a clock that never moves, so
     /// a child of it never expires and `time_limit_s` is not kept there
@@ -474,8 +479,8 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
         Some(found.map_or(first, |(mv, _)| mv))
     }
 
-    /// Opening book, three budget checks and iterative deepening on
-    /// `budget`. With `owner_times_out`, a budget with a deadline that ends
+    /// Opening book, the root stages (each after a budget check) and
+    /// iterative deepening on `budget`. With `owner_times_out`, a budget with a deadline that ends
     /// before any iteration found a move is [`BrainError::Timeout`];
     /// otherwise the emergency move is played.
     fn run(
@@ -492,29 +497,90 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
                 nodes: 0,
             });
         }
+        match self.root_stages(board, stone, budget) {
+            Ok(Some(best_move)) => {
+                return Ok(SearchOutcome {
+                    best_move,
+                    score: 0,
+                    nodes: 0,
+                });
+            }
+            Ok(None) => {}
+            Err(SearchTimeout) => return Self::timed_out(board, stone, budget, owner_times_out),
+        }
         let mut search = Search::new(self, board, stone, budget);
-        // Python's checkpoints around its (disabled) VCF and PNS stages.
-        let prechecks = (0..3).try_for_each(|_| budget.checkpoint());
-        let found = if prechecks.is_ok() {
-            search.iterate(stone)
-        } else {
-            None
-        };
+        let found = search.iterate(stone);
         debug_assert!(
             search.state == SearchState::from_board(board, stone),
             "the search restores its board and hash"
         );
-        let (best_move, score) = match found {
-            Some(found) => found,
-            None if owner_times_out && budget.deadline().is_some() => {
-                return Err(BrainError::Timeout);
-            }
-            None => (emergency_move(board, stone).ok_or(BrainError::NoMove)?, 0),
+        let Some((best_move, score)) = found else {
+            return Self::timed_out(board, stone, budget, owner_times_out).map(|outcome| {
+                SearchOutcome {
+                    nodes: search.nodes,
+                    ..outcome
+                }
+            });
         };
         Ok(SearchOutcome {
             best_move,
             score,
             nodes: search.nodes,
+        })
+    }
+
+    /// Python's stages between the opening book and the main search, each
+    /// after a budget check: the root VCF pre-check (`vcf_depth > 0`) and
+    /// the selective PNS (also `selective_pns_nodes > 0`). `Some` when one
+    /// of them decided the move.
+    fn root_stages(
+        &self,
+        board: &Board,
+        stone: Stone,
+        budget: SearchBudget<'_>,
+    ) -> Result<Option<Move>, SearchTimeout> {
+        let s = &self.settings;
+        budget.checkpoint()?;
+        if s.vcf_depth > 0 {
+            let limits = RootVcfLimits {
+                vcf_depth: u32::from(s.vcf_depth),
+                breaker_nodes: s.vcf_breaker_pns_nodes as usize,
+                breaker_time_s: s.vcf_breaker_time_s,
+            };
+            let rank = |moves: &[Move], stage: SearchBudget<'_>| {
+                self.search_defence(board, stone, moves, stage)
+            };
+            if let Some(mv) = root_vcf(board, stone, &limits, s.defence_policy, budget, rank)? {
+                return Ok(Some(mv));
+            }
+        }
+        budget.checkpoint()?;
+        if s.vcf_depth > 0
+            && s.selective_pns_nodes > 0
+            && let Some(mv) = selective_pns(board, stone, s.selective_pns_nodes as usize, budget)
+        {
+            return Ok(Some(mv));
+        }
+        budget.checkpoint()?;
+        Ok(None)
+    }
+
+    /// The end of a move whose budget ran out before a move was found: the
+    /// owner's timeout when it asked for one and the budget has a deadline,
+    /// else the emergency move.
+    fn timed_out(
+        board: &Board,
+        stone: Stone,
+        budget: SearchBudget<'_>,
+        owner_times_out: bool,
+    ) -> Result<SearchOutcome, BrainError> {
+        if owner_times_out && budget.deadline().is_some() {
+            return Err(BrainError::Timeout);
+        }
+        Ok(SearchOutcome {
+            best_move: emergency_move(board, stone).ok_or(BrainError::NoMove)?,
+            score: 0,
+            nodes: 0,
         })
     }
 
@@ -618,7 +684,10 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
             budget,
             state: SearchState::from_board(board, stone),
             tt: TranspositionTable::new(TT_ENTRIES),
-            qs: QuiesceCtx::with_budget(&brain.evaluator, budget),
+            qs: QuiesceCtx {
+                qs_vcf_depth: u32::from(brain.settings.qs_vcf_depth),
+                ..QuiesceCtx::with_budget(&brain.evaluator, budget)
+            },
             history: History::new(),
             killers: HashMap::new(),
             nodes: 0,

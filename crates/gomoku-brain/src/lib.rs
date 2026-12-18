@@ -42,6 +42,7 @@ mod alphabeta;
 mod alphabeta_basic;
 pub mod alphabeta_ordering;
 pub mod alphabeta_quiescence;
+pub mod alphabeta_root;
 pub mod candidates;
 pub mod defence;
 mod error;
