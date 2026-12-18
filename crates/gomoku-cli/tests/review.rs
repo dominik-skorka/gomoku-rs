@@ -118,9 +118,9 @@ fn retries_that_time_out_restart_the_engine_and_leave_no_workers() {
     let dir = scratch("timeout");
     let mut args = vec![
         "--a",
-        "alphabeta,depth=2",
+        "minimax,depth=1",
         "--b",
-        "random",
+        "minimax,depth=1",
         "--games",
         "2",
         "--escalate-timeout",
@@ -136,10 +136,14 @@ fn retries_that_time_out_restart_the_engine_and_leave_no_workers() {
         "{text}\n{}",
         stderr(&output)
     );
-    // Every retry times out; the restarted engines play the second game
-    // and answer the later retries.
+    // A depth-1 search takes far longer than a microsecond, so every retry
+    // times out; the restarted engines play the second game and answer
+    // the later retries.
     assert!(text.contains("[2/2] opening 0"), "{text}");
-    assert!(text.contains("retried: repeat ? - (timeout)"), "{text}");
+    assert!(
+        text.contains("retried: repeat ? - (timeout) | deeper ? - (timeout)"),
+        "{text}"
+    );
     assert!(!text.contains(" ok "), "{text}");
     assert!(
         processes_in(&dir).is_empty(),
