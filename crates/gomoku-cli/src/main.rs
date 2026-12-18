@@ -77,6 +77,10 @@ enum Command {
     clippy::struct_excessive_bools,
     reason = "independent command-line flags"
 )]
+#[allow(
+    rustdoc::broken_intra_doc_links,
+    reason = "doc comments are the --help text, with Python's [,KEY=VALUE] syntax"
+)]
 struct MatchArgs {
     /// Engine A: brain=NAME[,rev=GIT_REV][,config=PATH][,KEY=VALUE...];
     /// KEY=VALUE changes a brain setting, as in play --black.
@@ -112,8 +116,8 @@ struct MatchArgs {
     #[arg(long, value_name = "N", default_value_t = 3,
           value_parser = clap::value_parser!(u8).range(1..=6))]
     opening_spread: u8,
-    /// Reject openings where either colour already has a forced win (the
-    /// default).
+    /// Reject openings where either colour already has a forced win
+    /// [default].
     #[arg(long, overrides_with = "any_openings")]
     quiet_openings: bool,
     /// Keep openings where a colour already has a forced win.
