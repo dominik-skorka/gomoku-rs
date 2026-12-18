@@ -19,6 +19,9 @@ pub mod judge;
 pub mod report;
 pub mod rules;
 
+#[cfg(test)]
+mod parity;
+
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;

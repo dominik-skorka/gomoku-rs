@@ -293,7 +293,7 @@ fn text(value: &Json) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
     use std::sync::OnceLock;
     use std::time::Instant;
@@ -303,7 +303,7 @@ mod tests {
     /// The `gomoku` binary of the code under test: built once per test
     /// run with the test profile (cheap, the libraries are already built),
     /// since unit tests of a binary get no `CARGO_BIN_EXE_gomoku`.
-    fn program() -> PathBuf {
+    pub(crate) fn program() -> PathBuf {
         static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
         PROGRAM
             .get_or_init(|| {

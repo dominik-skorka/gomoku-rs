@@ -35,7 +35,8 @@ it chooses Python's moves. `threat` (issue
 forced wins by threats (VCF, PNS or VCT) for both sides, answers the
 opponent's, and otherwise plays `alphabeta`; it chooses Python's moves
 too, single-threaded. The `gomoku` binary plays and replays
-games in the terminal. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the
+games in the terminal, and pits engines against each other (`match`) or
+checks them for tactical blunders (`review`). [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the
 crates and types onto the Python packages.
 
 ## Layout
@@ -136,6 +137,36 @@ gomoku match --a brain=threat,rev=main --b threat --games 40 --fail-if-weaker
 
 The options, defaults and report are Python's `gomoku match`; the openings
 differ from Python's for the same `--seed` ([docs/PARITY.md](docs/PARITY.md)).
+
+### Review
+
+A quick tactical check before a long match: A (the baseline) and B (the
+candidate) play a few games as in `match`, and an *oracle*, a proof-number
+threat search with a much larger budget than the brains get, judges every
+engine move. It finds five kinds of blunder: a missed win, a missed block,
+a losing move (with a move that held), an unsound proof, and a claimed
+forced win the game did not bear out. The oracle runs from A's revision by
+default (`--oracle-rev REV`, or `worktree` for the running binary); with
+`--second-oracle` (default) B's own threat search re-judges each blunder,
+and a blunder the two disagree on is DISPUTED. With `--escalate` (default)
+each blunder is asked again, unchanged and then with larger settings: one
+that a setting fixes is TUNING (the report names the setting and its
+think-time cost), one that nothing fixes is a BUG.
+
+```bash
+# The working tree against main, 3 games at a time, the review saved as JSON.
+gomoku review --a brain=threat,rev=main --b brain=threat --games 6 --jobs 3 --out review.json
+
+# A quick look on a small board, without retries or boards in the report.
+gomoku review --a alphabeta,depth=2 --b alphabeta,depth=3 --board-size 9 --no-escalate --no-boards
+```
+
+The report lists each blunder (B's first) with its retries, its verdict and
+the position, then `Verdict: PASS`, `WARN` or `FAIL`. The command exits 1
+on FAIL, when B has more BUG blunders than A. The options (games 2-200,
+default 6; `--oracle-nodes` 200,000; `--oracle-time` 30 s;
+`--escalate-timeout` 300 s; ...), report and JSON file are Python's
+`gomoku review`; see `gomoku review --help`.
 
 ### Playback
 

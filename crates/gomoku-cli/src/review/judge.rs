@@ -810,3 +810,106 @@ fn escalate(
     };
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::client::tests::program;
+    use crate::engine::spec::EngineSpec;
+
+    const OPEN_THREE: [Cell; 5] = [(7, 5), (0, 0), (7, 6), (0, 14), (7, 7)];
+
+    fn alphabeta_slot() -> EngineSlot {
+        let spec = EngineSpec::parse("alphabeta").unwrap();
+        let program = program();
+        EngineSlot::new(Box::new(move || {
+            Engine::start(&spec, &program, 15, Duration::from_secs(120))
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_retry_that_times_out_restarts_the_engine() {
+        let mut slot = alphabeta_slot();
+        let (brain_type, settings) = slot.settings().unwrap();
+        assert_eq!(brain_type, "alphabeta");
+        assert!(settings.contains_key("depth"));
+        // Nothing to shortcut: a full search runs and cannot finish in 10 ms.
+        let quiet = [(7, 7), (8, 8), (6, 9), (9, 5)];
+        let heavy: Map<String, Json> =
+            serde_json::from_str(r#"{"depth": 8, "max_candidates": 60, "vcf_depth": 0}"#).unwrap();
+        let first_pid = format!("{:?}", slot.engine);
+        assert_eq!(
+            slot.retry(&quiet, &heavy, Duration::from_millis(10))
+                .unwrap(),
+            None
+        );
+        assert!(slot.engine.alive());
+        assert_ne!(format!("{:?}", slot.engine), first_pid, "a new process");
+        let light: Map<String, Json> = serde_json::from_str(r#"{"depth": 1}"#).unwrap();
+        let thought = slot
+            .retry(&OPEN_THREE, &light, Duration::from_secs(60))
+            .unwrap()
+            .expect("an answer");
+        assert!(thought.mv.row < 15 && thought.mv.col < 15);
+        // A bad setting is an error reply: the engine is restarted too.
+        let bad: Map<String, Json> = serde_json::from_str(r#"{"depth": 99}"#).unwrap();
+        assert_eq!(
+            slot.retry(&OPEN_THREE, &bad, Duration::from_secs(60))
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn the_oracle_judges_either_side_and_finds_a_losing_move() {
+        let mut slot = alphabeta_slot();
+        let config = OracleConfig {
+            nodes: 20_000,
+            time_s: 10.0,
+            screen_nodes: 5_000,
+            screen_time_s: 2.0,
+            screen_moves: 40,
+        };
+        let mut oracle = EngineOracle::new(&mut slot.engine, config, false);
+        let mut four = OPEN_THREE.to_vec();
+        four.push((14, 0));
+        let (status, mv) = oracle.status(&four, None, false).unwrap();
+        assert_eq!(status, Status::Proved);
+        assert_eq!(mv.map(|m| m.0), Some(7));
+        assert_eq!(
+            oracle
+                .status(&OPEN_THREE, Some(Stone::Black), false)
+                .unwrap()
+                .0,
+            Status::Proved
+        );
+        assert_ne!(
+            oracle.status(&four, Some(Stone::White), false).unwrap().0,
+            Status::Proved
+        );
+
+        // White (ply 5) ignores the open three; blocking an end would have held.
+        let mut moves = OPEN_THREE.to_vec();
+        moves.push((14, 14));
+        let record = GameRecord {
+            opening: 0,
+            a_is_black: true,
+            winner: None,
+            reason: "move limit".to_owned(),
+            moves,
+            a_ms: vec![10.0],
+            b_ms: vec![10.0],
+            paths: vec![None, None],
+        };
+        let review = review_game(0, record, 4, &mut oracle, None, 15).unwrap();
+        let found: Vec<_> = review
+            .blunders
+            .iter()
+            .map(|b| (b.ply, b.kind, b.engine))
+            .collect();
+        assert_eq!(found, [(5, Kind::LosingMove, Side::B)]);
+        assert!(matches!(review.blunders[0].better, Some((7, 4 | 8))));
+        assert_eq!(review.statuses.last().unwrap().unwrap().0, Status::Proved);
+    }
+}
