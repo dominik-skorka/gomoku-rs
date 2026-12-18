@@ -15,6 +15,8 @@
 #![allow(
     clippy::excessive_precision,
     clippy::unreadable_literal,
+    clippy::many_single_char_names,
+    clippy::doc_markdown,
     reason = "constants copied verbatim from fdlibm"
 )]
 
@@ -79,15 +81,21 @@ pub fn erf(x: f64) -> f64 {
     let hx = (x.to_bits() >> 32) as u32;
     let neg = hx >> 31 == 1;
     let ix = hx & 0x7fff_ffff;
-    if ix >= 0x7ff0_0000 { return (if neg {-1.0} else {1.0}) + 1.0 / x; }
+    if ix >= 0x7ff0_0000 {
+        return (if neg { -1.0 } else { 1.0 }) + 1.0 / x;
+    }
     if ix < 0x3feb_0000 {
         if ix < 0x3e30_0000 {
-            if ix < 0x0080_0000 { return 0.0625 * (16.0 * x + (16.0 * EFX) * x); }
+            if ix < 0x0080_0000 {
+                return 0.0625 * (16.0 * x + (16.0 * EFX) * x);
+            }
             return x + EFX * x;
         }
         let z = x * x;
-        let r1 = PP0 + z * PP1; let z2 = z * z;
-        let r2 = PP2 + z * PP3; let z4 = z2 * z2;
+        let r1 = PP0 + z * PP1;
+        let z2 = z * z;
+        let r2 = PP2 + z * PP3;
+        let z4 = z2 * z2;
         let s1 = 1.0 + z * QQ1;
         let s2 = QQ2 + z * QQ3;
         let s3 = QQ4 + z * QQ5;
@@ -97,9 +105,12 @@ pub fn erf(x: f64) -> f64 {
     }
     if ix < 0x3ff4_0000 {
         let s = x.abs() - 1.0;
-        let p1 = PA0 + s * PA1; let s2 = s * s;
-        let q1 = 1.0 + s * QA1; let s4 = s2 * s2;
-        let p2 = PA2 + s * PA3; let s6 = s4 * s2;
+        let p1 = PA0 + s * PA1;
+        let s2 = s * s;
+        let q1 = 1.0 + s * QA1;
+        let s4 = s2 * s2;
+        let p2 = PA2 + s * PA3;
+        let s6 = s4 * s2;
         let q2 = QA2 + s * QA3;
         let p3 = PA4 + s * PA5;
         let q3 = QA4 + s * QA5;
@@ -107,28 +118,43 @@ pub fn erf(x: f64) -> f64 {
         let q = q1 + s2 * q2 + s4 * q3 + s6 * QA6;
         return if neg { -ERX - p / q } else { ERX + p / q };
     }
-    if ix >= 0x4018_0000 { return if neg { 1e-300 - 1.0 } else { 1.0 - 1e-300 }; }
+    if ix >= 0x4018_0000 {
+        return if neg { 1e-300 - 1.0 } else { 1.0 - 1e-300 };
+    }
     let a = x.abs();
     let s = 1.0 / (a * a);
     let (r, big_s) = if ix < 0x4006_db6e {
-        let r1 = RA0 + s * RA1; let s2 = s * s;
-        let t1 = 1.0 + s * SA1; let s4 = s2 * s2;
-        let r2 = RA2 + s * RA3; let s6 = s4 * s2;
-        let t2 = SA2 + s * SA3; let s8 = s4 * s4;
+        let r1 = RA0 + s * RA1;
+        let s2 = s * s;
+        let t1 = 1.0 + s * SA1;
+        let s4 = s2 * s2;
+        let r2 = RA2 + s * RA3;
+        let s6 = s4 * s2;
+        let t2 = SA2 + s * SA3;
+        let s8 = s4 * s4;
         let r3 = RA4 + s * RA5;
         let t3 = SA4 + s * SA5;
         let r4 = RA6 + s * RA7;
         let t4 = SA6 + s * SA7;
-        (r1 + s2 * r2 + s4 * r3 + s6 * r4, t1 + s2 * t2 + s4 * t3 + s6 * t4 + s8 * SA8)
+        (
+            r1 + s2 * r2 + s4 * r3 + s6 * r4,
+            t1 + s2 * t2 + s4 * t3 + s6 * t4 + s8 * SA8,
+        )
     } else {
-        let r1 = RB0 + s * RB1; let s2 = s * s;
-        let t1 = 1.0 + s * SB1; let s4 = s2 * s2;
-        let r2 = RB2 + s * RB3; let s6 = s4 * s2;
+        let r1 = RB0 + s * RB1;
+        let s2 = s * s;
+        let t1 = 1.0 + s * SB1;
+        let s4 = s2 * s2;
+        let r2 = RB2 + s * RB3;
+        let s6 = s4 * s2;
         let t2 = SB2 + s * SB3;
         let r3 = RB4 + s * RB5;
         let t3 = SB4 + s * SB5;
         let t4 = SB6 + s * SB7;
-        (r1 + s2 * r2 + s4 * r3 + s6 * RB6, t1 + s2 * t2 + s4 * t3 + s6 * t4)
+        (
+            r1 + s2 * r2 + s4 * r3 + s6 * RB6,
+            t1 + s2 * t2 + s4 * t3 + s6 * t4,
+        )
     };
     let z = f64::from_bits(a.to_bits() & 0xffff_ffff_0000_0000);
     let r = (-z * z - 0.5625).exp() * ((z - a) * (z + a) + r / big_s).exp();

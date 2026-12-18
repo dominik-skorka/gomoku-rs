@@ -93,7 +93,7 @@ fn game_score(record: &GameRecord) -> f64 {
 }
 
 /// Python's built-in `sum` of floats: Neumaier's compensated summation,
-/// as CPython has done since 3.12.
+/// as `CPython` has done since 3.12.
 fn py_sum(values: impl IntoIterator<Item = f64>) -> f64 {
     let mut total = 0.0_f64;
     let mut compensation = 0.0_f64;
@@ -160,10 +160,17 @@ pub fn summarize(records: &[GameRecord]) -> MatchSummary {
     let margin = 1.96 * se;
     let low = py_max(0.0, score - margin);
     let high = py_min(1.0, score + margin);
+    #[allow(clippy::manual_midpoint, reason = "Python's formula, kept as written")]
     let los = (n > 0).then(|| 0.5 * (1.0 + erf((score - 0.5) / (se * 2.0_f64.sqrt()))));
 
-    let a_ms: Vec<f64> = records.iter().flat_map(|r| r.a_ms.iter().copied()).collect();
-    let b_ms: Vec<f64> = records.iter().flat_map(|r| r.b_ms.iter().copied()).collect();
+    let a_ms: Vec<f64> = records
+        .iter()
+        .flat_map(|r| r.a_ms.iter().copied())
+        .collect();
+    let b_ms: Vec<f64> = records
+        .iter()
+        .flat_map(|r| r.b_ms.iter().copied())
+        .collect();
     let per_move = |ms: &[f64]| if ms.is_empty() { 0.0 } else { mean(ms) };
     MatchSummary {
         games: n,
@@ -242,9 +249,15 @@ mod tests {
         // Python's TestFailIfWeaker outcome sets (20 pairs each), plus a
         // single swept pair and no games.
         let (a, b) = (Some(Side::A), Some(Side::B));
-        assert!(b_is_significantly_weaker(&summarize(&records(&[(a, a); 20]))));
-        assert!(!b_is_significantly_weaker(&summarize(&records(&[(a, b); 20]))));
-        assert!(!b_is_significantly_weaker(&summarize(&records(&[(b, b); 20]))));
+        assert!(b_is_significantly_weaker(&summarize(&records(
+            &[(a, a); 20]
+        ))));
+        assert!(!b_is_significantly_weaker(&summarize(&records(
+            &[(a, b); 20]
+        ))));
+        assert!(!b_is_significantly_weaker(&summarize(&records(
+            &[(b, b); 20]
+        ))));
         assert!(!b_is_significantly_weaker(&summarize(&records(&[(a, a)]))));
         assert!(!b_is_significantly_weaker(&summarize(&[])));
     }

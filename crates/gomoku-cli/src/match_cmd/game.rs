@@ -165,13 +165,13 @@ pub fn play_game(
         } else {
             record.b_ms.push(think_ms);
         }
-        let (mover, other) = if a_to_move {
+        let (this_side, other_side) = if a_to_move {
             (Side::A, Side::B)
         } else {
             (Side::B, Side::A)
         };
         if !board.is_valid_move(mv) {
-            record.winner = Some(other);
+            record.winner = Some(other_side);
             record.reason = format!("illegal move {mv}");
             record.moves = pairs(&moves);
             return Ok(record);
@@ -181,7 +181,7 @@ pub fn play_game(
             .expect("a valid move can be placed");
         moves.push(mv);
         if check_winner(&board, mv, WIN_LENGTH).is_some() {
-            record.winner = Some(mover);
+            record.winner = Some(this_side);
             "five in a row".clone_into(&mut record.reason);
             record.moves = pairs(&moves);
             return Ok(record);
@@ -260,18 +260,24 @@ pub(crate) mod tests {
 
     #[test]
     fn the_move_limit_and_a_full_board_draw() {
-        let cells: Vec<(u8, u8)> = (0..5u8).flat_map(|r| (0..5u8).map(move |c| (r, c))).collect();
+        let cells: Vec<(u8, u8)> = (0..5u8)
+            .flat_map(|r| (0..5u8).map(move |c| (r, c)))
+            .collect();
         let limited = GameRules {
             size: 15,
             max_moves: 12,
         };
         // Stones far apart: no five.
         let spread: Vec<(u8, u8)> = cells.iter().map(|&(r, c)| (r * 3, c * 3)).collect();
-        let (odd, even): (Vec<_>, Vec<_>) = spread.iter().enumerate().partition(|(i, _)| i % 2 == 0);
+        let (odd, even): (Vec<_>, Vec<_>) =
+            spread.iter().enumerate().partition(|(i, _)| i % 2 == 0);
         let mut a = Script(odd.into_iter().map(|(_, m)| *m).collect(), 0);
         let mut b = Script(even.into_iter().map(|(_, m)| *m).collect(), 0);
         let record = play_game(&mut a, &mut b, &[], 0, true, limited).unwrap();
-        assert_eq!((record.winner, record.reason.as_str()), (None, "move limit"));
+        assert_eq!(
+            (record.winner, record.reason.as_str()),
+            (None, "move limit")
+        );
         assert_eq!(record.moves.len(), 12);
 
         // A 5x5 board filled column-major in a pattern without five in a row.
@@ -286,7 +292,10 @@ pub(crate) mod tests {
         let mut a = Script(order.iter().copied().step_by(2).collect(), 0);
         let mut b = Script(order.iter().copied().skip(1).step_by(2).collect(), 0);
         let record = play_game(&mut a, &mut b, &[], 0, true, small).unwrap();
-        assert_eq!((record.winner, record.reason.as_str()), (None, "board full"));
+        assert_eq!(
+            (record.winner, record.reason.as_str()),
+            (None, "board full")
+        );
         assert_eq!(record.moves.len(), 25);
     }
 

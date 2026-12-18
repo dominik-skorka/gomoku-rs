@@ -1,13 +1,13 @@
 //! Command-line interface of the Gomoku engine (binary `gomoku`).
 //!
-//! Port of the phase 1 subset of the Python `gomoku-cli` package:
-//! `gomoku play` and `gomoku playback`.
+//! Port of a subset of the Python `gomoku-cli` package: `gomoku play`,
+//! `gomoku playback` and `gomoku match`.
 
 mod display;
 mod engine;
 mod keyboard;
-mod play;
 mod match_cmd;
+mod play;
 mod playback;
 mod pyfmt;
 mod spec;
@@ -28,6 +28,8 @@ pub enum CliError {
     },
     /// Anything else: printed on stderr, exit code 1.
     Failure(String),
+    /// Exit code 1 after the command printed why (`match --fail-if-weaker`).
+    Silent,
 }
 
 /// Gomoku (Five in a Row) — play from the terminal.
@@ -54,10 +56,79 @@ enum Command {
     /// In a terminal: → next, ← previous, q quit. When stdin is not a
     /// terminal, lines n (next), p (previous) and q (quit); end of input quits.
     Playback(PlaybackArgs),
+    /// Play engine A against engine B and report who is stronger.
+    ///
+    /// Every opening is played twice with colours swapped. Use rev= to pit
+    /// a git revision against the working tree, or config= to compare
+    /// settings:
+    ///
+    ///   gomoku match --a brain=threat,rev=main --b brain=threat --games 40
+    #[command(verbatim_doc_comment)]
+    Match(MatchArgs),
     /// Run one brain as a worker for match and review (JSON lines on
     /// stdin and stdout).
     #[command(hide = true)]
     Engine(EngineArgs),
+}
+
+#[derive(Debug, clap::Args)]
+#[allow(clippy::doc_markdown, reason = "doc comments are the --help text")]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent command-line flags"
+)]
+struct MatchArgs {
+    /// Engine A: brain=NAME[,rev=GIT_REV][,config=PATH][,KEY=VALUE...];
+    /// KEY=VALUE changes a brain setting, as in play --black.
+    #[arg(long = "a", value_name = "TEXT")]
+    spec_a: String,
+    /// Engine B, same format. Without rev= the working tree is used.
+    #[arg(long = "b", value_name = "TEXT")]
+    spec_b: String,
+    /// Games to play (even).
+    #[arg(long, value_name = "N", default_value_t = 20,
+          value_parser = clap::value_parser!(u16).range(2..=10_000))]
+    games: u16,
+    /// Seed for the generated openings.
+    #[arg(long, value_name = "N", default_value_t = 1)]
+    seed: u64,
+    /// Games played in parallel.
+    #[arg(long, value_name = "N", default_value_t = 1,
+          value_parser = clap::value_parser!(u8).range(1..=64))]
+    jobs: u8,
+    /// Board size (N x N).
+    #[arg(long, value_name = "N", default_value_t = 15,
+          value_parser = clap::value_parser!(u8).range(5..=25))]
+    board_size: u8,
+    /// Draw after this many moves.
+    #[arg(long, value_name = "N", default_value_t = 150,
+          value_parser = clap::value_parser!(u16).range(10..=625))]
+    max_moves: u16,
+    /// Stones per opening.
+    #[arg(long, value_name = "N", default_value_t = 7,
+          value_parser = clap::value_parser!(u8).range(0..=12))]
+    opening_stones: u8,
+    /// Radius around centre.
+    #[arg(long, value_name = "N", default_value_t = 3,
+          value_parser = clap::value_parser!(u8).range(1..=6))]
+    opening_spread: u8,
+    /// Reject openings where either colour already has a forced win
+    /// [default].
+    #[arg(long, overrides_with = "any_openings")]
+    quiet_openings: bool,
+    /// Keep openings where a colour already has a forced win.
+    #[arg(long, overrides_with = "quiet_openings")]
+    any_openings: bool,
+    /// Seconds before an engine is failed.
+    #[arg(long, value_name = "SECONDS", default_value_t = 600.0)]
+    move_timeout: f64,
+    /// Write all games as JSON.
+    #[arg(long = "out", value_name = "PATH")]
+    out: Option<PathBuf>,
+    /// Exit with status 1 when B is significantly weaker than A (A's 95%
+    /// score interval above 50%).
+    #[arg(long)]
+    fail_if_weaker: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -171,6 +242,24 @@ fn main() -> ExitCode {
                 .and_then(|record| playback::run(&record, args.from_move));
             ("playback", result)
         }
+        Command::Match(args) => {
+            let options = match_cmd::MatchOptions {
+                a: args.spec_a,
+                b: args.spec_b,
+                games: usize::from(args.games),
+                seed: args.seed,
+                jobs: usize::from(args.jobs),
+                board_size: usize::from(args.board_size),
+                max_moves: usize::from(args.max_moves),
+                opening_stones: usize::from(args.opening_stones),
+                opening_spread: usize::from(args.opening_spread),
+                quiet_openings: !args.any_openings,
+                move_timeout: args.move_timeout,
+                out: args.out,
+                fail_if_weaker: args.fail_if_weaker,
+            };
+            ("match", match_cmd::run(&options))
+        }
         Command::Engine(args) => {
             let options = engine::worker::WorkerOptions {
                 brain: args.brain,
@@ -190,5 +279,6 @@ fn main() -> ExitCode {
             eprintln!("error: {message}");
             ExitCode::FAILURE
         }
+        Err(CliError::Silent) => ExitCode::FAILURE,
     }
 }

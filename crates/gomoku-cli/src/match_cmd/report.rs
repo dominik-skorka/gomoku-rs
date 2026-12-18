@@ -122,7 +122,11 @@ impl Progress {
             record.moves.len(),
             record.reason
         );
-        let _ = write!(line, "  \u{2014} A {}  B {}  = {}", self.a, self.b, self.draws);
+        let _ = write!(
+            line,
+            "  \u{2014} A {}  B {}  = {}",
+            self.a, self.b, self.draws
+        );
         line
     }
 }

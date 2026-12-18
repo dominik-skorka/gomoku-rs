@@ -2,7 +2,7 @@
 //! `json.dumps(value, indent=1)`.
 //!
 //! `gomoku match --out` must write the same file as Python's
-//! `save_records`, and serde_json differs in float form (`1e-5` against
+//! `save_records`, and `serde_json` differs in float form (`1e-5` against
 //! Python's `1e-05`), escapes (UTF-8 against `\uXXXX`) and non-finite
 //! numbers, so this small writer replaces it for that file.
 
@@ -197,7 +197,10 @@ mod tests {
         assert_eq!(py_float(-2.5e-7), "-2.5e-07");
         assert_eq!(py_float(0.0), "0.0");
         assert_eq!(py_float(-0.0), "-0.0");
-        assert_eq!(py_float(1.382_227_665_658_319_9e-14), "1.3822276656583199e-14");
+        assert_eq!(
+            py_float(1.382_227_665_658_319_9e-14),
+            "1.3822276656583199e-14"
+        );
     }
 
     #[test]
