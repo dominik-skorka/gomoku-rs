@@ -153,3 +153,12 @@ pub fn threat_settings(settings: &Value) -> ThreatSettings {
         other => panic!("{settings}: {other:?}"),
     }
 }
+
+/// `alphabeta` settings from a fixture table, through the registry (as
+/// Python's fixtures build them, through `resolve_brain`).
+pub fn alphabeta_spec(settings: &Value) -> AlphaBetaSettings {
+    match resolve_spec("alias", &alias_table("alphabeta", settings)) {
+        Ok(BrainSpec::AlphaBeta(s)) => s,
+        other => panic!("{settings}: {other:?}"),
+    }
+}

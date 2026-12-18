@@ -117,7 +117,12 @@ cell), `alphabeta_ordering.rs` (wins, threats, forks, the urgent move),
 `priors.rs` (pattern priors, shared later with MCTS) and `opening.rs`
 (board symmetries and the opening book). The quiescence search is the
 free function `quiesce` in `alphabeta_quiescence.rs` (#17), generic over
-the `Evaluator` through its `QuiesceCtx`. The threat scans of the
+the `Evaluator` through its `QuiesceCtx`, which also carries the VCF probe
+at the leaves (`qs_vcf_depth`, its own `ThreatCache`; #33). The stages
+before the main search are free functions in `alphabeta_root.rs` (#33):
+`root_vcf` (an instant win, our VCF, a breaker of the opponent's VCF,
+ranked through a `rank` closure that is the brain's `search_defence`) and
+`selective_pns`. The threat scans of the
 `threat` phase start in `threat_detect.rs` (#28): winning cells, fours and
 threes with their defences, the short-circuit checks and
 `probe_immediate`, ported from the JIT kernels; `evaluate::find_fork_cells`
@@ -193,7 +198,8 @@ the decision's own `SearchState`.
 | `alphabeta_ordering::*`, `line_patterns::*` | brain | Move classification for the `alphabeta` ordering: `check_win`, `split_threats`, `find_urgent_move`, four and three threats | `gomoku_brain.alphabeta_ordering`, `line_patterns`, `evaluate_jit` kernels |
 | `priors::compute_priors` | brain | Normalised pattern priors of candidates, bit-equal to Python's JIT kernel | `gomoku_brain.priors` |
 | `opening::{Symmetry, deduplicate_by_symmetry, lookup_opening_book}` | brain | The 8 board symmetries, symmetric duplicates removed, the 15x15 opening book | `gomoku_brain.opening` |
-| `alphabeta_quiescence::{quiesce, QuiesceCtx, get_threat_moves}` | brain | Quiescence search along forcing moves (wins, mandatory blocks, fours) on a `SearchState`, with a stand-pat evaluation cache | `gomoku_brain.alphabeta_quiescence` |
+| `alphabeta_quiescence::{quiesce, QuiesceCtx, get_threat_moves, VCF_CACHE_MAX}` | brain | Quiescence search along forcing moves (wins, mandatory blocks, fours) on a `SearchState`, with a stand-pat evaluation cache and the leaf VCF probe | `gomoku_brain.alphabeta_quiescence` |
+| `alphabeta_root::{root_vcf, selective_pns, RootVcfLimits}` | brain | The stages before the `alphabeta` main search: an instant win, our VCF, the reply to the opponent's VCF (breakers classified, then compared by the `DefencePolicy`, or scored and probed with PNS), and the selective PNS of our three attacks | `gomoku_brain.alphabeta_root` |
 | `threat_detect::{find_winning_move, find_four_threats, find_three_threats, has_any_four_threat, has_unblockable_four, count_distinct_three_cells, line_cells, probe_immediate, Immediate}` | brain | Threat scans over the radius-2 cells: the first cell making five, fours with their defence (unblockable first), threes with their defences (most lines first), short-circuit checks, the immediate win or block | `gomoku_brain.threat_detect`, `evaluate_jit` kernels |
 | `evaluate::find_fork_cells` | brain | Empty cells where two or more threat lines of a side meet, split threes and fours optionally counted | `gomoku_brain.evaluate.find_fork_cells` |
 | `threat_space::{ThreatSpace, DEFAULT_THREAT_SPACE, RUNS_ONLY_THREAT_SPACE}` | brain | The attack threats and defence replies a forced-win search considers | `gomoku_brain.threat_space` |
@@ -206,7 +212,7 @@ the decision's own `SearchState`.
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
 | `AlphaBetaBasicBrain<E, G>` | brain | Rust only (`alphabeta_basic`): negamax with a fail-soft alpha-beta window, no move ordering or tables; same move and score as negamax, fewer positions | none |
-| `AlphaBetaBrain<E, G>`, `AlphaBetaSettings`, `DefencePolicy`, `emergency_move` | brain | `alphabeta` search core (VCF and PNS off) with its time limit: book, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions, quiescence; Python's moves (`alphabeta.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; the search ignores those of features not ported yet. `search_on_budget` (a caller's budget) and `search_defence` (a constrained root) for the `threat` brain; `emergency_move` its last resort | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
+| `AlphaBetaBrain<E, G>`, `AlphaBetaSettings`, `DefencePolicy`, `emergency_move` | brain | `alphabeta` with its time limit: book, the root stages, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions, quiescence (with its VCF probe); Python's moves (`alphabeta.json`, `alphabeta_vcf.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; only the file `opening_book` and `probe_threads` above 1 are not ported (#34, single-threaded). `search_on_budget` (a caller's budget) and `search_defence` (a constrained root) for the `threat` brain; `emergency_move` its last resort | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
 | `ThreatBrain`, `ThreatSettings`, `ThreatSpaces`, `ThreatAttack`, `ThreatDefence`, `ThreatForks`, `ThreatSearchKind` | brain | The `threat` brain and its settings with the nested `threats` tables and the optional `fallback` (`AlphaBetaSettings`); `choose_with_clock` on an injected clock; Python's moves (`threat.json`) | `gomoku_brain.threat`, `gomoku.settings.ThreatBrainSettings` |
 | `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock; `expired()` and `checkpoint()` never read it without a limit, `checkpoint()` returns `Err(SearchTimeout)` once it has passed; `child(seconds)` a shorter deadline within it; `shortened(seconds)` an earlier one without a read; `remaining()` the seconds left; `deadline()` | `gomoku_brain.search_budget` |
 | `SearchOutcome` | brain | `search()` result of negamax, `alphabeta_basic` and `alphabeta`: move, score, positions searched | none |

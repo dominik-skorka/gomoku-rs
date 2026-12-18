@@ -2,8 +2,9 @@
 //! (`threat_settings.json`, #32).
 //!
 //! A table Python accepts must give the same settings, unless it sets a
-//! feature not ported yet: `probe_threads` above 1, then the first such
-//! field of the fallback (in Python's order), rejected with [`NOT_PORTED`].
+//! feature not ported yet: `probe_threads` above 1, then the fallback's
+//! file `opening_book` or `probe_threads` above 1 (in Python's order),
+//! rejected with [`NOT_PORTED`].
 //! A table Python rejects must fail on one of Python's error fields (the
 //! dotted path of a nested table).
 
@@ -101,19 +102,15 @@ fn first_not_ported(valid: &Json) -> Option<String> {
         return None;
     }
     let set = |field: &str| match &fallback[field] {
+        Json::Number(n) if field == "probe_threads" => n.as_u64() != Some(1),
         Json::Number(n) => n.as_f64() != Some(0.0),
         Json::String(s) => !s.is_empty(),
         other => panic!("{field}: {other}"),
     };
-    [
-        "vcf_depth",
-        "qs_vcf_depth",
-        "opening_book",
-        "selective_pns_nodes",
-    ]
-    .into_iter()
-    .find(|field| set(field))
-    .map(|field| format!("fallback.{field}"))
+    ["opening_book", "probe_threads"]
+        .into_iter()
+        .find(|field| set(field))
+        .map(|field| format!("fallback.{field}"))
 }
 
 /// The field a Rust error is about, without the alias prefix.
@@ -166,8 +163,9 @@ fn threat_settings_verdicts_match_python() {
         }
     }
     println!("{accepted} accepted, {not_ported} not ported, {rejected} rejected");
-    // Exact counts: a case changing category shows.
-    assert_eq!((accepted, not_ported, rejected), (37, 6, 29));
+    // Exact counts: a case changing category shows. The three tables with
+    // only fallback VCF/PNS fields not ported moved to "accepted" with #33.
+    assert_eq!((accepted, not_ported, rejected), (40, 3, 29));
 }
 
 #[test]

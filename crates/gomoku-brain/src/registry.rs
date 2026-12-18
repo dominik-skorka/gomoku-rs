@@ -368,11 +368,11 @@ fn alphabeta_fields(
             _ => return Err(invalid(prefix, k, "unknown setting")),
         }
     }
+    // The file opening book comes with #34; the breaker probes run on one
+    // thread.
     let not_ported = [
-        ("vcf_depth", s.vcf_depth != 0),
-        ("qs_vcf_depth", s.qs_vcf_depth != 0),
         ("opening_book", opening_book_set),
-        ("selective_pns_nodes", s.selective_pns_nodes != 0),
+        ("probe_threads", s.probe_threads > 1),
     ];
     let first = not_ported.iter().find(|(_, set)| *set).map(|(f, _)| *f);
     Ok((s, first))

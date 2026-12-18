@@ -2,8 +2,9 @@
 //! (`alphabeta_settings.json`, #19).
 //!
 //! A table Python accepts must give the same settings, unless it sets a
-//! feature not ported yet: then the first such field (in Python's order)
-//! is rejected with [`NOT_PORTED`]. A table Python rejects must fail on one
+//! feature not ported yet (a file `opening_book`, `probe_threads` above
+//! 1): then the first such field (in Python's order) is rejected with
+//! [`NOT_PORTED`]. A table Python rejects must fail on one
 //! of Python's error fields.
 
 mod common;
@@ -63,18 +64,14 @@ fn dump(s: &AlphaBetaSettings) -> Json {
 /// Python's field order.
 fn first_not_ported(valid: &Json) -> Option<&'static str> {
     let set = |field: &str| match &valid[field] {
+        Json::Number(n) if field == "probe_threads" => n.as_u64() != Some(1),
         Json::Number(n) => n.as_f64() != Some(0.0),
         Json::String(s) => !s.is_empty(),
         other => panic!("{field}: {other}"),
     };
-    [
-        "vcf_depth",
-        "qs_vcf_depth",
-        "opening_book",
-        "selective_pns_nodes",
-    ]
-    .into_iter()
-    .find(|field| set(field))
+    ["opening_book", "probe_threads"]
+        .into_iter()
+        .find(|field| set(field))
 }
 
 /// The field a Rust error is about, without the alias prefix.
@@ -134,6 +131,7 @@ fn alphabeta_settings_verdicts_match_python() {
     }
     println!("{accepted} accepted, {not_ported} not ported, {rejected} rejected");
     // Exact counts: a case changing category shows. The three tables with
-    // only `time_limit_s` not ported moved to "accepted" with #20.
-    assert_eq!((accepted, not_ported, rejected), (79, 7, 61));
+    // only `time_limit_s` not ported moved to "accepted" with #20, and the
+    // four with only VCF/PNS fields not ported with #33.
+    assert_eq!((accepted, not_ported, rejected), (83, 3, 61));
 }
