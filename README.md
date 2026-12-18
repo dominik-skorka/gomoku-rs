@@ -117,6 +117,26 @@ setting of Python's `ThreatBrainSettings` with its nested tables
 `opening_book` are errors. As in Python, `[diagnostics] top_candidates` is recorded as the
 `alphabeta` setting of that name unless the alias sets it.
 
+### Match
+
+Two engines play each other over generated openings; every opening is
+played twice with colours swapped, and the report gives the score with a
+95% interval over opening pairs, the Elo difference and the likelihood that
+A is stronger. An engine is a brain (with settings changed as in `play`),
+optionally from another git revision (`rev=`, built once and cached in
+`~/.cache/gomoku-match`) or with another config file (`config=`):
+
+```bash
+# Two settings of one brain, 4 games at a time, all games saved as JSON.
+gomoku match --a alphabeta,depth=4 --b alphabeta,depth=3 --games 40 --jobs 4 --out match.json
+
+# The working tree against main; exit 1 if the working tree is significantly weaker.
+gomoku match --a brain=threat,rev=main --b threat --games 40 --fail-if-weaker
+```
+
+The options, defaults and report are Python's `gomoku match`; the openings
+differ from Python's for the same `--seed` ([docs/PARITY.md](docs/PARITY.md)).
+
 ### Playback
 
 ```bash

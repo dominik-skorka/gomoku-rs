@@ -9,11 +9,8 @@
 //! [`source`] finds the binary: the running one for the working tree, or a
 //! build of another revision cached per commit.
 
-#[allow(dead_code, reason = "used by gomoku match and review (#45, #47)")]
 pub mod client;
 pub mod protocol;
-#[allow(dead_code, reason = "used by gomoku match and review (#45, #47)")]
 pub mod source;
-#[allow(dead_code, reason = "used by gomoku match and review (#45, #47)")]
 pub mod spec;
 pub mod worker;

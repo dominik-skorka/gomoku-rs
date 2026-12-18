@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use toml::Value;
 
+use crate::pyfmt::py_float;
 use crate::spec::{parse_overrides, py_repr, split_parts};
 
 /// Which brain to run, from which code, with which config and settings.
@@ -157,33 +158,6 @@ fn py_str(value: &Value) -> String {
     }
 }
 
-/// Python's `repr` of a float: shortest digits, `.0` for whole numbers,
-/// exponent form (`1e+20`, `1e-05`) below 1e-4 and from 1e16, `inf`,
-/// `nan`.
-fn py_float(f: f64) -> String {
-    if f.is_nan() {
-        return "nan".to_owned();
-    }
-    if f.is_infinite() {
-        return if f > 0.0 { "inf" } else { "-inf" }.to_owned();
-    }
-    let magnitude = f.abs();
-    if magnitude != 0.0 && !(1e-4..1e16).contains(&magnitude) {
-        let text = format!("{f:e}");
-        let (mantissa, exponent) = text.split_once('e').expect("{:e} has an exponent");
-        let (sign, digits) = match exponent.strip_prefix('-') {
-            Some(digits) => ('-', digits),
-            None => ('+', exponent),
-        };
-        return format!("{mantissa}e{sign}{digits:0>2}");
-    }
-    if f.fract() == 0.0 {
-        format!("{f:.1}")
-    } else {
-        format!("{f}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,20 +240,5 @@ mod tests {
             let err = EngineSpec::parse(text).unwrap_err();
             assert!(err.starts_with("Invalid engine spec"), "{text:?}: {err}");
         }
-    }
-
-    #[test]
-    fn floats_print_like_python() {
-        assert_eq!(py_float(8.0), "8.0");
-        assert_eq!(py_float(2.5), "2.5");
-        assert_eq!(py_float(0.1), "0.1");
-        assert_eq!(py_float(f64::INFINITY), "inf");
-        assert_eq!(py_float(1e20), "1e+20");
-        assert_eq!(py_float(1.5e16), "1.5e+16");
-        assert_eq!(py_float(1e15), "1000000000000000.0");
-        assert_eq!(py_float(1e-5), "1e-05");
-        assert_eq!(py_float(0.0001), "0.0001");
-        assert_eq!(py_float(-2.5e-7), "-2.5e-07");
-        assert_eq!(py_float(0.0), "0.0");
     }
 }
