@@ -44,14 +44,19 @@ jobs:
           fetch-depth: 0 # the baseline revision is exported from history
           persist-credentials: false
       - name: Resolve the baseline
-        run: echo "BASE_SHA=$(git rev-parse --verify "$BASE^{commit}")" >> "$GITHUB_ENV"
+        run: |
+          sha=$(git rev-parse --verify "$BASE^{commit}")
+          echo "BASE_SHA=$sha" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # Built `rev=` engines, shared with review.yml.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Built `rev=` engines (`gomoku match` cache), one entry per baseline.
+      # No fallback to an older entry: `git archive` gives the exported files
+      # their commit time, so cargo could take an older build in the shared
+      # target as fresh. Saved below even when the review or match fails.
+      - id: engines
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/gomoku-match
           key: gomoku-match-${{ runner.os }}-${{ env.BASE_SHA }}
-          restore-keys: gomoku-match-${{ runner.os }}-
       - name: Build
         run: cargo build --release --locked
       - name: Blunder review
@@ -76,14 +81,14 @@ jobs:
             sed -n '/^Games:/,$p' match/match.txt 2>/dev/null
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Keep only the baseline in the engine cache
-        if: always()
-        run: |
-          find ~/.cache/gomoku-match -mindepth 1 -maxdepth 1 ! -name target \
-            ! -name "$BASE_SHA" ! -name "$BASE_SHA.lock" -exec rm -rf {} + 2>/dev/null || true
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && env.BASE_SHA != '' && steps.engines.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/gomoku-match
+          key: gomoku-match-${{ runner.os }}-${{ env.BASE_SHA }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: match
           path: match/
-          if-no-files-found: ignore
+          if-no-files-found: warn
