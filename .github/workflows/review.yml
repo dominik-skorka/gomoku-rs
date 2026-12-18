@@ -51,7 +51,8 @@ jobs:
       # Built `rev=` engines (`gomoku match` cache), one entry per baseline.
       # No fallback to an older entry: `git archive` gives the exported files
       # their commit time, so cargo could take an older build in the shared
-      # target as fresh. Saved below even when the review or match fails.
+      # target as fresh. Saved below even when the review or match fails (not when
+      # the run is cancelled, which could store a half-built engine).
       - id: engines
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -75,7 +76,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && env.BASE_SHA != '' && steps.engines.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && env.BASE_SHA != '' && steps.engines.outputs.cache-hit != 'true' }}
         with:
           path: ~/.cache/gomoku-match
           key: gomoku-match-${{ runner.os }}-${{ env.BASE_SHA }}
