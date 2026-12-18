@@ -12,7 +12,7 @@ Three crates; each depends only on the ones above it
 
 ```mermaid
 flowchart TD
-    cli["gomoku-cli<br/>binary gomoku: play, playback"] --> brain["gomoku-brain<br/>brains, evaluation, move generation"]
+    cli["gomoku-cli<br/>binary gomoku: play, playback, match"] --> brain["gomoku-brain<br/>brains, evaluation, move generation"]
     cli --> core["gomoku-core<br/>board, rules, game loop, settings, recordings"]
     brain --> core
 ```
@@ -21,7 +21,7 @@ flowchart TD
 |---|---|---|
 | `crates/gomoku-core` | `Board`, rules and win detection, `Game` loop, `Settings` from `gomoku.toml`, `GameRecorder` and recordings | `packages/gomoku` |
 | `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only), `alphabeta` (search core, #18), `threat` (#32); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
-| `crates/gomoku-cli` | `gomoku play`, `gomoku playback`; the engine worker for `match` and `review` (`gomoku engine`, #44) | `packages/gomoku-cli` |
+| `crates/gomoku-cli` | `gomoku play`, `gomoku playback`, `gomoku match` (#45); the engine worker for `match` and `review` (`gomoku engine`, #44) | `packages/gomoku-cli` |
 
 ## Interfaces
 
@@ -300,6 +300,42 @@ which the system releases if a build is interrupted. `<cache>` is per user:
 user can plant a binary in it. Only revisions that have `gomoku engine` (#44
 onwards) can be engines; a `rev` starting with `-` is rejected. Delete
 `<cache>` to clear the cache.
+
+## `gomoku match`
+
+`match_cmd` ports the playing and statistics half of Python's `match.py`:
+
+```mermaid
+flowchart LR
+    specs["EngineSpec A, B"] --> programs["source::resolve_program<br/>(rev= builds)"]
+    seed["--seed"] --> openings["openings::generate_openings<br/>SplitMix64, no five, PNS quiet filter"]
+    openings --> schedule
+    programs --> schedule["schedule::play_schedule<br/>--jobs threads, one engine pair each"]
+    schedule -->|"each finished game"| progress["report::Progress line"]
+    schedule -->|"records in schedule order"| stats["stats::summarize"]
+    stats --> report["report::format_summary, save_records"]
+```
+
+- `openings`: `pairs = ceil(games / 2)` distinct openings of `--opening-stones`
+  cells from the square around the centre, drawn with a partial
+  Fisher-Yates shuffle on `SplitMix64`; an opening with five in a row, or
+  (with quiet openings) one in which `pns_threat_status` (3,000 nodes, 5 s)
+  proves a win for either colour, is drawn again.
+- `game::play_game` plays one game against two `MoveSource`s (a trait for
+  "answers a move"; `Engine` implements it, tests use scripts): an illegal
+  move loses, five in a row wins, `min(max_moves, size²)` moves draw.
+- `schedule::play_schedule` runs `--jobs` threads in `std::thread::scope`.
+  They take games from one shared index (an `AtomicUsize`), like Python's
+  thread pool, and keep their engine pair from game to game. Finished
+  games go over a channel to the calling thread, which prints the progress
+  line in finishing order and keeps the records in schedule order. The
+  first error stops the queue; every engine is dropped, and so killed, when
+  its thread ends. A panicking game becomes an error.
+- `stats::summarize` and `report` reproduce Python's numbers and text
+  exactly: `py_sum` is CPython's compensated `sum`, `erf` is glibc's
+  `s_erf.c` (Rust's std has none), Elo is rounded half to even, and
+  `pyfmt::PyJson` writes `json.dumps(indent=1)` (Python's float `repr`,
+  ASCII escapes) for `--out`.
 
 ## Parity
 
