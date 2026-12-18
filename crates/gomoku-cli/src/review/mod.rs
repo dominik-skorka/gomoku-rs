@@ -23,7 +23,6 @@ pub mod rules;
 mod parity;
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use gomoku_core::Move;
@@ -34,7 +33,7 @@ use crate::engine::source::{describe_rev, find_repo, resolve_program};
 use crate::engine::spec::EngineSpec;
 use crate::match_cmd::game::{GameRecord, GameRules, Side, play_game};
 use crate::match_cmd::openings::{self, OpeningRules};
-use crate::match_cmd::schedule::{run_schedule, schedule};
+use crate::match_cmd::schedule::{game_name, run_schedule, schedule};
 use judge::{EngineOracle, EngineSlot, OracleConfig, Settle};
 use rules::Cell;
 
@@ -434,7 +433,7 @@ pub fn run(options: &ReviewOptions) -> Result<(), CliError> {
         escalate: options.escalate,
         timeout: escalate_timeout,
     };
-    let progress = Mutex::new(0_usize);
+    let mut done = 0;
     let total = games.len();
     let reviews = run_schedule(
         start,
@@ -449,12 +448,10 @@ pub fn run(options: &ReviewOptions) -> Result<(), CliError> {
             };
             play_and_review(slots, &game, game_rules, config, use_second, settle)
         },
+        game_name,
         |review| {
-            let mut done = progress
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *done += 1;
-            println!("{}", report::game_line(review, *done, total));
+            done += 1;
+            println!("{}", report::game_line(review, done, total));
         },
     )
     .map_err(|e| CliError::Failure(e.0))?;

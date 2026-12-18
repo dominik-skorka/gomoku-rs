@@ -35,7 +35,9 @@ pub fn schedule(pairs: Range<usize>, openings: usize) -> Result<Vec<(usize, bool
 
 /// Run `job` on every item of `items` on `jobs` threads. `start` makes a
 /// thread's resources on its first item; `job` gets them, the item's
-/// index and the item. `on_done` sees each result as it finishes.
+/// index and the item. `on_done` sees each result as it finishes, on the
+/// calling thread. `name` names an item (by index and item) in the error
+/// of a job that panicked.
 ///
 /// The first error stops the queue: items already running finish, no new
 /// item starts, and the error is returned. Resources are dropped (engine
@@ -49,6 +51,7 @@ pub fn run_schedule<I, R, T>(
     items: &[I],
     jobs: usize,
     job: impl Fn(&mut R, usize, &I) -> Result<T, EngineError> + Sync,
+    name: impl Fn(usize, &I) -> String + Sync,
     mut on_done: impl FnMut(&T),
 ) -> Result<Vec<T>, EngineError>
 where
@@ -64,7 +67,7 @@ where
         let (sender, results) = channel::<(usize, Result<T, EngineError>)>();
         for _ in 0..jobs.clamp(1, items.len().max(1)) {
             let sender = sender.clone();
-            let (start, job, next, stop) = (&start, &job, &next, &stop);
+            let (start, job, name, next, stop) = (&start, &job, &name, &next, &stop);
             scope.spawn(move || {
                 let mut resources: Option<R> = None;
                 while !stop.load(Ordering::SeqCst) {
@@ -80,7 +83,8 @@ where
                         catch_unwind(AssertUnwindSafe(|| job(made, slot, item))).unwrap_or_else(
                             |_| {
                                 Err(EngineError(format!(
-                                    "Game {slot} failed: a worker thread panicked"
+                                    "{} failed: a worker thread panicked",
+                                    name(slot, item)
                                 )))
                             },
                         )
@@ -117,6 +121,12 @@ where
         .collect()
 }
 
+/// `Game N (opening K)`: a scheduled game in error messages.
+#[must_use]
+pub fn game_name(slot: usize, &(opening, _): &(usize, bool)) -> String {
+    format!("Game {slot} (opening {opening})")
+}
+
 /// Play both colours of every opening in `pairs` (indices into
 /// `openings`), A as Black first, on `jobs` threads (Python's
 /// `play_schedule`). `start` makes a thread's pair of engines (A, B);
@@ -145,6 +155,7 @@ where
         |(a, b): &mut (S, S), _, &(opening, a_is_black)| {
             play_game(a, b, &openings[opening], opening, a_is_black, rules, false)
         },
+        game_name,
         on_game,
     )
 }
@@ -284,7 +295,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            err.0.starts_with("Game ") && err.0.ends_with("a worker thread panicked"),
+            err.0.contains("opening 2") && err.0.contains("panicked"),
             "{}",
             err.0
         );
@@ -315,6 +326,7 @@ mod tests {
                     *count += 1;
                     Ok((slot, item * 2))
                 },
+                |slot, _| format!("item {slot}"),
                 |_| seen += 1,
             )
             .unwrap();
