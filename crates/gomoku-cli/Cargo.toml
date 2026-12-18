@@ -22,7 +22,8 @@ serde_json.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+# Exact float parsing for the match_summary.json parity test.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 toml.workspace = true
 
 [lints]

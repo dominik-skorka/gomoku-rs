@@ -7,7 +7,9 @@ mod display;
 mod engine;
 mod keyboard;
 mod play;
+mod match_cmd;
 mod playback;
+mod pyfmt;
 mod spec;
 
 use std::path::PathBuf;

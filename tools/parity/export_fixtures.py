@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 14
+GENERATOR_VERSION = 15
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -2500,6 +2500,98 @@ def alphabeta_vcf_games_fixture() -> list[dict[str, Any]]:
 # ── main ────────────────────────────────────────────────────────────────────
 
 
+# ── match statistics (gomoku_cli.match, #45) ─────────────────────────────────
+
+
+def match_record_sets() -> list[tuple[str, list[tuple[str | None, str | None]]]]:
+    """Named outcome lists: one ``(winner with A black, winner with A white)`` per opening pair."""
+    sets: list[tuple[str, list[tuple[str | None, str | None]]]] = [
+        ("empty", []),
+        ("one split pair", [("a", "b")]),
+        ("one swept pair", [("a", "a")]),
+        ("one drawn pair", [(None, None)]),
+        ("even", [("a", "b")] * 10),
+        ("whitewash a", [("a", "a")] * 3),
+        ("whitewash b", [("b", "b")] * 3),
+        ("split both ways", [("a", "b"), ("b", "a")]),
+        ("swept 10 of 50", [("a", "b")] * 40 + [("a", "a")] * 10),
+        ("all draws", [(None, None)] * 4),
+        ("draws and wins", [("a", None), (None, "b"), ("a", "a"), (None, None)]),
+        ("b stronger", [("b", "b")] * 20 + [("a", "b")] * 5),
+        ("a stronger", [("a", "a")] * 20),
+        ("a slightly stronger", [("a", "a")] * 3 + [("a", "b")] * 17),
+    ]
+    rng = random.Random(45)
+    for index in range(16):
+        pairs = rng.randint(1, 60)
+        weights = [rng.random() for _ in range(3)]
+        outcomes = [
+            (rng.choices(["a", "b", None], weights)[0], rng.choices(["a", "b", None], weights)[0]) for _ in range(pairs)
+        ]
+        sets.append((f"random {index}", outcomes))
+    return sets
+
+
+def match_summary_fixture() -> list[dict[str, Any]]:
+    """Python's ``summarize``, ``format_summary`` and ``save_records`` on synthetic matches.
+
+    The records are the ``games`` of the saved payload.
+    """
+    import dataclasses
+    import tempfile
+
+    from gomoku_cli.match import EngineSpec, GameRecord, format_summary, save_records, summarize
+
+    reasons = {"a": "five in a row", "b": "five in a row", None: "move limit"}
+    specs = [
+        (EngineSpec(brain="x"), EngineSpec(brain="y")),
+        (EngineSpec(brain="threat", rev="main"), EngineSpec(brain="threat", overrides={"depth": 8, "pns_nodes": 60000})),
+        (
+            EngineSpec(brain="alphabeta", config=Path("alt.toml"), overrides={"fallback": {"depth": 3}}),
+            EngineSpec(brain="alphabeta", rev="v0.1.0", overrides={"use_null_move": False, "vcf_breaker_time_s": 2.0}),
+        ),
+    ]
+    rng = random.Random(4545)
+    cases = []
+    for index, (name, outcomes) in enumerate(match_record_sets()):
+        records = []
+        for opening, pair in enumerate(outcomes):
+            for a_black, winner in zip((True, False), pair, strict=True):
+                n = rng.randint(1, 9)
+                moves = [(rng.randrange(15), rng.randrange(15)) for _ in range(n)]
+                a_moves = (n + (0 if a_black else 1)) // 2
+                a_ms = [round(rng.uniform(0.0, 2000.0), rng.choice([0, 1, 3, 6])) for _ in range(a_moves)]
+                b_ms = [round(rng.expovariate(0.01), rng.choice([0, 2, 5])) for _ in range(n - a_moves)]
+                reason = reasons[winner] if rng.random() < 0.9 else "illegal move H8"
+                records.append(GameRecord(opening, a_black, winner, reason, moves, a_ms, b_ms))
+        summary = summarize(records)
+        spec_a, spec_b = specs[index % len(specs)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "match.json"
+            save_records(path, spec_a, spec_b, records, summary)
+            payload = path.read_text()
+        spec_json = [
+            {
+                "brain": s.brain,
+                "rev": s.rev,
+                "config": None if s.config is None else str(s.config),
+                "overrides": s.overrides,
+                "label": s.label,
+            }
+            for s in (spec_a, spec_b)
+        ]
+        cases.append(
+            {
+                "id": name,
+                "specs": spec_json,
+                "summary": dataclasses.asdict(summary),
+                "report": format_summary(spec_a, spec_b, summary),
+                "payload": payload,
+            }
+        )
+    return cases
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="fixture directory (default: %(default)s)")
@@ -2589,6 +2681,7 @@ def main() -> int:
         {"plans": alphabeta_vcf_timeout_plans()},
     )
     write_json_rows(out / "alphabeta_vcf_games.json", "games", alphabeta_vcf_games_fixture())
+    write_json_rows(out / "match_summary.json", "cases", match_summary_fixture())
     write_json(
         manifest_path,
         {
