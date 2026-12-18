@@ -20,15 +20,15 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(600);
 /// Why a game, a match or a review stopped (Python's `EngineError`): an
 /// engine process died, timed out or broke the protocol, or the schedule
 /// around the engines failed. Engine variants name the engine's label.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     /// The worker process could not be started.
-    #[error("Engine {label} could not start: {reason}")]
+    #[error("Engine {label} could not start: {source}")]
     Start {
         /// The engine's label.
         label: String,
         /// The operating system's error.
-        reason: String,
+        source: std::io::Error,
     },
     /// The worker answered `{"error": ...}` (an unknown brain, an invalid
     /// setting, a bad request).
@@ -46,12 +46,12 @@ pub enum EngineError {
         label: String,
     },
     /// The worker's output could not be read.
-    #[error("Engine {label} could not be read: {reason}")]
+    #[error("Engine {label} could not be read: {source}")]
     Unreadable {
         /// The engine's label.
         label: String,
         /// The read error.
-        reason: String,
+        source: std::io::Error,
     },
     /// The worker did not answer in time; it has been killed.
     #[error("Engine {label} did not answer within {:.0}s", .timeout.as_secs_f64())]
@@ -98,12 +98,12 @@ pub enum EngineError {
         game: String,
     },
     /// A brain's settings cannot be escalated in a review.
-    #[error("Cannot escalate {brain_type}: {reason}")]
+    #[error("Cannot escalate {brain_type}: {source}")]
     Escalation {
         /// The brain type.
         brain_type: String,
         /// The missing or invalid setting.
-        reason: String,
+        source: crate::review::rules::EscalationError,
     },
 }
 
@@ -198,9 +198,9 @@ impl Engine {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| EngineError::Start {
+            .map_err(|source| EngineError::Start {
                 label: label.clone(),
-                reason: e.to_string(),
+                source,
             })?;
         let stdin = child.stdin.take();
         let stdout = child
@@ -326,9 +326,9 @@ impl Engine {
                 Ok(Json::Object(map)) => Ok(map),
                 _ => Err(self.protocol_error(&format!("unexpected line {line:?}"))),
             },
-            Ok(Err(e)) => Err(EngineError::Unreadable {
+            Ok(Err(source)) => Err(EngineError::Unreadable {
                 label: self.label.clone(),
-                reason: e.to_string(),
+                source,
             }),
             Err(RecvTimeoutError::Timeout) => {
                 self.close();

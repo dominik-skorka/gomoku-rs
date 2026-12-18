@@ -227,7 +227,7 @@ Errors are typed enums in the library crates (`ConfigError`, `MoveError`,
 (#55): `ParseError`, `OverrideError` and `ResolveError` (player specs),
 `EngineSpecError`, `SourceError` (`rev=` builds), `ValueError` (JSON override
 values), the worker's private `WorkerError` (sent as `{"error": ...}`),
-`EngineError` (engine processes and the match schedule), `ReplyError`,
+`EngineError` (engine processes, the game schedule of `match` and `review`, and review escalations), `ReplyError`,
 `EscalationError`, `OpeningsError` and `PlaybackError`. Their `Display` text
 is Python's message. A command returns `CliError`: `Usage` (exit code 2,
 printed with the usage line), `Failure` (any error boxed through `From`, so

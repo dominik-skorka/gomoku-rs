@@ -736,12 +736,12 @@ fn escalate(
     let stone = stone_at(blunder.ply);
     let (brain_type, settings) = slot.settings()?;
     let mut variants = vec![("repeat", Map::new())];
-    variants.extend(
-        escalations(&brain_type, &settings).map_err(|e| EngineError::Escalation {
+    variants.extend(escalations(&brain_type, &settings).map_err(|source| {
+        EngineError::Escalation {
             brain_type: brain_type.clone(),
-            reason: e.to_string(),
-        })?,
-    );
+            source,
+        }
+    })?);
 
     for (name, overrides) in variants {
         let Some(reply) = slot.retry(history, &overrides, timeout)? else {
