@@ -77,7 +77,8 @@ gomoku play --black alphabeta,depth=4,lmr=true --white negamax,depth=2
 gomoku play --black alphabeta,depth=10,time_limit_s=0.5 --white negamax,depth=2
 
 # Python's shipped [brains.alphabeta] and [brains.alphabeta_depth_6] aliases
-# (VCF, selective PNS, breaker probes) play as they are.
+# (VCF, selective PNS, breaker probes) play as they are; [brains.alphabeta]
+# allows up to 120 s per move.
 gomoku play --black alphabeta --white threat --board-size 15
 gomoku play --black alphabeta,vcf_depth=20,qs_vcf_depth=6,defence_policy=constrained
 

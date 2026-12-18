@@ -35,10 +35,6 @@ const CANDIDATE_RADIUS: usize = 2;
 /// Longest selective PNS stage in seconds (Python's `min(5.0, ...)`).
 const SELECTIVE_PNS_MAX_S: f64 = 5.0;
 
-/// Depth of the opponent's VCF that the breaker comparison checks
-/// (Python's `compare_breakers` default `vcf_depth=20`).
-const COMPARE_VCF_DEPTH: u32 = 20;
-
 /// The limits of [`root_vcf`], from `AlphaBetaSettings`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RootVcfLimits {
@@ -67,8 +63,8 @@ pub struct RootVcfLimits {
 ///    `policy` other than `baseline` and more than one breaker:
 ///    [`compare_breakers`] on a stage of `breaker_time_s`, ranking with
 ///    `rank` (the brain's `search_defence`; `None` stands for the first
-///    of the moves it was given). Otherwise one breaker (durable ones preferred), or the
-///    breakers by evaluation ([`scored_moves`]; the first breaker if the
+///    of the moves it was given). Otherwise one breaker (durable ones
+///    preferred), or the breakers by evaluation ([`scored_moves`]; the first breaker if the
 ///    scoring runs out of time), probed when `breaker_nodes > 0`: the
 ///    first after which the opponent's threat-space PNS finds no win, else
 ///    the first unproven, else the best evaluated.
@@ -133,12 +129,8 @@ pub fn root_vcf(
     let preferred = effective.first().copied().unwrap_or(first);
 
     if policy != DefencePolicy::Baseline && breakers.all.len() > 1 {
-        let defence = DefenceLimits {
-            nodes: limits.breaker_nodes,
-            space,
-            vcf_depth: COMPARE_VCF_DEPTH,
-            counterattacks: false,
-        };
+        // Python's `compare_breakers` defaults besides `nodes`.
+        let defence = DefenceLimits::new(limits.breaker_nodes);
         let stage = budget.child(limits.breaker_time_s);
         let rank = |moves: &[Move], budget: SearchBudget<'_>| {
             rank(moves, budget)

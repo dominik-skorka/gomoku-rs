@@ -131,7 +131,9 @@ fn alphabeta_settings_verdicts_match_python() {
     }
     println!("{accepted} accepted, {not_ported} not ported, {rejected} rejected");
     // Exact counts: a case changing category shows. The three tables with
-    // only `time_limit_s` not ported moved to "accepted" with #20, and the
-    // four with only VCF/PNS fields not ported with #33.
+    // only `time_limit_s` not ported moved to "accepted" with #20. With #33
+    // six tables with only VCF/PNS fields not ported (both shipped aliases
+    // among them) moved to "accepted", and two with `probe_threads` above 1
+    // moved from "accepted" to "not ported".
     assert_eq!((accepted, not_ported, rejected), (83, 3, 61));
 }

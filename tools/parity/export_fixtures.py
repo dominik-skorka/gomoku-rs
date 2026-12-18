@@ -2367,10 +2367,13 @@ def alphabeta_vcf_timeout_plans() -> dict[str, dict[str, Any]]:
         "breakers_d3": plans["breakers_d3"],
         "selective_d3": plans["selective_d3"],
         "alias_d3": {**plans["alias"], "depth": 3},
+        "scoring_d1": {"depth": 1, "vcf_depth": 20},
     }
 
 
-def alphabeta_vcf_timeout_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def alphabeta_vcf_timeout_fixture(
+    positions: list[dict[str, Any]], defence_rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     """``alphabeta`` with the VCF and PNS features and ``time_limit_s`` on a counting clock.
 
     Every 8th ``threats.json`` position (not full) with ``breakers_d3`` and
@@ -2379,6 +2382,8 @@ def alphabeta_vcf_timeout_fixture(positions: list[dict[str, Any]]) -> list[dict[
     1, 2, *R*/4, *R*/2, 3*R*/4, *R* and 2*R*, so a timeout falls in the root
     stages and in the search. Each case is ``[plan, limit in reads, move,
     nodes, reads]``; ``nodes`` is ``null`` when a root stage decided the move.
+    Then the ``defence.json`` positions with ``scoring_d1`` and limits inside
+    the root's breaker scoring (``scoring_timeout_cases``).
     """
     named = alphabeta_vcf_timeout_plans()
     playable = [pos for pos in positions if not board_of(pos["board_size"], pos["moves"]).is_full()]
@@ -2398,7 +2403,52 @@ def alphabeta_vcf_timeout_fixture(positions: list[dict[str, Any]]) -> list[dict[
                 )
                 cases.append([name, ticks, move, None if decided else nodes, reads])
         rows.append({"id": pos["id"], "board_size": pos["board_size"], "moves": pos["moves"], "cases": cases})
+    for pos in defence_rows:
+        cases = scoring_timeout_cases(named, pos)
+        if cases:
+            rows.append({"id": pos["id"], "board_size": pos["board_size"], "moves": pos["moves"], "cases": cases})
     return rows
+
+
+def scoring_timeout_cases(named: dict[str, dict[str, Any]], pos: dict[str, Any]) -> list[list[Any]]:
+    """Cases of ``scoring_d1`` whose limits fall inside the root's ``_scored_moves`` (none if it is not called).
+
+    The generator wraps ``gomoku_brain.alphabeta_root._scored_moves`` (Python's
+    code unchanged) to learn the clock reads at its start and end in the run
+    with 600 s; the limits are the start, the middle and the end less 2, so
+    the deadline passes while the breakers are scored.
+    """
+    import gomoku_brain.alphabeta as alphabeta_module
+    import gomoku_brain.alphabeta_root as root_module
+
+    board = board_of(pos["board_size"], pos["moves"])
+    side = to_move(pos["moves"])
+    spans: list[tuple[int, int]] = []
+    real = root_module._scored_moves
+
+    def watch(*args: Any, **kwargs: Any) -> Any:
+        clock = alphabeta_module.time.monotonic
+        start = clock.reads
+        try:
+            return real(*args, **kwargs)
+        finally:
+            spans.append((start, clock.reads))
+
+    root_module._scored_moves = watch  # type: ignore[assignment]
+    try:
+        alphabeta_choose({**named["scoring_d1"], "time_limit_s": 600.0}, board, side)
+    finally:
+        root_module._scored_moves = real  # type: ignore[assignment]
+    if not spans or spans[0][1] - spans[0][0] < 3:
+        return []
+    start, end = spans[0]
+    cases = []
+    for ticks in sorted({start, (start + end) // 2, end - 2}):
+        move, nodes, reads, decided = alphabeta_choose(
+            {**named["scoring_d1"], "time_limit_s": ticks * TICK_S}, board, side
+        )
+        cases.append(["scoring_d1", ticks, move, None if decided else nodes, reads])
+    return cases
 
 
 ALPHABETA_VCF_GAMES = [
@@ -2535,7 +2585,7 @@ def main() -> int:
     write_json_rows(
         out / "alphabeta_vcf_timeout.json",
         "positions",
-        alphabeta_vcf_timeout_fixture(threat_positions),
+        alphabeta_vcf_timeout_fixture(threat_positions, defence_rows),
         {"plans": alphabeta_vcf_timeout_plans()},
     )
     write_json_rows(out / "alphabeta_vcf_games.json", "games", alphabeta_vcf_games_fixture())

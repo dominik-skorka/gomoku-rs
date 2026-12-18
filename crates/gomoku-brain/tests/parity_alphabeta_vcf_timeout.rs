@@ -77,5 +77,5 @@ fn alphabeta_vcf_timeouts_match_python() {
 }
 
 /// Positions and cases in the fixture: a change shows.
-const ROWS: usize = 66;
-const CASES: usize = 1_069;
+const ROWS: usize = 103;
+const CASES: usize = 1_161;

@@ -318,7 +318,8 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
     /// The move chosen, with the score of the last completed iteration and
     /// the search nodes (Python's `node_count`: calls of the alpha-beta
     /// search, root included, quiescence excluded, the nodes of an
-    /// iteration cut by the time limit included). A book move has score
+    /// iteration cut by the time limit included). A book move and a move
+    /// decided by the root stages ([`crate::alphabeta_root`]) have score
     /// and nodes 0; an emergency move (no iteration completed, or none
     /// found a move) has score 0.
     ///
@@ -341,10 +342,12 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
     /// [`search`](Self::search) with `time_limit_s` kept on `clock`
     /// (seconds, never decreasing), which Python reads at the same places:
     /// once to start the budget (before the opening book), three times
-    /// before iterative deepening, at every alpha-beta and quiescence node
-    /// and for every move the evaluation ordering scores. A counting clock
-    /// makes timeouts reproducible; with `time_limit_s = 0` the clock is
-    /// never read.
+    /// around the root stages, in the root stages themselves, at every
+    /// alpha-beta and quiescence node and for every move the evaluation
+    /// ordering scores. A counting clock makes timeouts reproducible. With
+    /// `time_limit_s = 0` the clock is read only by the root stages
+    /// (`vcf_depth > 0`): the breaker probes and comparison and the
+    /// selective PNS run on stages of their own.
     ///
     /// # Errors
     ///
@@ -371,7 +374,7 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
     /// The search runs on `parent.child(time_limit_s)` when the brain has
     /// a time limit (one clock read), else on `parent` itself. Otherwise it
     /// is [`search_with_clock`](Self::search_with_clock): opening book,
-    /// three budget checks, iterative deepening.
+    /// the root stages with their budget checks, iterative deepening.
     ///
     /// Rust's [`SearchBudget::UNLIMITED`] has a clock that never moves, so
     /// a child of it never expires and `time_limit_s` is not kept there
