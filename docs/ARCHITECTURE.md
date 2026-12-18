@@ -12,7 +12,7 @@ Three crates; each depends only on the ones above it
 
 ```mermaid
 flowchart TD
-    cli["gomoku-cli<br/>binary gomoku: play, playback, match"] --> brain["gomoku-brain<br/>brains, evaluation, move generation"]
+    cli["gomoku-cli<br/>binary gomoku: play, playback, match, review"] --> brain["gomoku-brain<br/>brains, evaluation, move generation"]
     cli --> core["gomoku-core<br/>board, rules, game loop, settings, recordings"]
     brain --> core
 ```
@@ -21,7 +21,7 @@ flowchart TD
 |---|---|---|
 | `crates/gomoku-core` | `Board`, rules and win detection, `Game` loop, `Settings` from `gomoku.toml`, `GameRecorder` and recordings | `packages/gomoku` |
 | `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only), `alphabeta` (search core, #18), `threat` (#32); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
-| `crates/gomoku-cli` | `gomoku play`, `gomoku playback`, `gomoku match` (#45); the engine worker for `match` and `review` (`gomoku engine`, #44) | `packages/gomoku-cli` |
+| `crates/gomoku-cli` | `gomoku play`, `gomoku playback`, `gomoku match` (#45), `gomoku review` (#47); the engine worker for `match` and `review` (`gomoku engine`, #44) | `packages/gomoku-cli` |
 
 ## Interfaces
 
@@ -345,10 +345,14 @@ flowchart LR
   proves a win for either colour, is drawn again.
 - `game::play_game` plays one game against two `MoveSource`s (a trait for
   "answers a move"; `Engine` implements it, tests use scripts): an illegal
-  move loses, five in a row wins, `min(max_moves, size²)` moves draw.
-- `schedule::play_schedule` runs `--jobs` threads in `std::thread::scope`.
+  move loses, five in a row wins, `min(max_moves, size²)` moves draw. With
+  `diagnostics` (`review`) each move's decision path goes into
+  `GameRecord::paths`; `match` leaves it empty, as Python's does.
+- `schedule::run_schedule` runs `--jobs` threads in `std::thread::scope`
+  (`play_schedule` is `match`'s use of it, `review` has its own job).
   They take games from one shared index (an `AtomicUsize`), like Python's
-  thread pool, and keep their engine pair from game to game. Finished
+  thread pool, and keep their per-thread resources (an engine pair for
+  `match`; engines A, B and the oracle for `review`) from game to game. Finished
   games go over a channel to the calling thread, which prints the progress
   line in finishing order and keeps the records in schedule order. The
   first error stops the queue; every engine is dropped, and so killed, when
@@ -358,6 +362,44 @@ flowchart LR
   `s_erf.c` (Rust's std has none), Elo is rounded half to even, and
   `pyfmt::PyJson` writes `json.dumps(indent=1)` (Python's float `repr`,
   ASCII escapes) for `--out`.
+
+## `gomoku review`
+
+`review` ports Python's `review.py`. Each game is played with diagnostics
+(`match_cmd::game::play_game`), then judged:
+
+```mermaid
+flowchart LR
+    game["play_game<br/>with decision paths"] --> statuses["oracle verdict before<br/>every ply (status op)"]
+    statuses --> classify["judge::Judge::classify<br/>missed win / block, losing move,<br/>unsound proof"]
+    classify --> second["second oracle<br/>(B, space: brain)<br/>DISPUTED"]
+    second --> unconverted["unconverted_wins<br/>claimed-win chains"]
+    unconverted --> settle["judge::settle<br/>repeat + escalations():<br/>TUNING / BUG / unclassified"]
+    settle --> report["report: tally, verdict,<br/>format_report, review_json"]
+```
+
+- `rules`: pure functions (`five_cells`, `nearby`, `escalations`,
+  `describe`). `escalations` reproduces Python's integer and float
+  arithmetic on the JSON settings (`min(x * 10, cap)` stays an `int`) and
+  its key order, which the retry request carries.
+- `judge`: the review talks to the oracle and the engines through two
+  traits, `Oracle` (`status(moves, stone, screen)`) and `Retry`
+  (`settings()`, `retry(moves, overrides, timeout)`). `EngineOracle` and
+  `EngineSlot` answer from worker processes; an `EngineSlot` whose retry
+  fails or times out kills its engine and starts a new one, as Python's
+  `_EngineSlot`. Requests are built by `status_request`,
+  `settings_request` and `retry_request`, shared with the parity test's
+  replay implementations, which answer from Python's recorded replies and
+  fail on any request that differs from Python's. `review_game` (verdicts,
+  classification, second oracle, unconverted wins) and `settle`
+  (escalation) are separate steps, because the second oracle and B's
+  retries use the same engine.
+- `report`: Python's report text, progress line and `--out` file
+  (`pyfmt::PyJson`).
+- `review::run`: the oracle is a `random` engine from A's revision, from
+  `--oracle-rev REV`, or the running binary (`worktree`); the second
+  oracle is used when B's binary differs from the oracle's or B has
+  `config=`. Openings are always quiet, as in Python.
 
 ## Parity
 

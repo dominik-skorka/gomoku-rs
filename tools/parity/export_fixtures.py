@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 16
+GENERATOR_VERSION = 17
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -2797,6 +2797,590 @@ def match_summary_fixture() -> list[dict[str, Any]]:
     return cases
 
 
+
+# ---------------------------------------------------------------------------
+# review.json (generator 17)
+# ---------------------------------------------------------------------------
+
+
+class ReviewLog:
+    """Records every request an engine role gets and its reply (``None`` when it failed)."""
+
+    def __init__(self, engine: Any) -> None:
+        self.engine = engine
+        self.entries: list[list[Any]] = []
+
+    def query(self, request: dict[str, Any], timeout_s: float | None = None) -> dict[str, Any]:
+        from gomoku_cli.match import EngineError
+
+        text = json.dumps(request, separators=(",", ":"))
+        try:
+            reply = self.engine.query(request, timeout_s)
+        except EngineError:
+            self.entries.append([text, None])
+            raise
+        self.entries.append([text, reply])
+        return reply
+
+    def close(self) -> None:
+        pass
+
+
+class ReviewSlot:
+    """Python's ``_EngineSlot`` around a logged engine: a restart keeps the same engine."""
+
+    def __new__(cls, log: ReviewLog) -> Any:
+        from gomoku_cli.review import _EngineSlot
+
+        return _EngineSlot(lambda: log)
+
+
+class ScriptedOracle:
+    """Answers ``status`` from a table keyed by ``(moves, stone)``; anything else is DISPROVED.
+
+    Screening queries (``nodes`` equal to the screening budget) default to *screen_default*.
+    """
+
+    def __init__(self, config: Any, table: dict[Any, Any] | None = None, screen_default: str = "DISPROVED") -> None:
+        self.config = config
+        self.table = table or {}
+        self.screen_default = screen_default
+
+    def query(self, request: dict[str, Any], timeout_s: float | None = None) -> dict[str, Any]:
+        assert request["op"] == "status"
+        screen = request["nodes"] == self.config.screen_nodes and request["time_s"] == self.config.screen_time_s
+        key = (tuple(tuple(m) for m in request["moves"]), request.get("stone"))
+        status, move = self.table.get(key, (self.screen_default if screen else "DISPROVED", None))
+        return {"status": status, "move": None if move is None else list(move)}
+
+
+REVIEW_THREAT_SETTINGS = {
+    "depth": 5,
+    "pns_nodes": 10_000,
+    "pns_time_s": 5.0,
+    "threat_search": "pns",
+    "vct_depth": 12,
+    "fallback": {"depth": 5, "max_candidates": 12},
+}
+
+
+class ScriptedEngine:
+    """Answers ``settings`` and retries by variant name; a variant without a reply times out."""
+
+    def __init__(self, replies: dict[str, Any], brain_type: str = "threat", settings: Any = None, ms: float = 100.0):
+        self.replies = replies
+        self.brain_type = brain_type
+        self.settings = REVIEW_THREAT_SETTINGS if settings is None else settings
+        self.ms = ms
+
+    def query(self, request: dict[str, Any], timeout_s: float | None = None) -> dict[str, Any]:
+        from gomoku_cli.match import EngineError
+        from gomoku_cli.review import escalations
+
+        if request.get("op") == "settings":
+            return {"type": self.brain_type, "settings": self.settings}
+        assert request["diagnostics"] is True
+        variants = [("repeat", {}), *escalations(self.brain_type, self.settings)]
+        name = next(n for n, o in variants if o == request["overrides"])
+        if name not in self.replies:
+            raise EngineError("Engine scripted did not answer within 10s")
+        reply = self.replies[name]
+        # A cell, or (cell, path) or (cell, path, ms).
+        move, path, ms = (*reply, self.ms)[:3] if isinstance(reply[0], tuple) else (reply, None, self.ms)
+        return {"move": list(move), "ms": ms, "path": path}
+
+
+class InProcessEngine:
+    """``match_worker`` in process: ``settings``, ``status`` (node-bound) and moves on the counting clock."""
+
+    def __init__(self, brain: str, overrides: dict[str, Any], size: int) -> None:
+        from gomoku.settings import GomokuSettings
+        from gomoku_cli.brain_spec import resolve_session_brain
+
+        self.size = size
+        self.brain_type, self.base = resolve_session_brain(brain, overrides, GomokuSettings())
+        self.brains: dict[str, Any] = {}
+
+    def brain_for(self, overrides: dict[str, Any]) -> Any:
+        from gomoku_brain import BRAINS
+        from gomoku_cli.match_worker import merge
+
+        key = json.dumps(overrides, sort_keys=True)
+        if key not in self.brains:
+            spec = BRAINS[self.brain_type]
+            self.brains[key] = spec.brain_cls(**spec.settings_cls(**merge(self.base, overrides)).model_dump())
+        return self.brains[key]
+
+    def position(self, moves: list[Any]) -> tuple[Board, Stone]:
+        board = Board(size=self.size)
+        stone = Stone.BLACK
+        for row, col in moves:
+            board = board.place_stone(Move(row=row, col=col), stone)
+            stone = stone.opponent()
+        return board, stone
+
+    def query(self, request: dict[str, Any], timeout_s: float | None = None) -> dict[str, Any]:
+        from gomoku_brain.pns import pns_threat_status
+
+        op = request.get("op", "move")
+        if op == "settings":
+            return {"type": self.brain_type, "settings": self.base}
+        board, stone = self.position(request["moves"])
+        if op == "status":
+            if request.get("stone") is not None:
+                stone = Stone(request["stone"])
+            space = getattr(self.brain_for({}), "own_space", None) if request.get("space") == "brain" else None
+            kwargs = {"space": space} if space is not None else {}
+            state, found = pns_threat_status(
+                board, stone, max_nodes=int(request["nodes"]), max_time_s=float(request["time_s"]), **kwargs
+            )
+            return {"status": state.name, "move": None if found is None else [found.row, found.col]}
+        brain = self.brain_for(request.get("overrides") or {})
+        clock = threat_counting_clock()
+        move, path = with_decision_path(stone, lambda: brain.get_move(board, stone))
+        reply: dict[str, Any] = {"move": [move.row, move.col], "ms": float(clock.reads)}
+        if request.get("diagnostics"):
+            reply["path"] = path
+        return reply
+
+    def ask(self, moves: list[Any]) -> tuple[tuple[int, int], float]:
+        reply = self.query({"moves": moves})
+        return (reply["move"][0], reply["move"][1]), reply["ms"]
+
+    def close(self) -> None:
+        pass
+
+
+def review_game_case(
+    index: int,
+    record: Any,
+    opening_len: int,
+    size: int,
+    config: Any,
+    oracle_engine: Any,
+    a_engine: Any,
+    b_engine: Any,
+    second_engine: Any | None,
+    *,
+    escalate: bool = True,
+    timeout_s: float = 10.0,
+) -> tuple[Any, dict[str, Any]]:
+    """Python's ``review_game`` on logged engines: ``(GameReview, fixture game)``."""
+    import dataclasses
+
+    from gomoku_cli import review as rv
+
+    logs = {
+        "oracle": ReviewLog(oracle_engine),
+        "a": ReviewLog(a_engine),
+        "b": ReviewLog(b_engine),
+        "second": ReviewLog(second_engine),
+    }
+    second = None if second_engine is None else rv._Oracle(logs["second"], config, brain_space=True)  # noqa: SLF001
+    review = rv.review_game(
+        index,
+        record,
+        opening_len,
+        rv._Oracle(logs["oracle"], config),  # noqa: SLF001
+        {"a": ReviewSlot(logs["a"]), "b": ReviewSlot(logs["b"])},
+        size,
+        escalate=escalate,
+        escalate_timeout_s=timeout_s,
+        second_oracle=second,
+    )
+    game = {
+        "index": index,
+        "opening_len": opening_len,
+        "size": size,
+        "record": dataclasses.asdict(record),
+        "config": dataclasses.asdict(config),
+        "escalate": escalate,
+        "timeout_s": timeout_s,
+        "second": second_engine is not None,
+        "logs": {name: log.entries for name, log in logs.items()},
+        "statuses": [None if s is None else [s[0], None if s[1] is None else list(s[1])] for s in review.statuses],
+        "blunders": [dataclasses.asdict(b) for b in review.blunders],
+    }
+    return review, game
+
+
+def review_case(case_id: str, labels: tuple[str, str], reviews: list[Any], games: list[dict[str, Any]]) -> dict[str, Any]:
+    """Python's ``format_report`` (with and without boards) and ``save_review`` on *reviews*."""
+    import tempfile
+
+    from gomoku_cli import review as rv
+    from gomoku_cli.match import EngineSpec
+
+    spec_a, spec_b = (EngineSpec(brain=label) for label in labels)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "review.json"
+        rv.save_review(path, spec_a, spec_b, reviews)
+        payload = path.read_text()
+    status, _ = rv.verdict(rv.tally(reviews))
+    return {
+        "id": case_id,
+        "labels": list(labels),
+        "games": games,
+        "lines": [rv.game_line(r, i + 1, len(reviews)) for i, r in enumerate(reviews)],
+        "report": rv.format_report(spec_a, spec_b, reviews),
+        "report_plain": rv.format_report(spec_a, spec_b, reviews, boards=False),
+        "payload": payload,
+        "verdict": status,
+    }
+
+
+# Black has four in row 7 (cols 3-6, open at 2 and 7); White's stones are scattered.
+REVIEW_FOUR = [(7, 3), (0, 0), (7, 4), (0, 2), (7, 5), (0, 4), (7, 6), (0, 6)]
+# The same four with White blocking col 7: only (7, 2) completes it.
+REVIEW_HALF_FOUR = [*REVIEW_FOUR[:-1], (7, 7)]
+REVIEW_CHAIN = [(7, 7), (0, 0), (7, 8), (14, 14), (3, 3), (4, 4), (5, 5), (6, 6)]
+
+
+def review_record(moves: list[tuple[int, int]], *, reason: str = "move limit", winner: Any = None, paths: Any = None):
+    """A game with a two-stone opening, A black, every think time 100 ms."""
+    from gomoku_cli.match import GameRecord
+
+    engine_moves = len(moves) - 2
+    return GameRecord(
+        opening=0,
+        a_is_black=True,
+        winner=winner,
+        reason=reason,
+        moves=moves,
+        a_ms=[100.0] * ((engine_moves + 1) // 2),
+        b_ms=[100.0] * (engine_moves // 2),
+        paths=paths or [None] * engine_moves,
+    )
+
+
+def review_scenarios() -> list[dict[str, Any]]:
+    """The scenarios of Python's ``test_review.py``, plus escalation and verdict variants, as review cases."""
+    from gomoku_cli import review as rv
+
+    config = rv.OracleConfig(screen_moves=400)
+    size = 15
+    cells = [(r, c) for r in range(size) for c in range(size)]
+    black = int(Stone.BLACK)
+    out: list[dict[str, Any]] = []
+
+    def case(case_id, record, oracle, a=None, b=None, second=None, *, escalate=False, labels=("x", "y"), extra=()):
+        reviews, games = [], []
+        for index, (rec, orc, ea, eb, sec, esc) in enumerate(
+            [(record, oracle, a, b, second, escalate), *extra]
+        ):
+            review, game = review_game_case(
+                index, rec, 2, size, config, orc, ea or ScriptedEngine({}), eb or ScriptedEngine({}), sec, escalate=esc
+            )
+            reviews.append(review)
+            games.append(game)
+        out.append(review_case(case_id, labels, reviews, games))
+
+    def oracle(table=None, screen_default="DISPROVED"):
+        return ScriptedOracle(config, table, screen_default)
+
+    half = [*REVIEW_HALF_FOUR, (10, 10), (10, 11)]
+    case("missed win and missed block", review_record(half), oracle())
+    case("open four cannot be blocked", review_record([*REVIEW_FOUR, (7, 2)], reason="five in a row", winner="a"), oracle())
+    moves = [(7, 7), (0, 0), (7, 8), (14, 14)]
+    table = {(tuple(moves[:4]), None): ("PROVED", (7, 9)), (tuple(moves[:3]), black): ("PROVED", (7, 9))}
+    for cell in cells:
+        if cell != (7, 6) and cell not in moves:
+            table[((*moves[:3], cell), None)] = ("PROVED", (7, 9))
+    case("losing move names a saving move", review_record(moves), oracle(table))
+    case(
+        "losing move escalated",
+        review_record(moves),
+        oracle({**table, ((*moves[:3], (5, 5)), None): ("PROVED", None)}),
+        b=ScriptedEngine({"repeat": (5, 5), "more_pns": (6, 6)}),
+        escalate=True,
+    )
+    lost = {((*moves[:3], cell), None): ("PROVED", None) for cell in cells}
+    lost[(tuple(moves[:4]), None)] = ("PROVED", None)
+    case("already lost position", review_record(moves), oracle(lost))
+    case("brain claim disproved", review_record(moves, paths=["pns_win", None]), oracle(), escalate=True)
+    six = [(7, 7), (0, 0), (7, 8), (14, 14), (3, 3), (4, 4)]
+    case("oracle proof lost after its own move", review_record(six), oracle({(tuple(six[:2]), None): ("PROVED", (7, 8))}))
+    kept = {(tuple(six[:p]), None): ("PROVED", (7, 9)) for p in (2, 4, 6)}
+    case("win kept after a different move", review_record(six), oracle(kept, "PROVED"))
+    missed = {(tuple(six[:2]), None): ("PROVED", (7, 9)), (tuple(six[:4]), None): ("DISPROVED", None)}
+    case(
+        "missed proven win escalated",
+        review_record(six),
+        oracle(missed),
+        a=ScriptedEngine({"repeat": (1, 1), "more_pns": ((2, 2), "pns_win", 250.0)}),
+        escalate=True,
+    )
+    won_reply = [(7, 7), (0, 0), (7, 8), (0, 1), (5, 5), (0, 2), (5, 6), (0, 3), (5, 7), (0, 4)]
+    case(
+        "opponent won on the reply",
+        review_record(won_reply, reason="five in a row", winner="b"),
+        oracle({(tuple(won_reply[:8]), None): ("PROVED", (5, 8))}),
+    )
+
+    def chain(status):
+        win = (7, 9) if status == "PROVED" else None
+        return {(tuple(REVIEW_CHAIN[:p]), None): (status, win) for p in (2, 4, 6, 8)}
+
+    claim = ["pns_win", None, None, None, None, None]
+    case(
+        "unconverted win found again",
+        review_record(REVIEW_CHAIN, paths=claim),
+        oracle(chain("PROVED"), "PROVED"),
+        a=ScriptedEngine({"repeat": (7, 9)}),
+        escalate=True,
+    )
+    case(
+        "unconverted win not found again",
+        review_record(REVIEW_CHAIN, paths=claim),
+        oracle(chain("PROVED"), "PROVED"),
+        a=ScriptedEngine({"repeat": (1, 1)}),
+        escalate=True,
+    )
+    case(
+        "unconverted win found by a claim on retry",
+        review_record(REVIEW_CHAIN, paths=claim),
+        oracle(chain("PROVED"), "PROVED"),
+        a=ScriptedEngine({"repeat": (1, 1), "more_pns": ((1, 2), "vct_win")}),
+        escalate=True,
+    )
+    case("unconverted win oracle cannot tell", review_record(REVIEW_CHAIN, paths=claim), oracle(chain("UNKNOWN"), "PROVED"))
+    case(
+        "unconverted win disproved at the break",
+        review_record(REVIEW_CHAIN, paths=["pns_win", None, "vcf_win", None, None, None]),
+        oracle({**chain("UNKNOWN"), (tuple(REVIEW_CHAIN[:6]), None): ("DISPROVED", None)}, "PROVED"),
+        escalate=True,
+    )
+    case(
+        "claims kept to the end of an unfinished game",
+        review_record(REVIEW_CHAIN, paths=["pns_win", None, "vcf_win", None, "pns_win", None]),
+        oracle(chain("UNKNOWN"), "PROVED"),
+    )
+    case(
+        "opponent five after a claim",
+        review_record(REVIEW_CHAIN, reason="five in a row", winner="b", paths=["pns_win", None, "pns_win", None, "pns_win", None]),
+        oracle(chain("UNKNOWN"), "PROVED"),
+    )
+    own = [(7, 7), (0, 0), (7, 3), (0, 2), (7, 4), (0, 4), (7, 5), (0, 6), (7, 6)]
+    case(
+        "claim ending in its own five",
+        review_record(own, reason="five in a row", winner="a", paths=["pns_win", None, "pns_win", None, "vcf_win", None, None]),
+        oracle({(tuple(own[:p]), None): ("UNKNOWN", None) for p in range(2, 9)}),
+    )
+    block = [(7, 7), (9, 9), (7, 3), (0, 0), (7, 4), (0, 1), (8, 8), (0, 2), (6, 6), (0, 3)]
+    block += [(0, 4), (12, 12), (7, 5), (13, 13), (7, 6)]
+    block_paths: list[Any] = [None] * (len(block) - 2)
+    for ply in (2, 4, 6, 8, 12):
+        block_paths[ply - 2] = "pns_win"
+    case(
+        "forced block inside the chain",
+        review_record(block, reason="five in a row", winner="a", paths=block_paths),
+        oracle({(tuple(block[:p]), None): ("UNKNOWN", None) for p in range(2, len(block) + 1)}),
+    )
+    case("no claim no report", review_record(REVIEW_CHAIN), oracle(chain("UNKNOWN"), "PROVED"))
+    case("disproved claim reported once", review_record(REVIEW_CHAIN, paths=claim), oracle())
+    escalated = [*REVIEW_HALF_FOUR, (10, 10), (10, 11)]
+    case(
+        "setting that fixes it is named with its cost",
+        review_record(escalated),
+        oracle(),
+        a=ScriptedEngine({"repeat": (7, 2)}),
+        b=ScriptedEngine({"repeat": (10, 11), "more_pns": (10, 11), "deeper": (7, 2)}, ms=300.0),
+        escalate=True,
+    )
+    case(
+        "nothing helps means a bug",
+        review_record(escalated),
+        oracle(),
+        a=ScriptedEngine(dict.fromkeys(["repeat", "more_pns", "deeper", "wider", "all"], (10, 11))),
+        b=ScriptedEngine(dict.fromkeys(["repeat", "more_pns", "deeper", "wider", "all"], (10, 11))),
+        escalate=True,
+    )
+    case(
+        "retries time out",
+        review_record(escalated),
+        oracle(),
+        a=ScriptedEngine({"wider": ((7, 2), None, 0.0)}),
+        b=ScriptedEngine({}),
+        escalate=True,
+    )
+    alpha = {"depth": 4, "max_candidates": 20}
+    case(
+        "alphabeta variants",
+        review_record(escalated),
+        oracle(),
+        a=ScriptedEngine({"wider": (7, 7)}, "alphabeta", alpha),
+        b=ScriptedEngine({"all": (7, 2)}, "alphabeta", alpha, ms=0.0),
+        escalate=True,
+        labels=("alphabeta", "alphabeta(depth=4)"),
+    )
+    no_fallback = {"depth": 4, "pns_nodes": 10_000, "pns_time_s": 30.0, "threat_search": "vct", "vct_depth": 12, "fallback": None}
+    case(
+        "threat variants without a fallback",
+        review_record(escalated),
+        oracle(),
+        a=ScriptedEngine({"all": (7, 2)}, "threat", no_fallback),
+        b=ScriptedEngine({"wider": (7, 2)}, "negamax", {"depth": 3}),
+        escalate=True,
+        labels=("threat", "negamax"),
+    )
+    case(
+        "random brains have only the repeat",
+        review_record(escalated),
+        oracle(),
+        a=ScriptedEngine({}, "random", {}),
+        b=ScriptedEngine({"repeat": (7, 2)}, "random", {}),
+        escalate=True,
+    )
+    disputed = (tuple(six[:2]), None)
+    second_table = {disputed: ("PROVED", (7, 8)), (tuple(six[:4]), None): ("PROVED", (7, 9))}
+    case(
+        "agreeing oracles confirm the blunder",
+        review_record(six, paths=["pns_win", None, None, None]),
+        oracle(),
+        second=oracle(),
+    )
+    case(
+        "disagreeing oracles dispute it",
+        review_record(six, paths=["pns_win", None, None, None]),
+        oracle(),
+        second=oracle(second_table),
+    )
+    candidate = review_record(six, paths=["vct_win", None, None, None])
+    candidate.a_is_black = False
+    case("disputed candidate blunder warns", candidate, oracle(), second=oracle(second_table))
+    swapped = review_record(half)
+    swapped.a_is_black = False
+    case(
+        "second oracle sees another kind",
+        swapped,
+        oracle({(tuple(half[:8]), None): ("PROVED", (7, 2))}),
+        second=oracle({(tuple(half[:9]), None): ("DISPROVED", None)}),
+        escalate=True,
+        b=ScriptedEngine({"repeat": (7, 2)}),
+        a=ScriptedEngine({"repeat": (1, 1)}),
+    )
+    case(
+        "two games, candidate first",
+        review_record(half),
+        oracle(),
+        a=ScriptedEngine({"repeat": (7, 2)}),
+        b=ScriptedEngine({"deeper": (7, 2)}),
+        escalate=True,
+        extra=[(review_record(moves, paths=["pns_win", None]), oracle(), None, None, None, True)],
+    )
+    case("no blunders at all", review_record(six), oracle(kept, "PROVED"))
+    return out
+
+
+REVIEW_GAMES = [
+    # (id, A brain and overrides, B brain and overrides, size, max moves, second oracle, escalate)
+    ("threat vs alphabeta d2 9x9", ("threat", {}), ("alphabeta", {"depth": 2}), 9, 60, True, True),
+    ("alphabeta d2 vs threat 9x9", ("alphabeta", {"depth": 2}), ("threat", {}), 9, 60, True, True),
+    ("threat vct vs negamax d2 9x9", ("threat", {"threat_search": "vct"}), ("negamax", {"depth": 2}), 9, 60, True, True),
+    ("threat small pns vs threat 9x9", ("threat", {}), ("threat", {"pns_nodes": 1000, "pns_time_s": 0.1}), 9, 60, True, True),
+    ("alphabeta d1 vs minimax d1 9x9 no escalation", ("alphabeta", {"depth": 1}), ("minimax", {"depth": 1}), 9, 40, False, False),
+    ("threat vs alphabeta d2 15x15", ("threat", {}), ("alphabeta", {"depth": 2}), 15, 40, True, True),
+]
+
+
+def review_played_cases() -> list[dict[str, Any]]:
+    """Games played in process (counting clock, node-bound oracle), reviewed by Python, one case per opening pair."""
+    from gomoku_cli import review as rv
+    from gomoku_cli.match import generate_openings, play_game
+
+    config = rv.OracleConfig(nodes=3_000, time_s=600.0, screen_nodes=1_000, screen_time_s=600.0, screen_moves=10)
+    out = []
+    for number, (case_id, (brain_a, over_a), (brain_b, over_b), size, max_moves, second, escalate) in enumerate(
+        REVIEW_GAMES
+    ):
+        opening = generate_openings(1, number + 1, size, 7, 3, True)[0]
+        reviews, games = [], []
+        for index, a_black in enumerate((True, False)):
+            a = InProcessEngine(brain_a, over_a, size)
+            b = InProcessEngine(brain_b, over_b, size)
+            record = play_game(a, b, opening, 0, a_black, size, max_moves, diagnostics=True)
+            review, game = review_game_case(
+                index,
+                record,
+                len(opening),
+                size,
+                config,
+                InProcessEngine("random", {}, size),
+                a,
+                b,
+                b if second else None,
+                escalate=escalate,
+                timeout_s=300.0,
+            )
+            reviews.append(review)
+            games.append(game)
+        labels = (
+            EngineSpecLabel(brain_a, over_a),
+            EngineSpecLabel(brain_b, over_b),
+        )
+        out.append(review_case(case_id, labels, reviews, games))
+    return out
+
+
+def EngineSpecLabel(brain: str, overrides: dict[str, Any]) -> str:  # noqa: N802
+    from gomoku_cli.match import EngineSpec
+
+    return EngineSpec(brain=brain, overrides=overrides).label
+
+
+REVIEW_ESCALATION_TABLES = [
+    ("threat", None),
+    ("alphabeta", None),
+    ("negamax", None),
+    ("minimax", None),
+    ("random", None),
+    ("threat", REVIEW_THREAT_SETTINGS),
+    ("threat", {"depth": 4, "pns_nodes": 10_000, "pns_time_s": 30.0, "threat_search": "vct", "vct_depth": 12, "fallback": None}),
+    ("threat", {"depth": 9, "pns_nodes": 2_000_000, "pns_time_s": 20, "threat_search": "vct", "vct_depth": 28, "fallback": {"depth": 10, "max_candidates": 40}}),
+    ("alphabeta", {"depth": 10, "max_candidates": 30}),
+    ("alphabeta_basic", {"depth": 3}),
+    ("minimax", {"depth": 2}),
+]
+
+
+def review_escalations() -> list[list[Any]]:
+    """``[brain type, settings, [[variant, overrides as JSON text], ...]]`` for the settings tables of each brain."""
+    from gomoku.settings import GomokuSettings
+    from gomoku_brain import resolve_brain
+    from gomoku_cli.review import escalations
+
+    out = []
+    for brain, settings in REVIEW_ESCALATION_TABLES:
+        brain_type, table = (brain, settings) if settings is not None else resolve_brain(brain, GomokuSettings().brains)
+        variants = [[name, json.dumps(over, separators=(",", ":"))] for name, over in escalations(brain_type, table)]
+        out.append([brain_type, table, variants])
+    return out
+
+
+def review_fixture() -> list[dict[str, Any]]:
+    """Every ``review.json`` case; checks coverage and that played games are byte-stable."""
+    cases = review_scenarios()
+    played = review_played_cases()
+    if json.dumps(review_played_cases(), sort_keys=True) != json.dumps(played, sort_keys=True):
+        msg = "generator check: in-process review games differ between two runs"
+        raise AssertionError(msg)
+    cases += played
+    kinds = {b["kind"] for c in cases for g in c["games"] for b in g["blunders"]}
+    grades = {b["verdict"] for c in cases for g in c["games"] for b in g["blunders"]}
+    verdicts = {c["verdict"] for c in cases}
+    from gomoku_cli.review import KINDS
+
+    for name, seen, wanted in (
+        ("kinds", kinds, set(KINDS)),
+        ("verdicts", grades, {"tuning", "bug", "disputed", "unclassified"}),
+        ("verdict lines", verdicts, {"PASS", "WARN", "FAIL"}),
+    ):
+        if seen != wanted:
+            msg = f"generator check: review {name} missing {sorted(wanted - seen)}"
+            raise AssertionError(msg)
+    return cases
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="fixture directory (default: %(default)s)")
@@ -2888,6 +3472,7 @@ def main() -> int:
         decision_paths_fixture(positions, threat_rows, threat_timeout_rows, vcf_rows, vcf_timeout_rows),
         {"plans": decision_path_plans()},
     )
+    write_json_rows(out / "review.json", "cases", review_fixture(), {"escalations": review_escalations()})
     write_json(
         manifest_path,
         {

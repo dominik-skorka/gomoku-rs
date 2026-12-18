@@ -30,6 +30,27 @@ impl fmt::Display for EngineError {
 
 impl std::error::Error for EngineError {}
 
+/// An engine's answer to a move request.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thought {
+    /// The move.
+    pub mv: Move,
+    /// Think time in milliseconds.
+    pub ms: f64,
+    /// The decision path, when diagnostics were asked for and the brain
+    /// reports one.
+    pub path: Option<String>,
+}
+
+/// Moves as the protocol's `[row, col]` pairs.
+#[must_use]
+pub fn cells(moves: &[Move]) -> Vec<[i64; 2]> {
+    moves
+        .iter()
+        .map(|m| [i64::from(m.row), i64::from(m.col)])
+        .collect()
+}
+
 /// A brain in a worker process; dropping it kills the process.
 pub struct Engine {
     label: String,
@@ -128,7 +149,6 @@ impl Engine {
         Ok(engine)
     }
 
-    #[allow(dead_code, reason = "used by gomoku review (#47)")]
     /// The engine's label ([`EngineSpec::label`]).
     #[must_use]
     pub fn label(&self) -> &str {
@@ -136,25 +156,34 @@ impl Engine {
     }
 
     /// The move for the position after `moves` (Black first) and the think
-    /// time in milliseconds.
+    /// time; with `diagnostics`, also the decision path.
     ///
     /// # Errors
     ///
     /// As [`Engine::query`], or a reply without a valid move.
-    pub fn think(&mut self, moves: &[Move]) -> Result<(Move, f64), EngineError> {
+    pub fn think(&mut self, moves: &[Move], diagnostics: bool) -> Result<Thought, EngineError> {
         let request = Request {
-            moves: Some(
-                moves
-                    .iter()
-                    .map(|m| [i64::from(m.row), i64::from(m.col)])
-                    .collect(),
-            ),
+            moves: Some(cells(moves)),
+            diagnostics,
             ..Request::default()
         };
         let reply = self.query(&request, None)?;
+        self.thought(reply)
+    }
+
+    /// A move reply as a [`Thought`].
+    ///
+    /// # Errors
+    ///
+    /// The reply has no valid `move` or `ms`.
+    pub fn thought(&self, reply: Map<String, Json>) -> Result<Thought, EngineError> {
         let reply: ThinkReply = serde_json::from_value(Json::Object(reply))
             .map_err(|e| self.protocol_error(&e.to_string()))?;
-        Ok((Move::new(reply.mv[0], reply.mv[1]), reply.ms))
+        Ok(Thought {
+            mv: Move::new(reply.mv[0], reply.mv[1]),
+            ms: reply.ms,
+            path: reply.path.flatten(),
+        })
     }
 
     /// Send one request and return the reply, waiting up to `timeout` (the
@@ -193,8 +222,8 @@ impl Engine {
         Ok(reply)
     }
 
-    #[allow(dead_code, reason = "used by gomoku review (#47)")]
     /// Whether the worker process is still running.
+    #[cfg(test)]
     pub fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
@@ -264,7 +293,7 @@ fn text(value: &Json) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
     use std::sync::OnceLock;
     use std::time::Instant;
@@ -274,7 +303,7 @@ mod tests {
     /// The `gomoku` binary of the code under test: built once per test
     /// run with the test profile (cheap, the libraries are already built),
     /// since unit tests of a binary get no `CARGO_BIN_EXE_gomoku`.
-    fn program() -> PathBuf {
+    pub(crate) fn program() -> PathBuf {
         static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
         PROGRAM
             .get_or_init(|| {
@@ -311,8 +340,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(engine.label(), "minimax(depth=1)");
-        let (mv, ms) = engine.think(&[Move::new(7, 7)]).unwrap();
-        assert!(mv.row < 15 && mv.col < 15 && ms >= 0.0);
+        let thought = engine.think(&[Move::new(7, 7)], false).unwrap();
+        assert!(thought.mv.row < 15 && thought.mv.col < 15 && thought.ms >= 0.0);
+        assert_eq!(thought.path, None);
         let settings = engine
             .query(
                 &Request {
@@ -326,7 +356,7 @@ mod tests {
         assert!(engine.alive());
         engine.close();
         assert!(!engine.alive());
-        let err = engine.think(&[]).unwrap_err();
+        let err = engine.think(&[], false).unwrap_err();
         assert_eq!(err.0, "Engine minimax(depth=1) is not accepting input");
     }
 
@@ -335,11 +365,11 @@ mod tests {
         let mut engine =
             Engine::start(&spec("minimax"), &program(), 15, Duration::from_secs(60)).unwrap();
         let err = engine
-            .think(&[Move::new(7, 7), Move::new(7, 7)])
+            .think(&[Move::new(7, 7), Move::new(7, 7)], false)
             .unwrap_err();
         assert!(err.0.starts_with("Engine minimax: "), "{err}");
         // The engine carries on.
-        assert!(engine.think(&[]).is_ok());
+        assert!(engine.think(&[], true).is_ok());
     }
 
     #[test]
@@ -375,7 +405,7 @@ mod tests {
             Move::new(9, 7),
         ];
         let started = Instant::now();
-        let err = engine.think(&moves).unwrap_err();
+        let err = engine.think(&moves, false).unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(err.0, "Engine alphabeta(depth=10) did not answer within 0s");
         assert!(!engine.alive());

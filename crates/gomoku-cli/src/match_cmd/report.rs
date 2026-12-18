@@ -168,7 +168,7 @@ pub fn save_records(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
 
     use serde_json::Value as Json;
@@ -205,7 +205,8 @@ mod tests {
             .collect()
     }
 
-    fn record(json: &Json) -> GameRecord {
+    /// A game record from Python's `asdict(record)`.
+    pub(crate) fn record(json: &Json) -> GameRecord {
         GameRecord {
             opening: usize::try_from(json["opening"].as_u64().expect("opening")).unwrap(),
             a_is_black: json["a_is_black"].as_bool().expect("a_is_black"),
@@ -227,7 +228,12 @@ mod tests {
                 .collect(),
             a_ms: floats(&json["a_ms"]),
             b_ms: floats(&json["b_ms"]),
-            paths: Vec::new(),
+            paths: json["paths"].as_array().map_or_else(Vec::new, |paths| {
+                paths
+                    .iter()
+                    .map(|p| p.as_str().map(str::to_owned))
+                    .collect()
+            }),
         }
     }
 

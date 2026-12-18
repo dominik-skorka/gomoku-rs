@@ -1,7 +1,7 @@
 //! Command-line interface of the Gomoku engine (binary `gomoku`).
 //!
 //! Port of a subset of the Python `gomoku-cli` package: `gomoku play`,
-//! `gomoku playback` and `gomoku match`.
+//! `gomoku playback`, `gomoku match` and `gomoku review`.
 
 mod display;
 mod engine;
@@ -10,6 +10,7 @@ mod match_cmd;
 mod play;
 mod playback;
 mod pyfmt;
+mod review;
 mod spec;
 
 use std::path::PathBuf;
@@ -28,7 +29,8 @@ pub enum CliError {
     },
     /// Anything else: printed on stderr, exit code 1.
     Failure(String),
-    /// Exit code 1 after the command printed why (`match --fail-if-weaker`).
+    /// Exit code 1 after the command printed why (`match --fail-if-weaker`,
+    /// a failed `review`).
     Silent,
 }
 
@@ -65,6 +67,17 @@ enum Command {
     ///   gomoku match --a brain=threat,rev=main --b brain=threat --games 40
     #[command(verbatim_doc_comment)]
     Match(MatchArgs),
+    /// Play a few games and check every move for tactical blunders.
+    ///
+    /// A quick gate before a long match: A is the baseline, B the
+    /// candidate. Each blunder is retried with larger settings and marked
+    /// TUNING (a setting fixes it, at the cost shown) or BUG (the logic
+    /// needs a fix). Exits with status 1 when B has more BUG blunders
+    /// than A:
+    ///
+    ///   gomoku review --a brain=threat,rev=main --b brain=threat --games 6 --jobs 3
+    #[command(verbatim_doc_comment)]
+    Review(ReviewArgs),
     /// Run one brain as a worker for match and review (JSON lines on
     /// stdin and stdout).
     #[command(hide = true)]
@@ -133,6 +146,108 @@ struct MatchArgs {
     /// score interval above 50%).
     #[arg(long)]
     fail_if_weaker: bool,
+}
+
+#[derive(Debug, clap::Args)]
+#[allow(clippy::doc_markdown, reason = "doc comments are the --help text")]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent command-line flags"
+)]
+#[allow(
+    rustdoc::broken_intra_doc_links,
+    reason = "doc comments are the --help text, with Python's [,KEY=VALUE] syntax"
+)]
+struct ReviewArgs {
+    /// Baseline engine: brain=NAME[,rev=GIT_REV][,config=PATH][,KEY=VALUE...];
+    /// KEY=VALUE changes a brain setting, as in play --black.
+    #[arg(long = "a", value_name = "TEXT")]
+    spec_a: String,
+    /// Candidate engine, same format. Without rev= the working tree.
+    #[arg(long = "b", value_name = "TEXT")]
+    spec_b: String,
+    /// Games to play (even).
+    #[arg(long, value_name = "N", default_value_t = 6,
+          value_parser = clap::value_parser!(u8).range(2..=200))]
+    games: u8,
+    /// Seed for the generated openings.
+    #[arg(long, value_name = "N", default_value_t = 1)]
+    seed: u64,
+    /// Games reviewed in parallel.
+    #[arg(long, value_name = "N", default_value_t = 1,
+          value_parser = clap::value_parser!(u8).range(1..=64))]
+    jobs: u8,
+    /// Board size (N x N).
+    #[arg(long, value_name = "N", default_value_t = 15,
+          value_parser = clap::value_parser!(u8).range(5..=25))]
+    board_size: u8,
+    /// Draw after this many.
+    #[arg(long, value_name = "N", default_value_t = 150,
+          value_parser = clap::value_parser!(u16).range(10..=625))]
+    max_moves: u16,
+    /// Stones per opening.
+    #[arg(long, value_name = "N", default_value_t = 7,
+          value_parser = clap::value_parser!(u8).range(0..=12))]
+    opening_stones: u8,
+    /// Radius around centre.
+    #[arg(long, value_name = "N", default_value_t = 3,
+          value_parser = clap::value_parser!(u8).range(1..=6))]
+    opening_spread: u8,
+    /// Git revision whose proof search judges the moves, or 'worktree'
+    /// (default: A's revision). Use worktree when B changes threat
+    /// detection: an older oracle cannot see B's new threats.
+    #[arg(long, value_name = "TEXT")]
+    oracle_rev: Option<String>,
+    /// Re-judge each blunder with B's own search; blunders the two
+    /// disagree on are DISPUTED, not BUG [default].
+    #[arg(long, overrides_with = "no_second_oracle")]
+    second_oracle: bool,
+    /// Do not re-judge blunders with B's own search.
+    #[arg(long, overrides_with = "second_oracle")]
+    no_second_oracle: bool,
+    /// The oracle's node limit.
+    #[arg(long, value_name = "N", default_value_t = 200_000,
+          value_parser = clap::value_parser!(u64).range(1_000..=10_000_000))]
+    oracle_nodes: u64,
+    /// The oracle's time limit, in seconds (0.1 to 600).
+    #[arg(long, value_name = "SECONDS", default_value_t = 30.0, value_parser = oracle_time)]
+    oracle_time: f64,
+    /// Retry each blunder with larger settings to tell tuning issues from
+    /// bugs [default].
+    #[arg(long, overrides_with = "no_escalate")]
+    escalate: bool,
+    /// Do not retry blunders.
+    #[arg(long, overrides_with = "escalate")]
+    no_escalate: bool,
+    /// Seconds allowed per retried move.
+    #[arg(long, value_name = "SECONDS", default_value_t = 300.0)]
+    escalate_timeout: f64,
+    /// Seconds before an engine is failed.
+    #[arg(long, value_name = "SECONDS", default_value_t = 600.0)]
+    move_timeout: f64,
+    /// Draw the position of each blunder in the report [default].
+    #[arg(long, overrides_with = "no_boards")]
+    boards: bool,
+    /// Do not draw the positions.
+    #[arg(long, overrides_with = "boards")]
+    no_boards: bool,
+    /// Write the review as JSON.
+    #[arg(long = "out", value_name = "PATH")]
+    out: Option<PathBuf>,
+}
+
+/// `--oracle-time`: a float from 0.1 to 600, as click's
+/// `FloatRange(0.1, 600.0)`.
+fn oracle_time(value: &str) -> Result<f64, String> {
+    let seconds: f64 = value
+        .trim()
+        .parse()
+        .map_err(|_| format!("'{value}' is not a valid float."))?;
+    if (0.1..=600.0).contains(&seconds) {
+        Ok(seconds)
+    } else {
+        Err(format!("{value} is not in the range 0.1<=x<=600.0."))
+    }
 }
 
 #[derive(Debug, clap::Args)]
@@ -263,6 +378,29 @@ fn main() -> ExitCode {
                 fail_if_weaker: args.fail_if_weaker,
             };
             ("match", match_cmd::run(&options))
+        }
+        Command::Review(args) => {
+            let options = review::ReviewOptions {
+                a: args.spec_a,
+                b: args.spec_b,
+                games: usize::from(args.games),
+                seed: args.seed,
+                jobs: usize::from(args.jobs),
+                board_size: usize::from(args.board_size),
+                max_moves: usize::from(args.max_moves),
+                opening_stones: usize::from(args.opening_stones),
+                opening_spread: usize::from(args.opening_spread),
+                oracle_rev: args.oracle_rev,
+                second_oracle: !args.no_second_oracle,
+                oracle_nodes: args.oracle_nodes,
+                oracle_time: args.oracle_time,
+                escalate: !args.no_escalate,
+                escalate_timeout: args.escalate_timeout,
+                move_timeout: args.move_timeout,
+                boards: !args.no_boards,
+                out: args.out,
+            };
+            ("review", review::run(&options))
         }
         Command::Engine(args) => {
             let options = engine::worker::WorkerOptions {

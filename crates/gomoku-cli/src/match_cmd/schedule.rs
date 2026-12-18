@@ -1,10 +1,12 @@
-//! Games on worker threads (Python's `play_schedule`).
+//! Games on worker threads (Python's `play_schedule`, and the thread
+//! pool of `run_review`).
 //!
 //! `jobs` threads share one queue of games, as Python's
-//! `ThreadPoolExecutor` does: each thread starts its own pair of engines
-//! on its first game and keeps it for every later one. Finished games
-//! reach the calling thread in the order they finish (for the progress
-//! lines) and are returned in schedule order.
+//! `ThreadPoolExecutor` does: each thread makes its own resources (a pair
+//! of engines for `match`; engines and an oracle for `review`) on its
+//! first game and keeps them for every later one. Finished games reach
+//! the calling thread in the order they finish (for the progress lines)
+//! and are returned in schedule order.
 
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -17,63 +19,75 @@ use gomoku_core::Move;
 use super::game::{GameRecord, GameRules, MoveSource, play_game};
 use crate::engine::client::EngineError;
 
-/// Play both colours of every opening in `pairs` (indices into
-/// `openings`), A as Black first, on `jobs` threads. `start` makes a
-/// thread's pair of engines (A, B); `on_game` sees each finished game.
+/// Both colours of every opening in `pairs`, A as Black first: the games
+/// of a match or a review, as `(opening, a_is_black)`.
 ///
-/// The first error stops the queue: games already running finish, no new
-/// game starts, and the error is returned. Engines are dropped (their
+/// # Errors
+///
+/// An index in `pairs` has no opening.
+pub fn schedule(pairs: Range<usize>, openings: usize) -> Result<Vec<(usize, bool)>, EngineError> {
+    let schedule: Vec<(usize, bool)> = pairs.flat_map(|i| [(i, true), (i, false)]).collect();
+    if let Some(&(missing, _)) = schedule.iter().find(|(i, _)| *i >= openings) {
+        return Err(EngineError(format!("No opening {missing}")));
+    }
+    Ok(schedule)
+}
+
+/// Run `job` on every item of `items` on `jobs` threads. `start` makes a
+/// thread's resources on its first item; `job` gets them, the item's
+/// index and the item. `on_done` sees each result as it finishes, on the
+/// calling thread. `name` names an item (by index and item) in the error
+/// of a job that panicked.
+///
+/// The first error stops the queue: items already running finish, no new
+/// item starts, and the error is returned. Resources are dropped (engine
 /// processes killed) when their thread ends.
 ///
 /// # Errors
 ///
-/// An engine failed to start or during a game, or a game panicked.
-pub fn play_schedule<S, F>(
-    start: F,
-    openings: &[Vec<Move>],
-    pairs: Range<usize>,
-    rules: GameRules,
+/// `start` or a `job` failed, or a job panicked.
+pub fn run_schedule<I, R, T>(
+    start: impl Fn() -> Result<R, EngineError> + Sync,
+    items: &[I],
     jobs: usize,
-    mut on_game: impl FnMut(&GameRecord),
-) -> Result<Vec<GameRecord>, EngineError>
+    job: impl Fn(&mut R, usize, &I) -> Result<T, EngineError> + Sync,
+    name: impl Fn(usize, &I) -> String + Sync,
+    mut on_done: impl FnMut(&T),
+) -> Result<Vec<T>, EngineError>
 where
-    S: MoveSource,
-    F: Fn() -> Result<(S, S), EngineError> + Sync,
+    I: Sync,
+    T: Send,
 {
-    let schedule: Vec<(usize, bool)> = pairs.flat_map(|i| [(i, true), (i, false)]).collect();
-    if let Some(&(missing, _)) = schedule.iter().find(|(i, _)| *i >= openings.len()) {
-        return Err(EngineError(format!("No opening {missing}")));
-    }
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
-    let mut slots: Vec<Option<GameRecord>> = vec![None; schedule.len()];
+    let mut slots: Vec<Option<T>> = items.iter().map(|_| None).collect();
     let mut first_error: Option<EngineError> = None;
 
     thread::scope(|scope| {
-        let (sender, results) = channel::<(usize, Result<GameRecord, EngineError>)>();
-        for _ in 0..jobs.clamp(1, schedule.len().max(1)) {
+        let (sender, results) = channel::<(usize, Result<T, EngineError>)>();
+        for _ in 0..jobs.clamp(1, items.len().max(1)) {
             let sender = sender.clone();
-            let (start, schedule, next, stop) = (&start, &schedule, &next, &stop);
+            let (start, job, name, next, stop) = (&start, &job, &name, &next, &stop);
             scope.spawn(move || {
-                let mut engines: Option<(S, S)> = None;
+                let mut resources: Option<R> = None;
                 while !stop.load(Ordering::SeqCst) {
                     let slot = next.fetch_add(1, Ordering::SeqCst);
-                    let Some(&(opening, a_is_black)) = schedule.get(slot) else {
+                    let Some(item) = items.get(slot) else {
                         break;
                     };
-                    let result = match engines.as_mut() {
-                        Some(pair) => Ok(pair),
-                        None => start().map(|pair| engines.insert(pair)),
+                    let result = match resources.as_mut() {
+                        Some(made) => Ok(made),
+                        None => start().map(|made| resources.insert(made)),
                     }
-                    .and_then(|(a, b)| {
-                        catch_unwind(AssertUnwindSafe(|| {
-                            play_game(a, b, &openings[opening], opening, a_is_black, rules)
-                        }))
-                        .unwrap_or_else(|_| {
-                            Err(EngineError(format!(
-                                "Game {slot} (opening {opening}) failed: a worker thread panicked"
-                            )))
-                        })
+                    .and_then(|made| {
+                        catch_unwind(AssertUnwindSafe(|| job(made, slot, item))).unwrap_or_else(
+                            |_| {
+                                Err(EngineError(format!(
+                                    "{} failed: a worker thread panicked",
+                                    name(slot, item)
+                                )))
+                            },
+                        )
                     });
                     let failed = result.is_err();
                     if sender.send((slot, result)).is_err() || failed {
@@ -85,9 +99,9 @@ where
         drop(sender);
         for (slot, result) in results {
             match result {
-                Ok(record) => {
-                    on_game(&record);
-                    slots[slot] = Some(record);
+                Ok(done) => {
+                    on_done(&done);
+                    slots[slot] = Some(done);
                 }
                 Err(error) => {
                     stop.store(true, Ordering::SeqCst);
@@ -103,10 +117,47 @@ where
     slots
         .into_iter()
         .enumerate()
-        .map(|(slot, record)| {
-            record.ok_or_else(|| EngineError(format!("Game {slot} was not played")))
-        })
+        .map(|(slot, done)| done.ok_or_else(|| EngineError(format!("Game {slot} was not played"))))
         .collect()
+}
+
+/// `Game N (opening K)`: a scheduled game in error messages.
+#[must_use]
+pub fn game_name(slot: usize, &(opening, _): &(usize, bool)) -> String {
+    format!("Game {slot} (opening {opening})")
+}
+
+/// Play both colours of every opening in `pairs` (indices into
+/// `openings`), A as Black first, on `jobs` threads (Python's
+/// `play_schedule`). `start` makes a thread's pair of engines (A, B);
+/// `on_game` sees each finished game. Errors as [`run_schedule`].
+///
+/// # Errors
+///
+/// An engine failed to start or during a game, or a game panicked.
+pub fn play_schedule<S, F>(
+    start: F,
+    openings: &[Vec<Move>],
+    pairs: Range<usize>,
+    rules: GameRules,
+    jobs: usize,
+    on_game: impl FnMut(&GameRecord),
+) -> Result<Vec<GameRecord>, EngineError>
+where
+    S: MoveSource,
+    F: Fn() -> Result<(S, S), EngineError> + Sync,
+{
+    let games = schedule(pairs, openings.len())?;
+    run_schedule(
+        start,
+        &games,
+        jobs,
+        |(a, b): &mut (S, S), _, &(opening, a_is_black)| {
+            play_game(a, b, &openings[opening], opening, a_is_black, rules, false)
+        },
+        game_name,
+        on_game,
+    )
 }
 
 #[cfg(test)]
@@ -114,6 +165,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use crate::engine::client::Thought;
     use crate::match_cmd::game::Side;
 
     /// Plays the first empty cell of row `row`, or fails after
@@ -125,7 +177,7 @@ mod tests {
     }
 
     impl MoveSource for Rower {
-        fn think(&mut self, moves: &[Move]) -> Result<(Move, f64), EngineError> {
+        fn think(&mut self, moves: &[Move], _diagnostics: bool) -> Result<Thought, EngineError> {
             if self.fail_after == Some(self.played) {
                 return Err(EngineError("Engine rower exited (code 1)".to_owned()));
             }
@@ -133,7 +185,11 @@ mod tests {
             let col = (0..15u8)
                 .find(|&c| !moves.contains(&Move::new(self.row, c)))
                 .expect("a free cell");
-            Ok((Move::new(self.row, col), 0.5))
+            Ok(Thought {
+                mv: Move::new(self.row, col),
+                ms: 0.5,
+                path: None,
+            })
         }
     }
 
@@ -225,7 +281,7 @@ mod tests {
     fn a_panicking_game_becomes_an_error() {
         struct Panicker;
         impl MoveSource for Panicker {
-            fn think(&mut self, _moves: &[Move]) -> Result<(Move, f64), EngineError> {
+            fn think(&mut self, _moves: &[Move], _: bool) -> Result<Thought, EngineError> {
                 panic!("bug in a move source");
             }
         }
@@ -243,5 +299,40 @@ mod tests {
             "{}",
             err.0
         );
+    }
+
+    #[test]
+    fn a_missing_opening_is_an_error() {
+        let err = schedule(0..3, 2).unwrap_err();
+        assert_eq!(err.0, "No opening 2");
+        assert_eq!(schedule(1..2, 2).unwrap(), vec![(1, true), (1, false)]);
+    }
+
+    #[test]
+    fn run_schedule_keeps_per_thread_resources_and_schedule_order() {
+        let items: Vec<usize> = (0..10).collect();
+        let starts = AtomicUsize::new(0);
+        for jobs in [1, 3] {
+            starts.store(0, Ordering::SeqCst);
+            let mut seen = 0;
+            let done = run_schedule(
+                || {
+                    starts.fetch_add(1, Ordering::SeqCst);
+                    Ok(0_usize)
+                },
+                &items,
+                jobs,
+                |count: &mut usize, slot, &item| {
+                    *count += 1;
+                    Ok((slot, item * 2))
+                },
+                |slot, _| format!("item {slot}"),
+                |_| seen += 1,
+            )
+            .unwrap();
+            assert_eq!(seen, 10);
+            assert!(starts.load(Ordering::SeqCst) <= jobs);
+            assert_eq!(done, (0..10).map(|i| (i, 2 * i)).collect::<Vec<_>>());
+        }
     }
 }
