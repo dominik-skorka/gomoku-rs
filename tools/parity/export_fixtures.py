@@ -30,7 +30,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 15
+GENERATOR_VERSION = 16
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -2097,26 +2097,26 @@ def threat_brain(params: dict[str, Any]) -> Any:
     return ThreatBrain(**ThreatBrainSettings(**params).model_dump())
 
 
-def threat_counting_clock() -> CountingClock:
-    """A fresh ``CountingClock`` read by ``gomoku_brain.threat`` and ``gomoku_brain.alphabeta``."""
+def threat_counting_clock(clock: CountingClock | None = None) -> CountingClock:
+    """*clock* (default: a fresh ``CountingClock``), read by ``gomoku_brain.threat`` and ``gomoku_brain.alphabeta``."""
     import types
 
     import gomoku_brain.alphabeta as alphabeta_module
     import gomoku_brain.threat as threat_module
 
-    clock = CountingClock()
+    clock = clock or CountingClock()
     namespace = types.SimpleNamespace(monotonic=clock)
     threat_module.time = namespace  # type: ignore[assignment]
     alphabeta_module.time = namespace  # type: ignore[assignment]
     return clock
 
 
-def threat_choose(params: dict[str, Any], board: Board, side: Stone) -> list[Any]:
-    """``[move, clock reads]`` of a ``threat`` brain with *params* on a fresh counting clock."""
+def threat_choose(params: dict[str, Any], board: Board, side: Stone, clock: CountingClock | None = None) -> list[Any]:
+    """``[move, clock reads]`` of a ``threat`` brain with *params* on *clock* (default: a fresh counting clock)."""
     from gomoku_brain.brain_base import brain_session
 
     brain = threat_brain(params)
-    clock = threat_counting_clock()
+    clock = threat_counting_clock(clock)
     with brain_session("threat") as session:
         move = brain.choose_move(board, side, session)
     return [[move.row, move.col], clock.reads]
@@ -2289,15 +2289,20 @@ class RootWatch:
         self.module.root_vcf, self.module.selective_pns = self.real  # type: ignore[assignment]
 
 
-def alphabeta_choose(params: dict[str, Any], board: Board, side: Stone) -> tuple[list[int], int, int, bool]:
-    """``(move, node_count, clock reads, decided at the root)`` of ``alphabeta`` with *params* on a fresh counting clock."""
+def alphabeta_choose(
+    params: dict[str, Any], board: Board, side: Stone, clock: CountingClock | None = None
+) -> tuple[list[int], int, int, bool]:
+    """``(move, node_count, clock reads, decided at the root)`` of ``alphabeta`` with *params* on *clock*.
+
+    *clock* defaults to a fresh counting clock.
+    """
     import types
 
     import gomoku_brain.alphabeta as alphabeta_module
     from gomoku_brain.brain_base import brain_session
 
     brain = alphabeta_brain(params)
-    clock = CountingClock()
+    clock = clock or CountingClock()
     real_time = alphabeta_module.time
     alphabeta_module.time = types.SimpleNamespace(monotonic=clock)  # type: ignore[assignment]
     watch = RootWatch()
@@ -2503,6 +2508,206 @@ def alphabeta_vcf_games_fixture() -> list[dict[str, Any]]:
 # ── match statistics (gomoku_cli.match, #45) ─────────────────────────────────
 
 
+# ── decision paths (#46) ───────────────────────────────────────────────────
+
+DIAGNOSTICS_READS = {
+    ("alphabeta.py", 358): "if budget.expired():",
+    ("alphabeta.py", 364): "if budget.expired():",
+    ("threat.py", 147): "if diag is not None and tactics.expired():",
+}
+"""Clock reads that Python makes only for its diagnostics (candidate ranking, a note): (file, line) -> source."""
+
+
+class DiagnosticsClock(CountingClock):
+    """A ``CountingClock`` that does not count the reads of ``DIAGNOSTICS_READS``.
+
+    Python's diagnostics read the search clock at those places only to
+    rank candidates and write notes. Returning the current time there
+    without counting a read keeps every other read where the run without
+    diagnostics has it, so the run takes the same branches and its
+    ``decision_path`` is the path of the plain run (the generator asserts
+    equal moves and reads). The reads go through ``SearchBudget.expired``;
+    the caller's caller is the place.
+    """
+
+    def __call__(self) -> float:
+        caller = sys._getframe(2)
+        if (Path(caller.f_code.co_filename).name, caller.f_lineno) in DIAGNOSTICS_READS:
+            return self.reads * TICK_S
+        return super().__call__()
+
+
+def check_diagnostics_reads() -> None:
+    """Fail unless the lines of ``DIAGNOSTICS_READS`` hold the expected source (the pinned checkout)."""
+    import gomoku_brain
+
+    package = Path(gomoku_brain.__file__).parent
+    for (name, line), source in DIAGNOSTICS_READS.items():
+        found = (package / name).read_text(encoding="utf-8").splitlines()[line - 1].strip()
+        if found != source:
+            msg = f"generator check: {name}:{line} is {found!r}, expected {source!r}"
+            raise AssertionError(msg)
+
+
+def with_decision_path(side: Stone, choose: Any) -> tuple[Any, str | None]:
+    """``(choose(), decision_path)`` with a per-move ``MoveDiagnostics`` record active (as ``match_worker``)."""
+    from gomoku.diagnostics import MoveDiagnostics, set_move_diagnostics
+
+    diag = MoveDiagnostics(move_number=1, stone=side)
+    set_move_diagnostics(diag)
+    try:
+        result = choose()
+    finally:
+        set_move_diagnostics(None)
+    return result, diag.decision_path or None
+
+
+PATH_COVERAGE = {
+    "alphabeta": [
+        "opening_book",
+        "instant_win",
+        "vcf_win",
+        "vcf_breaker",
+        "vcf_block_no_breaker",
+        "vcf_precheck",
+        "pns_win",
+        "alphabeta",
+    ],
+    "threat": [
+        "immediate_win",
+        "block_immediate_win",
+        "vcf_win",
+        "pns_win",
+        "vct_win",
+        "vcf_aware_search",
+        "vct_aware_search",
+        "block_fork",
+        "threat_timeout",
+        "threat_fallback_timeout",
+        "threat_reserved_fallback",
+        "alphabeta",
+        "opening_book",
+    ],
+}
+"""The paths each brain must show in ``decision_paths.json`` (the file opening book's are not ported)."""
+
+
+def decision_path_plans() -> dict[str, dict[str, dict[str, Any]]]:
+    """The settings tables of ``decision_paths.json`` by brain and plan name."""
+    return {
+        "threat": threat_plans(),
+        "alphabeta": {**alphabeta_vcf_plans(), **alphabeta_vcf_timeout_plans()},
+        "minimax": {"d2": {"depth": 2}},
+        "negamax": {"d2": {"depth": 2}},
+    }
+
+
+def decision_paths_fixture(
+    positions: list[dict[str, Any]],
+    threat_rows: list[dict[str, Any]],
+    threat_timeout_rows: list[dict[str, Any]],
+    vcf_rows: list[dict[str, Any]],
+    vcf_timeout_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Moves and ``decision_path`` of ``alphabeta`` and ``threat`` with Python's diagnostics on.
+
+    The cases are those of ``threat.json`` (every 2nd, and every ``vct``
+    case), ``threat_timeout.json`` (all), ``alphabeta_vcf.json`` (every 2nd)
+    and ``alphabeta_vcf_timeout.json`` (all), run again on a
+    ``DiagnosticsClock`` with a ``MoveDiagnostics`` record active; the
+    generator asserts the fixture's move and clock reads for each, so the
+    path is the one of the run without diagnostics. Then ``minimax`` and
+    ``negamax`` at depth 2 on every 16th ``positions.json`` position
+    (their path is ``null``). Each result is ``[brain, plan, limit in
+    reads or null, move, path or null]``; rows are positions (with
+    ``side`` when the side is not the one to move).
+    """
+    from gomoku_brain import get_brain
+
+    check_diagnostics_reads()
+    plans = decision_path_plans()
+    rows: dict[tuple[str, int | None], dict[str, Any]] = {}
+    seen: dict[str, set[str]] = {brain: set() for brain in PATH_COVERAGE}
+
+    def add(pos: dict[str, Any], side: Stone, other_side: bool, result: list[Any]) -> None:
+        key = (pos["id"], side.value if other_side else None)
+        if key not in rows:
+            extra = {"side": side.value} if other_side else {}
+            rows[key] = {
+                "id": pos["id"],
+                "board_size": pos["board_size"],
+                "moves": pos["moves"],
+                **extra,
+                "results": [],
+            }
+        rows[key]["results"].append(result)
+        if result[0] in seen and result[4] is not None:
+            seen[result[0]].add(result[4])
+
+    def check(what: str, expected: tuple[Any, int], got: tuple[Any, int]) -> None:
+        if expected != got:
+            msg = f"generator check: {what} gave (move, reads) {got} with diagnostics, {expected} without"
+            raise AssertionError(msg)
+
+    def threat_case(pos: dict[str, Any], name: str, ticks: int | None, move: Any, reads: int) -> None:
+        board = board_of(pos["board_size"], pos["moves"])
+        side = to_move(pos["moves"])
+        params = plans["threat"][name] if ticks is None else {**plans["threat"][name], "time_limit_s": ticks * TICK_S}
+        got, path = with_decision_path(side, lambda: threat_choose(params, board, side, DiagnosticsClock()))
+        check(f"threat {name} {ticks} at {pos['id']}", (move, reads), (got[0], got[1]))
+        add(pos, side, False, ["threat", name, ticks, move, path])
+
+    def alphabeta_case(pos: dict[str, Any], name: str, ticks: int | None, move: Any, reads: int) -> None:
+        board = board_of(pos["board_size"], pos["moves"])
+        side = to_move(pos["moves"])
+        other_side = "side" in pos
+        if other_side:
+            side = Stone(pos["side"])
+        params = plans["alphabeta"][name]
+        if ticks is not None:
+            params = {**params, "time_limit_s": ticks * TICK_S}
+        got, path = with_decision_path(side, lambda: alphabeta_choose(params, board, side, DiagnosticsClock()))
+        check(f"alphabeta {name} {ticks} at {pos['id']}", (move, reads), (got[0], got[2]))
+        add(pos, side, other_side, ["alphabeta", name, ticks, move, path])
+
+    index = 0
+    for pos in threat_rows:
+        for name, move, reads in pos["results"]:
+            if index % 2 == 0 or name == "vct":
+                threat_case(pos, name, None, move, reads)
+            index += 1
+    for pos in threat_timeout_rows:
+        for name, ticks, move, reads in pos["cases"]:
+            threat_case(pos, name, ticks, move, reads)
+    index = 0
+    for pos in vcf_rows:
+        for name, move, reads in pos["results"]:
+            if index % 2 == 0:
+                alphabeta_case(pos, name, None, move, reads)
+            index += 1
+    for pos in vcf_timeout_rows:
+        for name, ticks, move, _nodes, reads in pos["cases"]:
+            alphabeta_case(pos, name, ticks, move, reads)
+    for pos in positions[::16]:
+        board = board_of(pos["board_size"], pos["moves"])
+        if board.is_full():
+            continue
+        side = to_move(pos["moves"])
+        for brain in ["minimax", "negamax"]:
+
+            def choose(brain: str = brain) -> Move:
+                return get_brain(brain, **plans[brain]["d2"]).get_move(board, side)
+
+            move, path = with_decision_path(side, choose)
+            add(pos, side, False, [brain, "d2", None, [move.row, move.col], path])
+    for brain, paths in PATH_COVERAGE.items():
+        missing = sorted(set(paths) - seen[brain])
+        if missing:
+            msg = f"generator check: no {brain} case has the decision path(s) {missing}"
+            raise AssertionError(msg)
+    return list(rows.values())
+
+
 def match_record_sets() -> list[tuple[str, list[tuple[str | None, str | None]]]]:
     """Named outcome lists: one ``(winner with A black, winner with A white)`` per opening pair."""
     sets: list[tuple[str, list[tuple[str | None, str | None]]]] = [
@@ -2663,25 +2868,26 @@ def main() -> int:
     write_json_rows(out / "defence.json", "positions", defence_rows)
     write_json_rows(out / "alphabeta_defence.json", "positions", alphabeta_defence_fixture(defence_rows))
     write_json_rows(out / "threat_settings.json", "cases", threat_settings_fixture())
-    write_json_rows(
-        out / "threat.json", "positions", threat_fixture(threat_positions, defence_rows), {"plans": threat_plans()}
-    )
-    write_json_rows(
-        out / "threat_timeout.json", "positions", threat_timeout_fixture(threat_positions), {"plans": threat_plans()}
-    )
+    threat_rows = threat_fixture(threat_positions, defence_rows)
+    write_json_rows(out / "threat.json", "positions", threat_rows, {"plans": threat_plans()})
+    threat_timeout_rows = threat_timeout_fixture(threat_positions)
+    write_json_rows(out / "threat_timeout.json", "positions", threat_timeout_rows, {"plans": threat_plans()})
     write_json_rows(out / "threat_games.json", "games", threat_games_fixture())
     vcf_plans = {"plans": alphabeta_vcf_plans()}
+    vcf_rows = alphabeta_vcf_fixture(threat_positions, defence_rows)
+    write_json_rows(out / "alphabeta_vcf.json", "positions", vcf_rows, vcf_plans)
+    vcf_timeout_rows = alphabeta_vcf_timeout_fixture(threat_positions, defence_rows)
     write_json_rows(
-        out / "alphabeta_vcf.json", "positions", alphabeta_vcf_fixture(threat_positions, defence_rows), vcf_plans
-    )
-    write_json_rows(
-        out / "alphabeta_vcf_timeout.json",
-        "positions",
-        alphabeta_vcf_timeout_fixture(threat_positions, defence_rows),
-        {"plans": alphabeta_vcf_timeout_plans()},
+        out / "alphabeta_vcf_timeout.json", "positions", vcf_timeout_rows, {"plans": alphabeta_vcf_timeout_plans()}
     )
     write_json_rows(out / "alphabeta_vcf_games.json", "games", alphabeta_vcf_games_fixture())
     write_json_rows(out / "match_summary.json", "cases", match_summary_fixture())
+    write_json_rows(
+        out / "decision_paths.json",
+        "positions",
+        decision_paths_fixture(positions, threat_rows, threat_timeout_rows, vcf_rows, vcf_timeout_rows),
+        {"plans": decision_path_plans()},
+    )
     write_json(
         manifest_path,
         {

@@ -215,9 +215,10 @@ the decision's own `SearchState`.
 | `AlphaBetaBrain<E, G>`, `AlphaBetaSettings`, `DefencePolicy`, `emergency_move` | brain | `alphabeta` with its time limit: book, the root stages, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions, quiescence (with its VCF probe); Python's moves (`alphabeta.json`, `alphabeta_vcf.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; only the file `opening_book` and `probe_threads` above 1 are not ported (#34, single-threaded). `search_on_budget` (a caller's budget) and `search_defence` (a constrained root) for the `threat` brain; `emergency_move` its last resort | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
 | `ThreatBrain`, `ThreatSettings`, `ThreatSpaces`, `ThreatAttack`, `ThreatDefence`, `ThreatForks`, `ThreatSearchKind` | brain | The `threat` brain and its settings with the nested `threats` tables and the optional `fallback` (`AlphaBetaSettings`); `choose_with_clock` on an injected clock; Python's moves (`threat.json`) | `gomoku_brain.threat`, `gomoku.settings.ThreatBrainSettings` |
 | `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock; `expired()` and `checkpoint()` never read it without a limit, `checkpoint()` returns `Err(SearchTimeout)` once it has passed; `child(seconds)` a shorter deadline within it; `shortened(seconds)` an earlier one without a read; `remaining()` the seconds left; `deadline()` | `gomoku_brain.search_budget` |
-| `SearchOutcome` | brain | `search()` result of negamax, `alphabeta_basic` and `alphabeta`: move, score, positions searched | none |
+| `SearchOutcome` | brain | `search()` result of negamax, `alphabeta_basic` and `alphabeta`: move, score, positions searched, decision path (`alphabeta` only) | none |
+| `DecisionPath`, `Choice`, `Decide` (trait) | brain | Which stage chose a move, with Python's `decision_path` names; `Decide: Player` adds `decide(&Board, Stone) -> Choice` (move and path), `None` by default, a path from `alphabeta` and `threat` (see "Decision paths") | `MoveDiagnostics.decision_path` |
 | `RandomBrain` | brain | Seeded `SplitMix64` | `gomoku_brain.random` |
-| `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`, `Threat`); `build(seed)`. Settings of `alphabeta` features not ported yet (also in the `threat` fallback) and `threat` `probe_threads` above 1 are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |
+| `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`, `Threat`); `build(seed)` gives a `Box<dyn Decide>`, usable as a `Player`. Settings of `alphabeta` features not ported yet (also in the `threat` fallback) and `threat` `probe_threads` above 1 are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |
 | `PlayerSpec`, `Resolved` | cli | `NAME[,KEY=VALUE...]` on the command line; `keyboard` | `gomoku_cli.brain_spec` |
 | `KeyboardPlayer` | cli | Human `Player` reading `H8` | `gomoku_cli.keyboard` |
 
@@ -269,6 +270,25 @@ result. Keys come from a `KeySource`: `TerminalKeys` (crossterm, raw mode
 only while waiting for a key) when stdin is a terminal, `LineKeys` (`n`,
 `p`, `q`) otherwise ([ADR 0004](adr/0004-cli-libraries.md)).
 
+## Decision paths
+
+`gomoku review` (#47) finds claimed wins from the stage that chose each
+move, Python's `decision_path`. Python writes it into one per-move
+diagnostics record shared by nested brain sessions, either replacing the
+value (`path = X`) or only if it is empty (`path = path or X`). The crate
+keeps that record as a crate-internal `PathSlot` (`set`, `set_if_empty`)
+and passes `&mut PathSlot` through the stages that write it:
+
+| Writer | Writes |
+|---|---|
+| `alphabeta` (`run`) | `opening_book`; the root stage's path (`root_vcf` returns `instant_win`, `vcf_win`, `vcf_breaker`, `vcf_block_no_breaker` or `vcf_precheck`; `selective_pns` gives `pns_win`); `alphabeta` if still empty after the main search; `alphabeta` for the emergency move. `search_defence` writes nothing |
+| `threat` (`Decision`) | `immediate_win`, `block_immediate_win`, `vcf_win`, `pns_win`, `vct_win`, `vct_aware_search`, `block_fork`; `vcf_aware_search` only if still empty |
+| `threat` (`decide_with_clock`) | `threat_timeout`, `threat_fallback_timeout` (emergency moves); after the fallback `alphabeta`, which writes into the same slot, `alphabeta` if still empty, then `threat_reserved_fallback` if a tactical stage ran out of time |
+
+The path changes no move, node count or clock read. `SearchOutcome::path`
+and `ThreatBrain::decide_with_clock` return it; the `Decide` trait lets the
+engine worker ask any built brain for it.
+
 ## Engine workers (`match`, `review`)
 
 `gomoku match` and `gomoku review` (#45, #47) let two *engines* play each
@@ -279,6 +299,8 @@ Each engine is a process of its own, the hidden `gomoku engine --brain NAME
 Python's `match_worker.py` protocol: one JSON object per line, `ready` at
 start-up, then a move per request (`{"moves": [...]}`), `{"op": "settings"}`
 or `{"op": "status"}` (a PNS threat search for the review oracle), and
+with `"diagnostics": true` a move reply also carries `"path"`, the brain's
+decision path or `null` (`Decide::decide`), and
 `{"error": ...}` for a bad request without stopping (`engine::protocol`,
 `engine::worker`). Settings and request overrides go through the same
 `spec::resolve` as `play`.
