@@ -10,7 +10,8 @@ use std::fmt::Write as _;
 
 /// Python's `repr` of a float: shortest digits, `.0` for whole numbers,
 /// exponent form (`1e+20`, `1e-05`) below 1e-4 and from 1e16, `inf`,
-/// `nan`.
+/// `nan`. Where two equally short digit strings tie (only from about 1e15,
+/// e.g. `1831900817763100.25`), Rust may pick the other one.
 pub fn py_float(f: f64) -> String {
     if f.is_nan() {
         return "nan".to_owned();
