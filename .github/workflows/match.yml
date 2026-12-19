@@ -28,6 +28,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Brain defaults, not the repository gomoku.toml's tuned aliases (#59).
+  CI_CONFIG: .github/gomoku-ci.toml
 
 # Third-party actions are pinned to commit SHAs, as in ci.yml.
 jobs:
@@ -64,12 +66,12 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p match
-          target/release/gomoku review --a "brain=threat,rev=$BASE_SHA" --b brain=threat \
+          target/release/gomoku review --a "brain=threat,rev=$BASE_SHA,config=$CI_CONFIG" --b "brain=threat,config=$CI_CONFIG" \
             --games 20 --jobs "$(nproc)" --out match/review.json 2>&1 | tee match/review.txt
       - name: Match
         run: |
           set -o pipefail
-          target/release/gomoku match --a "brain=threat,rev=$BASE_SHA" --b brain=threat \
+          target/release/gomoku match --a "brain=threat,rev=$BASE_SHA,config=$CI_CONFIG" --b "brain=threat,config=$CI_CONFIG" \
             --games "$GAMES" --jobs "$(nproc)" --fail-if-weaker --out match/match.json 2>&1 | tee match/match.txt
       - name: Summary
         if: always()

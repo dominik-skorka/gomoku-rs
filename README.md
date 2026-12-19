@@ -60,6 +60,29 @@ cargo install --path crates/gomoku-cli --locked
 gomoku --help
 ```
 
+### Configuration
+
+Settings come from `gomoku.toml`. The CLI takes, in order, `--config PATH`
+(`config=PATH` in a `match` or `review` engine), the file named by
+`GOMOKU_CONFIG`, or the first `gomoku.toml` in the current directory or a
+parent (the search stops at a directory with `.git` or `pyproject.toml`).
+Without a file the built-in defaults apply.
+
+The repository's [`gomoku.toml`](gomoku.toml) holds the game defaults and
+the brain aliases of the Python reference implementation (`minimax`,
+`negamax`, `alphabeta`, `alphabeta_depth_6`, `threat`; `mcts` is not
+ported). An alias shadows the brain type of the same name, so inside the
+repository `--black threat` plays Python's tuned `[brains.threat]` (about
+10 times slower per move than the type's defaults). Elsewhere, or with
+another `--config`, `threat` is the brain type with its defaults:
+
+```bash
+# Python's tuned threat brain (run inside the repository).
+gomoku play --black threat --white alphabeta --board-size 15
+# The threat brain type with its built-in defaults.
+gomoku play --config .github/gomoku-ci.toml --black threat --white alphabeta
+```
+
 ### Play
 
 ```bash
@@ -96,7 +119,7 @@ gomoku play --black random --white random --seed 42
 |---|---|---|
 | `--black SPEC`, `--white SPEC` | `keyboard`, `random` | `NAME[,KEY=VALUE...]`: `keyboard`, a brain (`random`, `minimax`, `negamax`, `alphabeta_basic`, `alphabeta`, `threat`) or a `[brains.<alias>]` from `gomoku.toml`; values are TOML values or plain words |
 | `--board-size N` | `[game] board_size` (15) | 5-25 |
-| `--config PATH` | `gomoku.toml` found from the current directory, or `GOMOKU_CONFIG` | Settings file |
+| `--config PATH` | `gomoku.toml` found from the current directory (in the repository: the root [`gomoku.toml`](gomoku.toml)), or `GOMOKU_CONFIG` | Settings file |
 | `--record` / `--no-record` | `[recording] enabled` (off) | Write a JSON recording and its `.md5sum` |
 | `--record-dir DIR` | `[recording] directory` (`recordings`) | Where recordings go |
 | `--seed N` | fresh randomness | Seeds random players (Black `N`, White `N + 1`) |
@@ -201,7 +224,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 | Workflow | When | What |
 |---|---|---|
 | `ci.yml` (CI) | Every pull request and every push to `main` | The four checks above; required by the `main` ruleset |
-| `review.yml` (Blunder review) | Pull requests that change `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or the workflow; by hand | `gomoku review` of the PR's `threat` against the PR's base (`rev=`), 20 games. FAIL fails the job. The report is in the run's summary, `review.json` in the `review` artifact |
+| `review.yml` (Blunder review) | Pull requests that change `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, the workflow or `.github/gomoku-ci.toml`; by hand | `gomoku review` of the PR's `threat` against the PR's base (`rev=`), 20 games. FAIL fails the job. The report is in the run's summary, `review.json` in the `review` artifact |
 | `match.yml` (Strength match) | Adding the `match` label to a pull request (remove and re-add it to run again); by hand | The same review as a gate, then `gomoku match --fail-if-weaker` of the PR's `threat` against its base, 1000 games (about 15 min). Fails only when the PR is significantly weaker. Reports in the run's summary, JSON files in the `match` artifact |
 
 `review.yml` and `match.yml` are not required checks. By hand (Actions, Run
@@ -210,6 +233,10 @@ workflow, on `main` or a branch) both take a `base` revision (default
 (`actions/cache` of `~/.cache/gomoku-match`, saved also when the review or
 match fails). A pull request's cache entry is visible only to that pull
 request, and a new base starts from an empty cache (about 20 s to build).
+Both workflows run the engines with `config=.github/gomoku-ci.toml`, a file
+without brain aliases, so `threat` is the brain type with its defaults and
+not the repository `gomoku.toml`'s tuned alias, for which the game counts
+would be far too slow (#59).
 
 ## Contributing
 
