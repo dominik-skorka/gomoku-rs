@@ -1,0 +1,427 @@
+# =============================================================================
+# Gomoku configuration (gomoku-rs)
+# =============================================================================
+# The `gomoku` CLI finds this file, in order:
+#   1. --config PATH (play) or config=PATH in a match/review engine
+#   2. the file named by GOMOKU_CONFIG
+#   3. gomoku.toml in the current directory or a parent; the walk-up stops at
+#      a directory that has .git or pyproject.toml but no gomoku.toml
+# Without a file the built-in defaults apply. Command-line values (e.g.
+# --board-size, `--black threat,depth=6`) override this file.
+#
+# Brain aliases are defined under [brains.<name>]. Each alias names a "type"
+# (brain engine) and optional setting overrides; an alias shadows the brain
+# type of the same name, so inside this repository `--black threat` means
+# [brains.threat] below. Brain types: keyboard, random, minimax, negamax,
+# alphabeta_basic (Rust only), alphabeta, threat.
+#
+# The aliases and their values are copied from the Python reference
+# implementation's gomoku.toml (dominik-skorka/gomoku at 57bead3); the Elo
+# measurements in the comments were made there, with Python's brains.
+# Differences from Python's file: no [brains.mcts] (mcts is not ported), no
+# [evaluation] and [bitboard] (Python-only switches; accepted and ignored
+# here). A test (crates/gomoku-brain/tests/repository_config.rs) keeps the
+# alias tables equal to Python's.
+# =============================================================================
+
+[game]
+# Board dimensions (NxN grid).
+# Default: 15 | Valid range: 5–25
+board_size = 15
+
+# Number of consecutive stones needed to win.
+# Default: 5 | Valid range: 3–board_size
+win_length = 5
+
+# -----------------------------------------------------------------------------
+# Brain: minimax — Classic minimax search (educational, no pruning)
+# -----------------------------------------------------------------------------
+[brains.minimax]
+# Brain engine to use.
+# Valid values: "random", "minimax", "negamax", "alphabeta_basic", "alphabeta", "threat"
+type = "minimax"
+
+# Search depth in plies (half-moves).
+# Default: 3 | Valid range: 1–10 | Higher = stronger but exponentially slower
+depth = 3
+
+# Static evaluation and candidate moves, by name (same keys in negamax,
+# alphabeta and the threat brain's fallback).  An unknown name is an error
+# listing the registered ones.
+# Default: "pattern" / "radius" | Built-ins: "pattern", "pattern_open3" / "radius"
+# "pattern_open3" (open-three bonus 3_000 instead of 1_500) vs "pattern",
+# alpha-beta depth 10 at time_limit_s = 0.4: +28 Elo (95% interval +1 to
+# +55, 300 games, #105); confirmed on other openings (--seed 2): +50 Elo
+# (+16 to +85, 300 games).  Screened at depth 3 (100 games each): dead four
+# x3, live three x2, fork bonus x2, live two x3 all within +-7 Elo.
+# evaluator = "pattern"
+# move_generator = "radius"
+
+# -----------------------------------------------------------------------------
+# Brain: negamax — Negamax simplification of minimax with alpha-beta pruning
+# -----------------------------------------------------------------------------
+[brains.negamax]
+# Brain engine to use.
+type = "negamax"
+
+# Search depth in plies.
+# Default: 3 | Valid range: 1–10
+depth = 3
+
+# -----------------------------------------------------------------------------
+# Brain: alphabeta — Negamax + alpha-beta pruning, move ordering, killer
+# heuristic, VCF pre-checks, threat extensions, null-move pruning, LMR
+# -----------------------------------------------------------------------------
+[brains.alphabeta]
+# Brain engine to use.
+type = "alphabeta"
+
+# Main search depth in plies.
+# Default: 4 | Valid range: 1–10
+depth = 4
+
+# Root-level VCF (Victory by Continuous Fours) search depth.
+# Checks for forced wins via four-threats before alpha-beta.
+# Default: 0 (disabled) | Valid range: 0–40 | Typical: 20
+vcf_depth = 20
+
+# After both VCF checks, probe competing live threes against counter-fours.
+# Up to 5 s, capped at half the remaining search time when limited.
+# Default: 0 (disabled) | Valid range: 0–1_000_000
+selective_pns_nodes = 200_000
+
+# When the opponent has a VCF, PNS budget per VCF breaker for checking it
+# leaves the opponent no other forced win (breakers tried best evaluation
+# first, sharing a vcf_breaker_time_s budget).  0 picks by evaluation only.
+# 10_000 beat 0 by +56 Elo (95% interval +29 to +84, 300 games), with no
+# extra think time; 30_000 ran out of time on a position 10_000 solved.
+# Default: 0 | Valid range: 0–1_000_000
+vcf_breaker_pns_nodes = 10_000
+# Default: 2.0 | Valid range: 0.1–60.0
+vcf_breaker_time_s = 2.0
+
+# Threads that probe candidate moves in parallel for the opponent's forced
+# win (the VCF breaker probes above).  The Rust port probes serially: only 1
+# is available, a larger value is rejected as not available.
+# Default: 1 | Valid range: 1–64 (Rust: 1)
+probe_threads = 1
+
+# VCF depth limit inside quiescence search (at frontier nodes).
+# Default: 0 (disabled) | Valid range: 0–40 | Typical: 12
+qs_vcf_depth = 12
+
+# Promote four-threat and three-threat moves to head of move ordering.
+# Default: true | Valid values: true, false
+threat_ordering = true
+
+# Max extra plies to search on forcing (threat) moves.
+# Default: 0 (disabled) | Valid range: 0–8 | Typical: 2
+threat_extensions = 2
+
+# Enable pass-a-turn (null-move) pruning on non-PV nodes.
+# Reduces branching factor by assuming the opponent can't improve by passing.
+# Default: false | Valid values: true, false
+null_move_pruning = true
+
+# Depth reduction R for null-move search (search at depth − R after a pass).
+# Default: 2 | Valid range: 1–4
+null_move_reduction = 2
+
+# Enable Late Move Reduction — search later moves in move order at reduced depth.
+# Assumes moves ordered later are less likely to be best.
+# Default: false | Valid values: true, false
+lmr = true
+
+# Move index (0-based) from which LMR kicks in.
+# First N moves are always searched at full depth.
+# Default: 3 | Valid range: 2–10
+lmr_threshold = 3
+
+# Minimum remaining depth to apply LMR.
+# Default: 3 | Valid range: 2–10
+lmr_min_depth = 3
+
+# Candidate generation radius in the opening (fewer occupied cells).
+# Reduces branching factor when stones are sparse and distant cells add no value.
+# Default: 1 | Valid range: 1–2
+early_game_radius = 1
+
+# Maximum number of occupied cells to use the reduced early-game radius.
+# Once the board has more stones, the full radius (2) is used.
+# Default: 6 | Valid range: 2–15
+early_game_threshold = 6
+
+# Maximum candidate moves to evaluate per node during the early game
+# (when occupied cells <= early_game_threshold). Mid-game uses 20.
+# Default: 10 | Valid range: 5–20
+early_game_max_candidates = 10
+
+# LMR move index threshold during the early game.
+# Lower than the normal threshold to start reducing moves earlier when
+# evaluations cluster tightly.
+# Default: 2 | Valid range: 1–10
+early_game_lmr_threshold = 2
+
+# Futility pruning margin during the early game.
+# Smaller than the normal margin (1500) because opening evaluations are
+# tightly grouped — a narrower window prunes more aggressively.
+# Default: 800 | Valid range: 200–1500
+early_game_futility_margin = 800
+
+# Cooperative budget for the entire AlphaBeta decision, including root VCF.
+# Breaker probes also respect their shorter local cap.
+# CLI: 120 s here. A move can take longer. Zero disables this deadline.
+# Default: 0 | Valid range: 0–600
+time_limit_s = 120.0
+
+# Static evaluation, by name (see [brains.minimax]).  "pattern_open3" doubles
+# the open-three bonus: vs "pattern", depth 10 at time_limit_s = 0.4, +28 Elo
+# (95% interval +1 to +55, 300 games) and +50 (+16 to +85, 300 games, other
+# openings), #105.
+# Default: "pattern"
+evaluator = "pattern_open3"
+
+# -----------------------------------------------------------------------------
+# Brain: alphabeta_depth_6 — Deeper alpha-beta variant with more aggressive reductions
+# -----------------------------------------------------------------------------
+[brains.alphabeta_depth_6]
+type = "alphabeta"
+
+# Default: 4 | Overridden here to 6 for deeper search
+depth = 6
+
+# Root-level VCF depth. Default: 0 | Typical: 20
+vcf_depth = 20
+
+# Root VCF can select a defence before the depth-6 search starts.
+# As in [brains.alphabeta], probe multiple breakers for follow-up threats.
+# The node budget applies per breaker and the time budget spans the probes.
+vcf_breaker_pns_nodes = 10_000
+vcf_breaker_time_s = 2.0
+probe_threads = 1
+
+# Use the same open-three bonus as [brains.alphabeta] in the main search.
+evaluator = "pattern_open3"
+
+# Quiescence VCF depth. Default: 0
+# Compromise: 6 gives meaningful tactical vision without blowing the time budget.
+qs_vcf_depth = 6
+
+# Promote threat moves in move ordering. Default: true
+threat_ordering = true
+
+# Extra plies on forcing moves. Default: 0
+# Raised from 1 → 2: effective depth 8 on forcing lines; bounded cost.
+threat_extensions = 2
+
+# Null-move pruning. Default: false
+null_move_pruning = true
+
+# Null-move depth reduction R. Default: 2
+# R=2 is stable; R=3 caused eval instability via too-shallow null probes.
+null_move_reduction = 2
+
+# Late Move Reduction. Default: false
+lmr = true
+
+# LMR move index threshold. Default: 3
+# Lowered from 3 → 2: start reducing earlier to save time budget.
+lmr_threshold = 2
+
+# LMR minimum depth. Default: 3
+# Lowered from 3 → 2: apply LMR at shallower nodes too.
+lmr_min_depth = 2
+
+# Early-game candidate radius. Default: 1
+early_game_radius = 1
+
+# Max occupied cells for reduced radius. Default: 6
+early_game_threshold = 6
+
+# Early-game max candidates per node. Default: 10
+# Lowered from 10 → 8: tighter cap saves time in sparse positions.
+early_game_max_candidates = 8
+
+# Early-game LMR threshold. Default: 2
+early_game_lmr_threshold = 2
+
+# Early-game futility margin. Default: 800
+# Lowered from 800 → 600: narrower window prunes more in opening.
+early_game_futility_margin = 600
+
+# Cooperative decision budget including root VCF and its breaker probes.
+# CLI: 120 s here (0 disables this deadline).
+# Checks are periodic, so the entire move can take longer.
+time_limit_s = 120.0
+
+# -----------------------------------------------------------------------------
+# Brain: threat — VCF/VCT search with PNS or depth-limited VCT fallback,
+# plus alpha-beta as final fallback
+# -----------------------------------------------------------------------------
+[brains.threat]
+type = "threat"
+
+# Cooperative limit for the entire move, including the alpha-beta fallback.
+# Zero leaves the move unlimited.
+# Default: 0.0 | Valid range: 0–600
+time_limit_s = 0.0
+
+# Keep depth 5 if the entire [brains.threat.fallback] table is removed.
+# With the shipped table, change fallback.depth below to tune the search.
+# Default: 4 | Valid range: 1–10
+depth = 5
+
+# VCF (Victory by Continuous Fours) search depth.
+# Only attacker plays four-threats; defender forced to block single gap.
+# Very forcing — allows deep search.
+# Default: 20 | Valid range: 1–40
+vcf_depth = 20
+
+# VCT (Victory by Continuous Threats) search depth.
+# Extends VCF to include live-three threats; defender has more options.
+# Default: 12 | Valid range: 1–30
+vct_depth = 12
+
+# Algorithm for threat search after VCF fails.
+# "pns" = Proof-Number Search (sound, slower)
+# "vct" = depth-limited VCT (faster, may miss)
+# Default: "pns" | Valid values: "pns", "vct"
+threat_search = "pns"
+
+# Max nodes explored by PNS before giving up.
+# Default: 10_000 | Valid range: 1_000–10_000_000
+# Measured with `gomoku match` (300 games each).  120_000 on the faster
+# PNS of PR #55 beat 60_000 on the code before it by +47 Elo (95% interval
+# +22 to +72) at about the same think time (954 vs 1027 ms per move).
+# Earlier, with split fours seen (they make proofs larger), 60_000 had
+# beaten 30_000 by +30 (+4 to +57), and before that 30_000 was the sweet
+# spot (+43 over 10_000).
+pns_nodes = 120_000
+
+
+# Stage cap for our PNS, the opponent's PNS and the breaker probe loop.
+# Each stage gets at most the time left in the move.
+# The loop deadline covers VCF and PNS/VCT.
+# Default: 5.0 | Valid range: 0.1–60.0
+pns_time_s = 5.0
+
+# Threads that probe candidate moves in parallel for the opponent's forced
+# win (breaker probes after a VCT / VCF threat).  The Rust port probes
+# serially: only 1 is available, a larger value is rejected.
+# Valid range: 1–64 (Rust: 1)
+# probe_threads = 1
+
+# Alpha-beta tuning for the fallback used when no forced win is found
+# (same keys as [brains.alphabeta]; keys left out take their defaults,
+# and depth here overrides the top-level depth).
+#
+# Measured with `gomoku match` (300 games each, both colours per opening):
+# - A depth-5 search that ranks moves by cheap pattern priors at every
+#   node and keeps 12 candidates per node costs the same time as the
+#   default depth-4 search, and beat it 183-117 (+78 Elo, 95% interval
+#   +43 to +114).
+# - A fallback tuned like [brains.alphabeta] (VCF probes, LMR, null-move)
+#   scored 150-150 against the default while thinking ~43% longer.
+[brains.threat.fallback]
+# This depth takes precedence over [brains.threat].depth.
+# Omitted time_limit_s defaults to 0 (inherit the remaining move time).
+# A positive value can shorten the fallback search.
+depth = 5
+# Nodes at least this deep order moves by evaluating each one; shallower
+# nodes use pattern priors.  11 means priors everywhere at this depth.
+# Default: 3 | Valid range: 1–11
+eval_ordering_depth = 11
+# Candidate moves kept per node after the early game.
+# Default: 20 | Valid range: 5–60
+max_candidates = 12
+# Static evaluation of the fallback, as in [brains.alphabeta].  The whole
+# threat brain with it vs "pattern": +8 Elo (95% interval -16 to +33, 300
+# games, #105): no loss, kept for one evaluation across both brains.
+# Default: "pattern"
+evaluator = "pattern_open3"
+
+# -- Threat spaces ------------------------------------------------------------
+# Which threats the forced-win searches (VCF, PNS / VCT) play and answer.
+# "own" is our search for a win, "opponent" the search for the opponent's
+# (steps 5-6 and the breaker probes); "defence" is what the defender may
+# reply inside both.  "Four" = one cell then completes five; "three" = one
+# more stone makes a live four.  Defaults are the measured configuration.
+#
+# Fewer ATTACK threats only make a search less complete (fewer wins found,
+# never false ones); more find more wins but widen the search, so the same
+# pns_nodes proves less.  Fewer DEFENCE replies make proofs UNSOUND: the
+# search "proves" wins that kind of reply refutes, and the brain plays them.
+
+[brains.threat.threats.own]
+# Fours.  false: no VCF; PNS / VCT attack with threes only.
+fours = true
+# Split fours (XXX_X, XX_XX) count as fours.  false: unbroken runs only,
+# as before split fours were detected.
+split_fours = true
+# Threes.  false: PNS / VCT attack with fours only.
+threes = true
+# Split threes (_XX_X_) count as threes, defended at the gap or either end.
+# Here only (our attack, at pns_nodes = 60_000): +7 Elo (95% interval -16
+# to +30), 1.2x the think time.  With the opponent's searches too (at
+# 30_000): -58 Elo (-92 to -26), 2.1x.
+split_threes = false
+
+[brains.threat.threats.opponent]
+# The same switches for the opponent's threats: what we look for when
+# checking whether the opponent has a forced win.  Fewer: the brain may not
+# notice a win the opponent has; more: slower probes.
+fours = true
+split_fours = true
+threes = true
+split_threes = false
+
+[brains.threat.threats.defence]
+# Block the attacker's four.  false: every four "wins" -- false proofs.
+block_fours = true
+# Block the attacker's three (both ends; the gap and both ends of a split
+# three).  false: a three is answered by counter-threats only -- false proofs.
+block_threes = true
+# The defender's own fours as replies.  false: an attack refuted by a
+# counter-four is "proved" (the "K8" bug) -- false proofs.
+counter_fours = true
+# Split fours count as counter-fours.  false: an attack refuted by a split
+# counter-four is "proved" (the F5/E9 bug) -- false proofs.
+split_counter_fours = true
+# The defender's own threes as replies (PNS).  A heuristic: proofs made of
+# fours stay sound without them.  false: smaller, faster PNS.
+counter_threes = true
+# Split threes count as counter-threes.  true: wider PNS.
+split_counter_threes = false
+# Every cell that defuses an attacker's threat to make an unblockable four
+# next move (PNS).  false: the bug fixed in PR #42 -- false proofs.
+unblockable_four_defences = true
+
+[brains.threat.threats.forks]
+# Count split threes and fours (XX_X, XXX_X) as fork lines when looking for
+# the opponent's fork cells to block.  true: -23 Elo (95% interval -40 to
+# -7); the brain blocked more and attacked less.
+split = false
+
+# =============================================================================
+# Recording Settings
+# =============================================================================
+[recording]
+# Enable automatic game recording — writes JSON + MD5 checksum after each move.
+# (gomoku play; --record / --no-record override it.)
+# Default: false | Valid values: true, false
+enabled = false
+
+# Directory where recorded game files are saved (relative or absolute path).
+# Default: "recordings"
+directory = "recordings"
+
+# =============================================================================
+# Diagnostics Settings
+# =============================================================================
+[diagnostics]
+# The Rust port reads only top_candidates here; Python's per-move .diag.jsonl
+# files (enabled, directory) are not ported.
+
+# AlphaBeta recording limit after ranking. Search width is controlled separately by max_candidates.
+# Default: 10 | Valid range: 1–50
+top_candidates = 10

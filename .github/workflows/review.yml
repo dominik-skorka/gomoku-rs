@@ -11,6 +11,7 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/review.yml"
+      - ".github/gomoku-ci.toml"
   workflow_dispatch:
     inputs:
       base:
@@ -29,6 +30,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Brain defaults, not the repository gomoku.toml's tuned aliases (#59).
+  CI_CONFIG: .github/gomoku-ci.toml
 
 # Third-party actions are pinned to commit SHAs, as in ci.yml.
 jobs:
@@ -64,7 +67,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p review
-          target/release/gomoku review --a "brain=threat,rev=$BASE_SHA" --b brain=threat \
+          target/release/gomoku review --a "brain=threat,rev=$BASE_SHA,config=$CI_CONFIG" --b "brain=threat,config=$CI_CONFIG" \
             --games "$GAMES" --jobs "$(nproc)" --out review/review.json 2>&1 | tee review/report.txt
       - name: Summary
         if: always()

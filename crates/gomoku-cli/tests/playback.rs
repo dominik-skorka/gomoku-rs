@@ -12,11 +12,12 @@ fn parity_recording() -> PathBuf {
 }
 
 /// A fresh, empty directory for one test, under `target/` so that it never
-/// piles up in the system temporary directory.
+/// piles up in the system temporary directory. Its `.git` marker stops the
+/// config walk-up there, so the repository's own `gomoku.toml` is not read.
 fn scratch_dir(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("gomoku-cli-playback-{name}"));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("temp dir is writable");
+    fs::create_dir_all(dir.join(".git")).expect("temp dir is writable");
     dir
 }
 

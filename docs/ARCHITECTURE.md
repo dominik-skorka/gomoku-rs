@@ -432,7 +432,10 @@ whose cache directory is kept between runs with `actions/cache` keyed by the
 base SHA, so an entry holds the shared `target/` and one engine. There is no
 fallback to an older entry: `git archive` gives the exported files their
 commit time, so cargo could take an older build in the shared `target/` as
-fresh for a revision committed before that build.
+fresh for a revision committed before that build. Both pass
+`config=.github/gomoku-ci.toml` to every engine: a config without brain
+aliases, so the engines play the `threat` type's defaults rather than the
+repository `gomoku.toml`'s tuned alias (#59).
 
 ## Parity
 
