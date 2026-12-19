@@ -2,7 +2,7 @@
 # Gomoku configuration (gomoku-rs)
 # =============================================================================
 # The `gomoku` CLI finds this file, in order:
-#   1. --config PATH (play, playback) or config=PATH in a match/review engine
+#   1. --config PATH (play) or config=PATH in a match/review engine
 #   2. the file named by GOMOKU_CONFIG
 #   3. gomoku.toml in the current directory or a parent; the walk-up stops at
 #      a directory that has .git or pyproject.toml but no gomoku.toml
