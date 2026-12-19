@@ -23,6 +23,15 @@ flowchart TD
 | `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only), `alphabeta` (search core, #18), `threat` (#32); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
 | `crates/gomoku-cli` | `gomoku play`, `gomoku playback`, `gomoku match` (#45), `gomoku review` (#47); the engine worker for `match` and `review` (`gomoku engine`, #44) | `packages/gomoku-cli` |
 
+Benchmarks are examples of `gomoku-brain`, not CI gates (no `cargo bench`):
+`bench_depth3` (the depth-3 searches), `pns_bench` (proof-number search
+time and peak memory) and `threat_bench` (#54: VCF depth 20, VCT depth 12
+and PNS at 10,000 nodes on 200 seeded random-playout positions, both
+sides; prints the best time and a checksum of the moves found, so runs on
+two revisions prove the same answers). Run one with
+`cargo run --release -p gomoku-brain --example threat_bench`; `-- 20 1`
+takes 20 positions and one run, small enough for `valgrind --tool=callgrind`.
+
 ## Interfaces
 
 The traits mirror the protocols of Python's `gomoku/interfaces.py`. A brain
@@ -113,7 +122,9 @@ board protocols ([ADR 0006](adr/0006-search-board.md)). `Board` is a
 the keys and the `TranspositionTable`. The move ordering of the
 `alphabeta` port is in free functions over `&dyn BoardView`, ported from
 Python's JIT kernels (#16): `line_patterns.rs` (fours and threes through a
-cell), `alphabeta_ordering.rs` (wins, threats, forks, the urgent move),
+cell; the 0-3 cells found come back as a stack-held `Cells<N>` that derefs
+to `&[Cell]`, so these innermost helpers allocate nothing, #54),
+`alphabeta_ordering.rs` (wins, threats, forks, the urgent move),
 `priors.rs` (pattern priors, shared later with MCTS) and `opening.rs`
 (board symmetries and the opening book). The quiescence search is the
 free function `quiesce` in `alphabeta_quiescence.rs` (#17), generic over
@@ -195,7 +206,7 @@ the decision's own `SearchState`.
 | `MoveGenerator` (trait) | brain | `candidates(&dyn BoardView, Stone) -> Vec<Move>`, search order | `interfaces.MoveGenerator` |
 | `SearchState` | brain | Mutable `SearchBoard` with an undo stack and an incremental Zobrist hash | `gomoku_brain.search_state` |
 | `zobrist::{hash_board, TranspositionTable}` | brain | Rust's own compile-time keys; TT with Python's replacement and generation rules | `gomoku_brain.zobrist` |
-| `alphabeta_ordering::*`, `line_patterns::*` | brain | Move classification for the `alphabeta` ordering: `check_win`, `split_threats`, `find_urgent_move`, four and three threats | `gomoku_brain.alphabeta_ordering`, `line_patterns`, `evaluate_jit` kernels |
+| `alphabeta_ordering::*`, `line_patterns::*` | brain | Move classification for the `alphabeta` ordering: `check_win`, `split_threats`, `find_urgent_move`, four and three threats; `line_patterns::Cells<N>` holds their 0-3 cells on the stack | `gomoku_brain.alphabeta_ordering`, `line_patterns`, `evaluate_jit` kernels |
 | `priors::compute_priors` | brain | Normalised pattern priors of candidates, bit-equal to Python's JIT kernel | `gomoku_brain.priors` |
 | `opening::{Symmetry, deduplicate_by_symmetry, lookup_opening_book}` | brain | The 8 board symmetries, symmetric duplicates removed, the 15x15 opening book | `gomoku_brain.opening` |
 | `alphabeta_quiescence::{quiesce, QuiesceCtx, get_threat_moves, VCF_CACHE_MAX}` | brain | Quiescence search along forcing moves (wins, mandatory blocks, fours) on a `SearchState`, with a stand-pat evaluation cache and the leaf VCF probe | `gomoku_brain.alphabeta_quiescence` |

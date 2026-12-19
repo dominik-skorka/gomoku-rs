@@ -11,6 +11,123 @@ use gomoku_core::{BoardView, Stone};
 /// A cell `(row, col)`.
 pub type Cell = (usize, usize);
 
+/// At most `N` cells, kept on the stack: the result of the line-pattern
+/// functions, which find 0-3 cells each and run in the innermost loops of
+/// the threat searches.
+///
+/// It derefs to `&[Cell]`, so `len`, `is_empty`, indexing, slice patterns
+/// and iteration work as on a slice.
+///
+/// # Examples
+///
+/// ```
+/// use gomoku_brain::line_patterns::five_cells_through;
+/// use gomoku_core::{Board, Move, Stone};
+///
+/// let mut board = Board::new(15).unwrap();
+/// for col in 3..6 {
+///     board = board.place_stone(Move::new(7, col), Stone::Black).unwrap();
+/// }
+/// let (run, cells) = five_cells_through(&board, (7, 6), (0, 1), Stone::Black, true);
+/// assert_eq!(run, 4);
+/// assert_eq!(cells[..], [(7, 7), (7, 2)]);
+/// ```
+#[derive(Clone, Copy)]
+pub struct Cells<const N: usize> {
+    cells: [Cell; N],
+    len: usize,
+}
+
+impl<const N: usize> Cells<N> {
+    /// No cells.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            cells: [(0, 0); N],
+            len: 0,
+        }
+    }
+
+    /// Appends `cell`; a list already holding `N` cells is left unchanged
+    /// (the line-pattern functions never write more than `N`).
+    fn push(&mut self, cell: Cell) {
+        debug_assert!(self.len < N, "at most {N} cells");
+        if let Some(slot) = self.cells.get_mut(self.len) {
+            *slot = cell;
+            self.len += 1;
+        }
+    }
+}
+
+impl<const N: usize> Default for Cells<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> std::ops::Deref for Cells<N> {
+    type Target = [Cell];
+
+    fn deref(&self) -> &[Cell] {
+        &self.cells[..self.len]
+    }
+}
+
+impl<const N: usize> std::fmt::Debug for Cells<N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl<const N: usize> PartialEq for Cells<N> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl<const N: usize> Eq for Cells<N> {}
+
+impl<const N: usize> PartialEq<[Cell]> for Cells<N> {
+    fn eq(&self, other: &[Cell]) -> bool {
+        **self == *other
+    }
+}
+
+impl<const N: usize, const M: usize> PartialEq<[Cell; M]> for Cells<N> {
+    fn eq(&self, other: &[Cell; M]) -> bool {
+        **self == other[..]
+    }
+}
+
+impl<'a, const N: usize> IntoIterator for &'a Cells<N> {
+    type Item = &'a Cell;
+    type IntoIter = std::slice::Iter<'a, Cell>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<const N: usize> IntoIterator for Cells<N> {
+    type Item = Cell;
+    type IntoIter = std::iter::Take<std::array::IntoIter<Cell, N>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.cells.into_iter().take(self.len)
+    }
+}
+
+impl<const N: usize> FromIterator<Cell> for Cells<N> {
+    /// The first `N` cells of `iter`; the rest are dropped.
+    fn from_iter<I: IntoIterator<Item = Cell>>(iter: I) -> Self {
+        let mut cells = Self::new();
+        for cell in iter.into_iter().take(N) {
+            cells.push(cell);
+        }
+        cells
+    }
+}
+
 /// The stone at `(row, col)`, or `None` off the board.
 pub(crate) fn stone_at(board: &(impl BoardView + ?Sized), row: isize, col: isize) -> Option<Stone> {
     let (row, col) = (usize::try_from(row).ok()?, usize::try_from(col).ok()?);
@@ -52,9 +169,9 @@ pub fn five_cells_through(
     (dr, dc): (isize, isize),
     stone: Stone,
     split: bool,
-) -> (usize, Vec<Cell>) {
+) -> (usize, Cells<2>) {
     let Some((row, col)) = signed_cell(board, (row, col)).filter(|_| is_step((dr, dc))) else {
-        return (1, Vec::new());
+        return (1, Cells::new());
     };
     let mut ends = [(0, 0); 2];
     let mut run = 1;
@@ -68,10 +185,10 @@ pub fn five_cells_through(
         *end = (r, c);
     }
     if run >= 5 {
-        return (run, Vec::new());
+        return (run, Cells::new());
     }
     let need = 4 - run;
-    let mut cells = Vec::with_capacity(2);
+    let mut cells = Cells::new();
     for ((r, c), sign) in ends.into_iter().zip([1, -1]) {
         if stone_at(board, r, c) != Some(Stone::Empty) {
             continue;
@@ -83,8 +200,10 @@ pub fn five_cells_through(
             br += sign * dr;
             bc += sign * dc;
         }
-        if beyond >= need {
-            cells.extend(on_board(board, r, c));
+        if beyond >= need
+            && let Some(cell) = on_board(board, r, c)
+        {
+            cells.push(cell);
         }
     }
     (run, cells)
@@ -107,9 +226,9 @@ pub fn three_defences(
     (row, col): Cell,
     (dr, dc): (isize, isize),
     stone: Stone,
-) -> Vec<Cell> {
+) -> Cells<3> {
     let Some((row, col)) = signed_cell(board, (row, col)).filter(|_| is_step((dr, dc))) else {
-        return Vec::new();
+        return Cells::new();
     };
     let at = |off: isize| stone_at(board, row + off * dr, col + off * dc);
     // Bit i: offset i - 4 from (row, col).
@@ -147,7 +266,7 @@ pub fn three_defences(
         union |= mask;
     }
     if union == 0 {
-        return Vec::new();
+        return Cells::new();
     }
     let bits = if inter == 0 { union } else { inter };
     (0..9)
@@ -165,9 +284,9 @@ pub fn straight_three_defences(
     cell: Cell,
     dir: (isize, isize),
     stone: Stone,
-) -> Vec<Cell> {
+) -> Cells<3> {
     let Some((row, col)) = signed_cell(board, cell).filter(|_| is_step(dir)) else {
-        return Vec::new();
+        return Cells::new();
     };
     let (dr, dc) = dir;
     let mut run = 1;
@@ -182,7 +301,7 @@ pub fn straight_three_defences(
     if run == 3 {
         three_defences(board, cell, dir, stone)
     } else {
-        Vec::new()
+        Cells::new()
     }
 }
 
@@ -210,12 +329,24 @@ mod tests {
 
     const H: (isize, isize) = (0, 1);
 
+    /// [`five_cells_through`] with the cells as a `Vec`, for comparisons.
+    fn five(
+        board: &Board,
+        cell: Cell,
+        dir: (isize, isize),
+        stone: Stone,
+        split: bool,
+    ) -> (usize, Vec<Cell>) {
+        let (run, cells) = five_cells_through(board, cell, dir, stone, split);
+        (run, cells.to_vec())
+    }
+
     #[test]
     fn straight_four_completes_at_both_open_ends() {
         // _XXX[.]_ : placing at col 6 makes XXXX in cols 3-6.
         let b = row7(3, "XXX");
         assert_eq!(
-            five_cells_through(&b, (7, 6), H, Stone::Black, true),
+            five(&b, (7, 6), H, Stone::Black, true),
             (4, vec![(7, 7), (7, 2)])
         );
     }
@@ -224,52 +355,25 @@ mod tests {
     fn split_fours_are_found_only_with_split() {
         // XX[.]_X: XX in cols 3-4, place col 5, gap col 6, X col 7.
         let b = row7(3, "XX__X");
-        assert_eq!(
-            five_cells_through(&b, (7, 5), H, Stone::Black, true),
-            (3, vec![(7, 6)])
-        );
-        assert_eq!(
-            five_cells_through(&b, (7, 5), H, Stone::Black, false),
-            (3, vec![])
-        );
+        assert_eq!(five(&b, (7, 5), H, Stone::Black, true), (3, vec![(7, 6)]));
+        assert_eq!(five(&b, (7, 5), H, Stone::Black, false), (3, vec![]));
         // X[.]_XX: X in col 3, place col 4, gap col 5, XX in cols 6-7.
         let b = row7(3, "X__XX");
-        assert_eq!(
-            five_cells_through(&b, (7, 4), H, Stone::Black, true),
-            (2, vec![(7, 5)])
-        );
-        assert_eq!(
-            five_cells_through(&b, (7, 4), H, Stone::Black, false),
-            (2, vec![])
-        );
+        assert_eq!(five(&b, (7, 4), H, Stone::Black, true), (2, vec![(7, 5)]));
+        assert_eq!(five(&b, (7, 4), H, Stone::Black, false), (2, vec![]));
         // XX[.]_XX: run 3, gap then XX (an overline once filled).
         let b = row7(3, "XX__XX");
-        assert_eq!(
-            five_cells_through(&b, (7, 5), H, Stone::Black, true),
-            (3, vec![(7, 6)])
-        );
-        assert_eq!(
-            five_cells_through(&b, (7, 5), H, Stone::Black, false),
-            (3, vec![])
-        );
+        assert_eq!(five(&b, (7, 5), H, Stone::Black, true), (3, vec![(7, 6)]));
+        assert_eq!(five(&b, (7, 5), H, Stone::Black, false), (3, vec![]));
     }
 
     #[test]
     fn off_board_cells_give_empty_results() {
         let b = row7(3, "XXX");
         for cell in [(15, 0), (0, 15), (usize::MAX, 0), (0, usize::MAX)] {
-            assert_eq!(
-                five_cells_through(&b, cell, H, Stone::Black, true),
-                (1, vec![])
-            );
-            assert_eq!(
-                three_defences(&b, cell, H, Stone::Black),
-                Vec::<Cell>::new()
-            );
-            assert_eq!(
-                straight_three_defences(&b, cell, H, Stone::Black),
-                Vec::<Cell>::new()
-            );
+            assert_eq!(five(&b, cell, H, Stone::Black, true), (1, vec![]));
+            assert_eq!(three_defences(&b, cell, H, Stone::Black), []);
+            assert_eq!(straight_three_defences(&b, cell, H, Stone::Black), []);
         }
     }
 
@@ -277,22 +381,13 @@ mod tests {
     fn directions_other_than_unit_steps_give_empty_results() {
         let b = row7(3, "XXX");
         for dir in [(0, 0), (2, 0), (0, -2), (isize::MAX, 0), (isize::MIN, 1)] {
-            assert_eq!(
-                five_cells_through(&b, (7, 4), dir, Stone::Black, true),
-                (1, vec![])
-            );
-            assert_eq!(
-                three_defences(&b, (7, 6), dir, Stone::Black),
-                Vec::<Cell>::new()
-            );
-            assert_eq!(
-                straight_three_defences(&b, (7, 4), dir, Stone::Black),
-                Vec::<Cell>::new()
-            );
+            assert_eq!(five(&b, (7, 4), dir, Stone::Black, true), (1, vec![]));
+            assert_eq!(three_defences(&b, (7, 6), dir, Stone::Black), []);
+            assert_eq!(straight_three_defences(&b, (7, 4), dir, Stone::Black), []);
         }
         // The reversed horizontal step is still a line step.
         assert_eq!(
-            five_cells_through(&b, (7, 6), (0, -1), Stone::Black, true),
+            five(&b, (7, 6), (0, -1), Stone::Black, true),
             (4, vec![(7, 2), (7, 7)])
         );
     }
@@ -300,25 +395,16 @@ mod tests {
     #[test]
     fn five_or_overline_has_no_cells_and_blocked_ends_none() {
         let b = row7(3, "XXXX_XX");
-        assert_eq!(
-            five_cells_through(&b, (7, 7), H, Stone::Black, true),
-            (7, vec![])
-        );
+        assert_eq!(five(&b, (7, 7), H, Stone::Black, true), (7, vec![]));
         let b = row7(2, "OXXX_O");
-        assert_eq!(
-            five_cells_through(&b, (7, 6), H, Stone::Black, true),
-            (4, vec![])
-        );
+        assert_eq!(five(&b, (7, 6), H, Stone::Black, true), (4, vec![]));
     }
 
     #[test]
     fn edge_limits_completion() {
         // XXX at cols 0-2, place col 3: only col 4 can complete.
         let b = row7(0, "XXX");
-        assert_eq!(
-            five_cells_through(&b, (7, 3), H, Stone::Black, true),
-            (4, vec![(7, 4)])
-        );
+        assert_eq!(five(&b, (7, 3), H, Stone::Black, true), (4, vec![(7, 4)]));
     }
 
     #[test]
@@ -326,7 +412,7 @@ mod tests {
         // __XX[.]__ : straight three in cols 4-6 with room on both sides.
         let b = row7(4, "XX");
         let d = three_defences(&b, (7, 6), H, Stone::Black);
-        assert_eq!(d, vec![(7, 3), (7, 7)]);
+        assert_eq!(d, [(7, 3), (7, 7)]);
         assert_eq!(straight_three_defences(&b, (7, 6), H, Stone::Black), d);
     }
 
@@ -334,10 +420,7 @@ mod tests {
     fn blocked_three_is_no_three() {
         // O_XX[.]_O : no live four can follow.
         let b = row7(2, "O_XX__O");
-        assert_eq!(
-            three_defences(&b, (7, 6), H, Stone::Black),
-            Vec::<Cell>::new()
-        );
+        assert_eq!(three_defences(&b, (7, 6), H, Stone::Black), []);
     }
 
     #[test]
@@ -346,12 +429,25 @@ mod tests {
         let b = row7(3, "XX");
         assert_eq!(
             three_defences(&b, (7, 6), H, Stone::Black),
-            vec![(7, 2), (7, 5), (7, 7)]
+            [(7, 2), (7, 5), (7, 7)]
         );
         // Not straight: run through col 6 is 1.
-        assert_eq!(
-            straight_three_defences(&b, (7, 6), H, Stone::Black),
-            Vec::<Cell>::new()
-        );
+        assert_eq!(straight_three_defences(&b, (7, 6), H, Stone::Black), []);
+    }
+
+    #[test]
+    fn cells_keep_at_most_n_in_order() {
+        let mut cells = Cells::<2>::new();
+        assert!(cells.is_empty());
+        cells.push((1, 2));
+        cells.push((3, 4));
+        assert_eq!(cells, [(1, 2), (3, 4)]);
+        assert_eq!(cells.into_iter().collect::<Vec<_>>(), [(1, 2), (3, 4)]);
+        assert_eq!((&cells).into_iter().count(), 2);
+        assert_eq!(format!("{cells:?}"), "[(1, 2), (3, 4)]");
+        let taken: Cells<2> = [(0, 0), (0, 1), (0, 2)].into_iter().collect();
+        assert_eq!(taken, [(0, 0), (0, 1)]);
+        assert_eq!(Cells::<3>::default(), Cells::<3>::new());
+        assert_ne!(Cells::<2>::from_iter([(5, 5)]), taken);
     }
 }

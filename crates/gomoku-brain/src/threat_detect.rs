@@ -14,7 +14,7 @@ use gomoku_core::{BoardView, DIRECTIONS, Move, Stone};
 use crate::alphabeta_ordering::winning_move;
 use crate::candidates;
 use crate::line_patterns::{
-    Cell, five_cells_through, stone_at, straight_three_defences, three_defences,
+    Cell, Cells, five_cells_through, stone_at, straight_three_defences, three_defences,
 };
 
 /// The cells a scan tries: empty cells within distance 2 of a stone,
@@ -183,7 +183,7 @@ fn threes_at(
     dir: (isize, isize),
     stone: Stone,
     split: bool,
-) -> Vec<Cell> {
+) -> Cells<3> {
     if split {
         three_defences(board, at, dir, stone)
     } else {
