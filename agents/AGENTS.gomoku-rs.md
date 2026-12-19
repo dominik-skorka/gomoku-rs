@@ -1,0 +1,91 @@
+# Project: Gomoku in Rust (`dominik-skorka/gomoku-rs`)
+
+## P1. Repository
+
+- Default branch: `main`. Do not rename it.
+- Dominik's laptop: Ubuntu LTS, bash-compatible shell.
+- Cargo workspace (resolver 3, edition 2024). Toolchain pinned in `rust-toolchain.toml`; follow the pinned versions, `Cargo.lock` and configuration in the repository. Do not bump the toolchain, dependencies or the lockfile only because newer releases exist; a bump is its own issue.
+- Rust port of the Python reference implementation `dominik-skorka/gomoku`. Goals: learning Rust and an alternative architecture, with move-for-move parity as a regression cross-check between the two implementations.
+
+| Path | Responsibility | Python counterpart |
+|---|---|---|
+| `crates/gomoku-core/` | Board, rules, win detection, settings, game recordings | `packages/gomoku/` |
+| `crates/gomoku-brain/` | Brains, evaluation, move generation | `packages/gomoku-brain/` |
+| `crates/gomoku-cli/` | Binary `gomoku`: `play`, `playback`, `match`, `review`, hidden `engine` worker | `packages/gomoku-cli/` |
+| `tests/fixtures/parity/` | Golden parity fixtures exported from the Python implementation (created in #3) | none |
+| `tools/parity/` | Fixture generator run against the Python repository (procedure in `docs/PARITY.md`) | none |
+| `gomoku.toml` | Repository configuration with the Python brain aliases (#59) | `gomoku.toml` |
+| `docs/` | Architecture, parity verification, ADRs (`docs/adr/`) | `docs/` |
+
+Before changes, read `README.md`, `docs/ARCHITECTURE.md` (created in #5; until then the ADRs), the relevant ADRs, root `Cargo.toml`, `rust-toolchain.toml` and `.github/workflows/`. For behaviour being ported, read the Python source at the reference commit recorded in `docs/PARITY.md` (created in #3; until then the latest `master`) first; the Python code is the specification unless an issue says otherwise.
+
+### Phases
+
+| Phase | Scope | State |
+|---|---|---|
+| 1 (MVP) | Core, brains `random`, `minimax`, `negamax` with `pattern` evaluator and `radius` generator, CLI `play`/`playback`, docs, CI | Done (#1) |
+| Rust-only brain | `alphabeta_basic` | Done (#12) |
+| `alphabeta` port | Deterministic core, time limit (#14) | Done |
+| `threat` | Threat detection, VCF/VCT, PNS, probe and defence, `threat` brain, `alphabeta` root VCF/PNS (#27) | Done except the file opening book (#34, deferred) |
+| `match` / `review` | Engine worker, `rev=` cache, `match`, decision paths, `review`, CI workflows (#43) | Done |
+| Later | `mcts`, file opening book (#34), REST API compatible with the existing web frontend's OpenAPI contract, quality tooling (bench/perf CI, proptest, coverage, mutants, deny) | Not started |
+
+Do not implement scope outside the accepted issue's phase or parent issue.
+
+## P2. Engineering conventions
+
+- `unsafe_code = "forbid"` at workspace level. Lints `clippy::all` and `clippy::pedantic` as warnings, treated as errors in CI. Allow a specific lint only locally (`#[allow(...)]` with a reason) or in `[workspace.lints]` with a comment; never disable a lint group.
+- Library crates return typed errors (`Result<T, E>` with an error enum); no `unwrap`/`expect`/`panic!` on input-dependent paths in library code. `expect` is acceptable for invariants, with a message stating the invariant. The CLI may convert errors for display.
+- Public items of library crates have rustdoc comments; `cargo doc` runs with `-D warnings`.
+- Keep explicit interfaces as traits mirroring the Python protocols (`Player`/brain, `Evaluator`, `MoveGenerator`, board views). Do not add generic abstraction layers ahead of the phase that needs them.
+- Each brain lives in its own module in `crates/gomoku-brain/src/` (`minimax.rs`, `negamax.rs`, ...), mirroring the Python package; shared search code goes to `search.rs`, strategy traits and implementations to `strategies.rs`.
+- Restore board state on search exit, including early returns and errors (prefer make/unmake guarded by scope, or search on copies).
+- New dependencies need Dominik's approval in the issue (section 1). Prefer well-maintained crates from the Rust ecosystem; record the reason in the PR.
+- Keep test oracles independent of production move generation, win detection and search.
+- If a change introduces or reveals significant code duplication, point it out and propose a better solution; ask before taking that approach.
+- Use the smallest coherent change that matches the existing architecture. ADRs state alternatives, consequences and validation.
+
+### Parity with the Python implementation
+
+- Deterministic brains (`minimax`, `negamax`, and later deterministic brains) must choose the same move as Python for the same position, side to move and settings. This includes tie-breaking: port the Python candidate ordering exactly, not just the scores.
+- `random` is seeded in Rust and is not part of move-for-move parity (decision 2026-12-16).
+- Parity covers observable behaviour only: moves, scores, decision paths, recordings and CLI output. For internal details (hash keys, iteration order, data structures, error types) prefer the idiomatic and efficient Rust solution and record any visible consequence in `docs/PARITY.md`. Moves under a real-clock time limit are not compared; use the counting clock. Size workloads (CI game counts, benchmarks) for Rust, not for Python's limits.
+- Parity fixtures are generated from the Python repository at a pinned commit by the script and procedure in `docs/PARITY.md`. Never hand-edit fixtures. Regenerating them, or changing the reference commit, is its own issue with the diff of changed expectations explained.
+- A parity mismatch is a defect in one of the two implementations until proven otherwise. Report it with the position, settings, both moves and both scores; do not change the fixture to match Rust.
+
+## P3. Checks
+
+Run focused tests during implementation (e.g. `cargo test -p gomoku-core`), then the full CI-equivalent sequence in a fresh clone:
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+```
+
+If CI commands change, follow CI. If the pinned toolchain cannot be installed, report `NOT RUN` and rely on GitHub Actions.
+
+### Local tooling
+
+- Rust is installed with `rustup`; `rust-toolchain.toml` selects the version automatically. Generating parity fixtures needs a checkout of `dominik-skorka/gomoku` with `uv` (see `docs/PARITY.md`).
+
+### CI map
+
+| Workflow | Trigger | Runs |
+|---|---|---|
+| `ci.yml` | PR, push to `main`, manual | `fmt`, `clippy`, `test`, `doc` on Linux |
+| `review.yml` | PR changing `crates/`, `Cargo.*` or the toolchain; manual | `gomoku review`: 20 games, `threat` at the PR base (`rev=`) versus the PR head |
+| `match.yml` | PR label `match`; manual | 20-game review gate, then `gomoku match`: 1000 games with `--fail-if-weaker` |
+
+`review.yml` and `match.yml` pass `config=.github/gomoku-ci.toml` (no aliases) to both engines, so CI runs default brain settings regardless of the root `gomoku.toml`. They are not required checks.
+
+Required checks: read them from the live ruleset (`gh api repos/{owner}/{repo}/rulesets`) and `.github/workflows/`; verify them for the exact accepted PR head and for the merge commit.
+
+## P4. Review checklist (in addition to section 6)
+
+- Behaviour differing from the Python reference without an issue that accepts the difference; tie-breaking or candidate ordering changed silently.
+- Fixtures edited by hand, regenerated without explanation, or parity tests weakened, skipped or narrowed.
+- Panics reachable from user input in library crates; `unsafe`; new dependencies without approval.
+- Board state left modified after a search returns early.
+- Scope outside the accepted issue's phase or parent issue.
