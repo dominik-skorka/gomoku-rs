@@ -29,8 +29,8 @@ pub struct PlayOptions {
     pub seed: Option<u64>,
 }
 
-fn io_failure(error: &io::Error) -> CliError {
-    CliError::Failure(error.to_string())
+fn io_failure(error: io::Error) -> CliError {
+    CliError::from(error)
 }
 
 fn parse_player(
@@ -38,7 +38,10 @@ fn parse_player(
     option: &'static str,
     settings: &Settings,
 ) -> Result<PlayerSpec, CliError> {
-    let spec = spec::parse(text).map_err(|message| CliError::Usage { option, message })?;
+    let spec = spec::parse(text).map_err(|e| CliError::Usage {
+        option,
+        message: e.to_string(),
+    })?;
     let available = spec::available_names(&settings.brains);
     if !available.contains(&spec.name) {
         return Err(CliError::Usage {
@@ -98,7 +101,7 @@ fn make_recorder(
     ];
     GameRecorder::new(config, players, Some(&directory))
         .map(Some)
-        .map_err(|e| CliError::Failure(e.to_string()))
+        .map_err(CliError::from)
 }
 
 fn print_header(
@@ -131,7 +134,7 @@ pub fn run(options: &PlayOptions) -> Result<(), CliError> {
         Some(path) => Settings::from_file(path),
         None => Settings::load(),
     }
-    .map_err(|e| CliError::Failure(e.to_string()))?;
+    .map_err(CliError::from)?;
 
     let black_spec = parse_player(&options.black, "--black", &settings)?;
     let white_spec = parse_player(&options.white, "--white", &settings)?;
@@ -147,7 +150,7 @@ pub fn run(options: &PlayOptions) -> Result<(), CliError> {
                 option: "--board-size",
                 message: e.to_string(),
             },
-            None => CliError::Failure(e.to_string()),
+            None => CliError::from(e),
         })?;
 
     let resolve = |spec: &PlayerSpec, option: &'static str| {
@@ -179,7 +182,7 @@ pub fn run(options: &PlayOptions) -> Result<(), CliError> {
         record_path.as_deref(),
         style,
     )
-    .map_err(|e| io_failure(&e))?;
+    .map_err(io_failure)?;
 
     let observers: Vec<&mut dyn GameObserver> = match recorder.as_mut() {
         Some(r) => vec![r],
@@ -189,29 +192,26 @@ pub fn run(options: &PlayOptions) -> Result<(), CliError> {
     loop {
         let number = game.history().len() + 1;
         let title = format!("Move #{number} — {} to play", game.current_stone());
-        writeln!(out, "\n{}", style.paint(&title, sgr::BOLD)).map_err(|e| io_failure(&e))?;
+        writeln!(out, "\n{}", style.paint(&title, sgr::BOLD)).map_err(io_failure)?;
         let result = match game.play_turn() {
             Ok(result) => result,
             Err(GameError::InvalidMove { .. })
                 if let Some(reason) = stops.iter().find_map(|s| s.borrow().clone()) =>
             {
-                return Err(CliError::Failure(reason));
+                return Err(CliError::from(reason));
             }
             Err(error @ GameError::InvalidMove { .. }) => {
                 // Python prints the error and ends the game normally.
-                writeln!(out, "{} {error}", style.paint("Error:", sgr::RED))
-                    .map_err(|e| io_failure(&e))?;
+                writeln!(out, "{} {error}", style.paint("Error:", sgr::RED)).map_err(io_failure)?;
                 return Ok(());
             }
-            Err(error) => return Err(CliError::Failure(error.to_string())),
+            Err(error) => return Err(CliError::from(error)),
         };
         let last_move = game.history().last().map(|&(_, mv)| mv);
         let winning = result.as_ref().and_then(|r| r.winning_moves.as_deref());
-        render_board(&mut out, game.board(), last_move, winning, style)
-            .map_err(|e| io_failure(&e))?;
+        render_board(&mut out, game.board(), last_move, winning, style).map_err(io_failure)?;
         if let Some(result) = result {
-            render_result(&mut out, &result, game.history().len(), style)
-                .map_err(|e| io_failure(&e))?;
+            render_result(&mut out, &result, game.history().len(), style).map_err(io_failure)?;
             if let Some(path) = &record_path {
                 writeln!(
                     out,
@@ -219,7 +219,7 @@ pub fn run(options: &PlayOptions) -> Result<(), CliError> {
                     style.paint("Game recorded:", sgr::BOLD_CYAN),
                     path.display()
                 )
-                .map_err(|e| io_failure(&e))?;
+                .map_err(io_failure)?;
             }
             return Ok(());
         }

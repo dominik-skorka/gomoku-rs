@@ -28,10 +28,17 @@ pub enum CliError {
         message: String,
     },
     /// Anything else: printed on stderr, exit code 1.
-    Failure(String),
+    Failure(Box<dyn std::error::Error + Send + Sync>),
     /// Exit code 1 after the command printed why (`match --fail-if-weaker`,
     /// a failed `review`).
     Silent,
+}
+
+/// Any error, or a message (`String` or `&str`), is a [`CliError::Failure`].
+impl<E: Into<Box<dyn std::error::Error + Send + Sync>>> From<E> for CliError {
+    fn from(error: E) -> Self {
+        Self::Failure(error.into())
+    }
 }
 
 /// Gomoku (Five in a Row) — play from the terminal.
@@ -357,7 +364,7 @@ fn main() -> ExitCode {
         }
         Command::Playback(args) => {
             let result = gomoku_core::recorder::load_record(&args.file)
-                .map_err(|e| CliError::Failure(e.to_string()))
+                .map_err(CliError::from)
                 .and_then(|record| playback::run(&record, args.from_move));
             ("playback", result)
         }
@@ -409,8 +416,7 @@ fn main() -> ExitCode {
                 config: args.config,
                 overrides: args.overrides,
             };
-            let result =
-                engine::worker::run(&options).map_err(|e| CliError::Failure(e.to_string()));
+            let result = engine::worker::run(&options).map_err(CliError::from);
             ("engine", result)
         }
     };

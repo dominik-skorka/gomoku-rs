@@ -135,7 +135,10 @@ pub fn play_game(
     rules: GameRules,
     diagnostics: bool,
 ) -> Result<GameRecord, EngineError> {
-    let invalid = |e: &dyn std::fmt::Display| EngineError(format!("Invalid opening {index}: {e}"));
+    let invalid = |e: &dyn std::fmt::Display| EngineError::InvalidOpening {
+        index,
+        reason: e.to_string(),
+    };
     let mut board = Board::new(rules.size).map_err(|e| invalid(&e))?;
     let mut stone = Stone::Black;
     let mut moves: Vec<Move> = Vec::with_capacity(rules.max_moves);
@@ -223,10 +226,10 @@ pub(crate) mod tests {
 
     impl MoveSource for Script {
         fn think(&mut self, _moves: &[Move], diagnostics: bool) -> Result<Thought, EngineError> {
-            let (r, c) = *self
-                .0
-                .get(self.1)
-                .ok_or_else(|| EngineError("script ended".to_owned()))?;
+            let (r, c) = *self.0.get(self.1).ok_or_else(|| EngineError::Protocol {
+                label: "script".to_owned(),
+                detail: "script ended".to_owned(),
+            })?;
             self.1 += 1;
             #[allow(clippy::cast_precision_loss, reason = "small test index")]
             Ok(Thought {
@@ -340,6 +343,9 @@ pub(crate) mod tests {
         let mut a = Script(vec![], 0);
         let mut b = Script(vec![], 0);
         let err = play_game(&mut a, &mut b, &[], 0, true, RULES, false).unwrap_err();
-        assert_eq!(err.0, "script ended");
+        assert!(
+            matches!(&err, EngineError::Protocol { detail, .. } if detail == "script ended"),
+            "{err}"
+        );
     }
 }

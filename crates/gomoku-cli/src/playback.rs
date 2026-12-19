@@ -133,18 +133,43 @@ fn board_after(record: &GameRecord, index: usize) -> Board {
 ///
 /// # Errors
 ///
-/// A message naming the first illegal move.
-pub fn check_record(record: &GameRecord) -> Result<(), String> {
-    let mut board = Board::new(record.game_config.board_size()).map_err(|e| e.to_string())?;
+/// The first illegal move, or an invalid board size.
+pub fn check_record(record: &GameRecord) -> Result<(), PlaybackError> {
+    let mut board = Board::new(record.game_config.board_size())?;
     for m in &record.moves {
         if m.stone == Stone::Empty {
-            return Err(format!("move {} has no stone", m.number));
+            return Err(PlaybackError::NoStone(m.number));
         }
         board = board
             .place_stone(m.mv, m.stone)
-            .map_err(|e| format!("move {} ({}): {e}", m.number, m.mv))?;
+            .map_err(|source| PlaybackError::IllegalMove {
+                number: m.number,
+                mv: m.mv,
+                source,
+            })?;
     }
     Ok(())
+}
+
+/// Why a recording cannot be played back.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PlaybackError {
+    /// The recorded board size is invalid.
+    #[error(transparent)]
+    BoardSize(#[from] gomoku_core::ConfigError),
+    /// A move without a stone.
+    #[error("move {0} has no stone")]
+    NoStone(u32),
+    /// A move that cannot be placed.
+    #[error("move {number} ({mv}): {source}")]
+    IllegalMove {
+        /// The move's number.
+        number: u32,
+        /// The move.
+        mv: gomoku_core::Move,
+        /// Why it cannot be placed.
+        source: gomoku_core::MoveError,
+    },
 }
 
 /// Clamp `--from-move` to `0..=total` like Python.
@@ -165,8 +190,8 @@ pub fn navigate(
     out: &mut dyn Write,
     style: Style,
 ) -> Result<(), CliError> {
-    check_record(record).map_err(|e| CliError::Failure(format!("invalid recording: {e}")))?;
-    let io_err = |e: io::Error| CliError::Failure(e.to_string());
+    check_record(record).map_err(|e| CliError::from(format!("invalid recording: {e}")))?;
+    let io_err = CliError::from;
     let total = record.moves.len();
     let mut current = start_index(from_move, total);
     render_playback_info(out, record, style).map_err(io_err)?;

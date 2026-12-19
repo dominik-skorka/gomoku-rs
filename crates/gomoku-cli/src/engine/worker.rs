@@ -22,9 +22,73 @@ use toml::Value;
 
 use super::protocol::{
     ErrorReply, Ready, Request, STATUS_NODES, STATUS_TIME_S, SettingsReply, StatusReply,
-    ThinkReply, overrides_from_json,
+    ThinkReply, ValueError, overrides_from_json,
 };
-use crate::spec::{self, PlayerSpec, Resolved, py_repr};
+use crate::spec::{self, PlayerSpec, ResolveError, Resolved, py_repr};
+
+/// Why the worker could not start or answer a request; sent as
+/// `{"error": ...}` with this text.
+#[derive(Debug, thiserror::Error)]
+enum WorkerError {
+    /// The config file could not be loaded.
+    #[error(transparent)]
+    Settings(#[from] gomoku_core::settings::SettingsError),
+    /// The board size is invalid.
+    #[error(transparent)]
+    Board(#[from] gomoku_core::ConfigError),
+    /// `--overrides` is not a JSON object.
+    #[error("--overrides is not a JSON object: {0}")]
+    OverridesNotObject(#[source] serde_json::Error),
+    /// An override value is not a setting value.
+    #[error(transparent)]
+    Value(#[from] ValueError),
+    /// The brain is not a brain type or alias.
+    #[error("Unknown brain {}. Available: {}", py_repr(.name), .available.join(", "))]
+    UnknownBrain {
+        /// The name given.
+        name: String,
+        /// The brains that exist, sorted.
+        available: Vec<String>,
+    },
+    /// The name is a keyboard alias.
+    #[error("{} is not a brain", py_repr(.0))]
+    NotABrain(String),
+    /// The brain with its overrides is invalid.
+    #[error(transparent)]
+    Resolve(#[from] ResolveError),
+    /// The request line is not a valid request.
+    #[error("invalid request: {0}")]
+    InvalidRequest(#[source] serde_json::Error),
+    /// An `op` the worker does not know.
+    #[error("unknown op {}", py_repr(.0))]
+    UnknownOp(String),
+    /// A move or status request without `moves`.
+    #[error("missing 'moves'")]
+    MissingMoves,
+    /// A move off the coordinate range.
+    #[error("invalid move [{row}, {col}]")]
+    InvalidMove {
+        /// The row given.
+        row: i64,
+        /// The column given.
+        col: i64,
+    },
+    /// A move that cannot be placed.
+    #[error(transparent)]
+    Move(#[from] gomoku_core::MoveError),
+    /// No side is to move.
+    #[error("no side to move")]
+    NoSideToMove,
+    /// A move request on a full board.
+    #[error("the board is full")]
+    BoardFull,
+    /// A `stone` other than 1 or 2.
+    #[error("invalid stone {0}")]
+    InvalidStone(u8),
+    /// A reply could not be serialized.
+    #[error(transparent)]
+    Reply(serde_json::Error),
+}
 
 /// Options of `gomoku engine`.
 #[derive(Debug, Clone)]
@@ -64,7 +128,14 @@ pub fn run(options: &WorkerOptions) -> io::Result<()> {
     let mut out = stdout.lock();
     let mut worker = match Worker::start(options) {
         Ok(worker) => worker,
-        Err(error) => return write_line(&mut out, &ErrorReply { error }),
+        Err(error) => {
+            return write_line(
+                &mut out,
+                &ErrorReply {
+                    error: error.to_string(),
+                },
+            );
+        }
     };
     write_line(
         &mut out,
@@ -81,7 +152,12 @@ pub fn run(options: &WorkerOptions) -> io::Result<()> {
         }
         match worker.handle(line) {
             Ok(reply) => write_line(&mut out, &reply)?,
-            Err(error) => write_line(&mut out, &ErrorReply { error })?,
+            Err(error) => write_line(
+                &mut out,
+                &ErrorReply {
+                    error: error.to_string(),
+                },
+            )?,
         }
     }
     Ok(())
@@ -93,38 +169,34 @@ fn write_line(out: &mut impl Write, reply: &impl Serialize) -> io::Result<()> {
     out.flush()
 }
 
-fn json<T: Serialize>(reply: &T) -> Result<Json, String> {
-    serde_json::to_value(reply).map_err(|e| e.to_string())
+fn json<T: Serialize>(reply: &T) -> Result<Json, WorkerError> {
+    serde_json::to_value(reply).map_err(WorkerError::Reply)
 }
 
 impl Worker {
-    fn start(options: &WorkerOptions) -> Result<Self, String> {
+    fn start(options: &WorkerOptions) -> Result<Self, WorkerError> {
         let settings = match &options.config {
             Some(path) => Settings::from_file(path),
             None => Settings::load(),
-        }
-        .map_err(|e| e.to_string())?;
-        Board::new(options.size).map_err(|e| e.to_string())?;
+        }?;
+        Board::new(options.size)?;
         let base_overrides = match &options.overrides {
             Some(text) => {
-                let map: Map<String, Json> = serde_json::from_str(text)
-                    .map_err(|e| format!("--overrides is not a JSON object: {e}"))?;
+                let map: Map<String, Json> =
+                    serde_json::from_str(text).map_err(WorkerError::OverridesNotObject)?;
                 overrides_from_json(&map)?
             }
             None => Vec::new(),
         };
         let available = spec::available_names(&settings.brains);
         if options.brain == spec::KEYBOARD || !available.contains(&options.brain) {
-            let names: Vec<&String> = available.iter().filter(|n| *n != spec::KEYBOARD).collect();
-            return Err(format!(
-                "Unknown brain {}. Available: {}",
-                py_repr(&options.brain),
-                names
-                    .iter()
-                    .map(|s| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+            return Err(WorkerError::UnknownBrain {
+                name: options.brain.clone(),
+                available: available
+                    .into_iter()
+                    .filter(|n| n != spec::KEYBOARD)
+                    .collect(),
+            });
         }
         let mut worker = Self {
             name: options.brain.clone(),
@@ -141,7 +213,7 @@ impl Worker {
 
     /// The brain with the start-up overrides, then `extra`, merged into
     /// its alias (nested tables key by key) and validated as in `play`.
-    fn resolve(&self, extra: &[(String, Value)]) -> Result<BrainSpec, String> {
+    fn resolve(&self, extra: &[(String, Value)]) -> Result<BrainSpec, WorkerError> {
         let spec = PlayerSpec {
             name: self.name.clone(),
             overrides: self.base_overrides.iter().chain(extra).cloned().collect(),
@@ -152,13 +224,12 @@ impl Worker {
             self.settings.diagnostics.top_candidates,
         )? {
             Resolved::Brain(brain) => Ok(brain),
-            Resolved::Keyboard => Err(format!("{} is not a brain", py_repr(&self.name))),
+            Resolved::Keyboard => Err(WorkerError::NotABrain(self.name.clone())),
         }
     }
 
-    fn handle(&mut self, line: &str) -> Result<Json, String> {
-        let request: Request =
-            serde_json::from_str(line).map_err(|e| format!("invalid request: {e}"))?;
+    fn handle(&mut self, line: &str) -> Result<Json, WorkerError> {
+        let request: Request = serde_json::from_str(line).map_err(WorkerError::InvalidRequest)?;
         match request.op.as_deref().unwrap_or("move") {
             "move" => self.think(&request),
             "settings" => json(&SettingsReply {
@@ -166,30 +237,30 @@ impl Worker {
                 settings: Resolved::Brain(self.base).settings_json(),
             }),
             "status" => self.status(&request),
-            other => Err(format!("unknown op {}", py_repr(other))),
+            other => Err(WorkerError::UnknownOp(other.to_owned())),
         }
     }
 
     /// The board after `moves` (Black first) and the side to move.
-    fn position(&self, request: &Request) -> Result<(Board, Stone), String> {
-        let moves = request.moves.as_ref().ok_or("missing 'moves'")?;
-        let mut board = Board::new(self.size).map_err(|e| e.to_string())?;
+    fn position(&self, request: &Request) -> Result<(Board, Stone), WorkerError> {
+        let moves = request.moves.as_ref().ok_or(WorkerError::MissingMoves)?;
+        let mut board = Board::new(self.size)?;
         let mut stone = Stone::Black;
         for &[row, col] in moves {
             let mv = match (u8::try_from(row), u8::try_from(col)) {
                 (Ok(row), Ok(col)) => Move::new(row, col),
-                _ => return Err(format!("invalid move [{row}, {col}]")),
+                _ => return Err(WorkerError::InvalidMove { row, col }),
             };
-            board = board.place_stone(mv, stone).map_err(|e| e.to_string())?;
-            stone = stone.opponent().ok_or("no side to move")?;
+            board = board.place_stone(mv, stone)?;
+            stone = stone.opponent().ok_or(WorkerError::NoSideToMove)?;
         }
         Ok((board, stone))
     }
 
-    fn think(&mut self, request: &Request) -> Result<Json, String> {
+    fn think(&mut self, request: &Request) -> Result<Json, WorkerError> {
         let (board, stone) = self.position(request)?;
         if board.is_full() {
-            return Err("the board is full".to_owned());
+            return Err(WorkerError::BoardFull);
         }
         let overrides = request.overrides.clone().unwrap_or_default();
         let key = Json::Object(sorted(&overrides)).to_string();
@@ -213,13 +284,13 @@ impl Worker {
         })
     }
 
-    fn status(&self, request: &Request) -> Result<Json, String> {
+    fn status(&self, request: &Request) -> Result<Json, WorkerError> {
         let (board, to_move) = self.position(request)?;
         let stone = match request.stone {
             None => to_move,
             Some(1) => Stone::Black,
             Some(2) => Stone::White,
-            Some(other) => return Err(format!("invalid stone {other}")),
+            Some(other) => return Err(WorkerError::InvalidStone(other)),
         };
         let space = match (&request.space, self.base) {
             (Some(space), BrainSpec::Threat(settings)) if space == "brain" => {

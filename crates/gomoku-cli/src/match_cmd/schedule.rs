@@ -28,7 +28,7 @@ use crate::engine::client::EngineError;
 pub fn schedule(pairs: Range<usize>, openings: usize) -> Result<Vec<(usize, bool)>, EngineError> {
     let schedule: Vec<(usize, bool)> = pairs.flat_map(|i| [(i, true), (i, false)]).collect();
     if let Some(&(missing, _)) = schedule.iter().find(|(i, _)| *i >= openings) {
-        return Err(EngineError(format!("No opening {missing}")));
+        return Err(EngineError::MissingOpening(missing));
     }
     Ok(schedule)
 }
@@ -82,10 +82,9 @@ where
                     .and_then(|made| {
                         catch_unwind(AssertUnwindSafe(|| job(made, slot, item))).unwrap_or_else(
                             |_| {
-                                Err(EngineError(format!(
-                                    "{} failed: a worker thread panicked",
-                                    name(slot, item)
-                                )))
+                                Err(EngineError::Panicked {
+                                    game: name(slot, item),
+                                })
                             },
                         )
                     });
@@ -117,7 +116,7 @@ where
     slots
         .into_iter()
         .enumerate()
-        .map(|(slot, done)| done.ok_or_else(|| EngineError(format!("Game {slot} was not played"))))
+        .map(|(slot, done)| done.ok_or(EngineError::NotPlayed(slot)))
         .collect()
 }
 
@@ -179,7 +178,10 @@ mod tests {
     impl MoveSource for Rower {
         fn think(&mut self, moves: &[Move], _diagnostics: bool) -> Result<Thought, EngineError> {
             if self.fail_after == Some(self.played) {
-                return Err(EngineError("Engine rower exited (code 1)".to_owned()));
+                return Err(EngineError::Exited {
+                    label: "rower".to_owned(),
+                    code: Some(1),
+                });
             }
             self.played += 1;
             let col = (0..15u8)
@@ -267,14 +269,17 @@ mod tests {
         };
         let mut finished = 0;
         let err = play_schedule(start, &openings(), 0..6, RULES, 1, |_| finished += 1).unwrap_err();
-        assert_eq!(err.0, "Engine rower exited (code 1)");
+        assert_eq!(err.to_string(), "Engine rower exited (code 1)");
         assert_eq!(finished, 1, "A (4 moves in game 1) fails in game 2");
 
         let failing_start = || -> Result<(Rower, Rower), EngineError> {
-            Err(EngineError("Engine x: Unknown brain".into()))
+            Err(EngineError::Reply {
+                label: "x".to_owned(),
+                message: "Unknown brain".to_owned(),
+            })
         };
         let err = play_schedule(failing_start, &openings(), 0..6, RULES, 3, |_| {}).unwrap_err();
-        assert_eq!(err.0, "Engine x: Unknown brain");
+        assert_eq!(err.to_string(), "Engine x: Unknown brain");
     }
 
     #[test]
@@ -295,16 +300,16 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            err.0.contains("opening 2") && err.0.contains("panicked"),
+            err.to_string().contains("opening 2") && err.to_string().contains("panicked"),
             "{}",
-            err.0
+            err.to_string()
         );
     }
 
     #[test]
     fn a_missing_opening_is_an_error() {
         let err = schedule(0..3, 2).unwrap_err();
-        assert_eq!(err.0, "No opening 2");
+        assert_eq!(err.to_string(), "No opening 2");
         assert_eq!(schedule(1..2, 2).unwrap(), vec![(1, true), (1, false)]);
     }
 

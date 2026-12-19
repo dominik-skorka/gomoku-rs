@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use toml::Value;
 
 use crate::pyfmt::py_float;
-use crate::spec::{parse_overrides, py_repr, split_parts};
+use crate::spec::{OverrideError, parse_overrides, py_repr, split_parts};
 
 /// Which brain to run, from which code, with which config and settings.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +24,37 @@ pub struct EngineSpec {
     pub overrides: Vec<(String, Value)>,
 }
 
+/// An engine spec that could not be parsed, in Python's wording.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("Invalid engine spec {}: {reason}", py_repr(.text))]
+pub struct EngineSpecError {
+    /// The spec as given.
+    pub text: String,
+    /// What is wrong with it.
+    pub reason: SpecProblem,
+}
+
+/// What is wrong with an engine spec.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SpecProblem {
+    /// A part that is not `KEY=VALUE`, an empty value, or `brain`, `rev`
+    /// or `config` given twice.
+    #[error("expected brain=NAME[,rev=REV][,config=PATH][,KEY=VALUE...]")]
+    Usage,
+    /// An invalid setting part.
+    #[error(transparent)]
+    Override(OverrideError),
+    /// No `brain` part.
+    #[error("no brain given")]
+    NoBrain,
+    /// A `rev` that git would read as an option.
+    #[error("rev must not start with '-'")]
+    RevLooksLikeOption,
+    /// A `config` file that does not exist.
+    #[error("config file {} does not exist", py_repr(&.0.to_string_lossy()))]
+    MissingConfig(PathBuf),
+}
+
 impl EngineSpec {
     /// Parse `brain=NAME[,rev=REV][,config=PATH][,KEY=VALUE...]`; a bare
     /// first part names the brain.
@@ -37,9 +68,12 @@ impl EngineSpec {
     /// that is not `KEY=VALUE`, an empty value, `brain`, `rev` or `config`
     /// given twice, invalid settings, no brain, or a config file that does
     /// not exist.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let invalid = |reason: &str| format!("Invalid engine spec {}: {reason}", py_repr(text));
-        let usage = || invalid("expected brain=NAME[,rev=REV][,config=PATH][,KEY=VALUE...]");
+    pub fn parse(text: &str) -> Result<Self, EngineSpecError> {
+        let invalid = |reason: SpecProblem| EngineSpecError {
+            text: text.to_owned(),
+            reason,
+        };
+        let usage = || invalid(SpecProblem::Usage);
         let (mut brain, mut rev, mut config) = (None, None, None);
         let mut settings = Vec::new();
         for (i, part) in split_parts(text).into_iter().enumerate() {
@@ -66,21 +100,19 @@ impl EngineSpec {
             }
             *slot = Some(value.to_owned());
         }
-        let overrides = parse_overrides(&settings).map_err(|e| invalid(&e))?;
-        let brain = brain.ok_or_else(|| invalid("no brain given"))?;
+        let overrides =
+            parse_overrides(&settings).map_err(|e| invalid(SpecProblem::Override(e)))?;
+        let brain = brain.ok_or_else(|| invalid(SpecProblem::NoBrain))?;
         if rev.as_deref().is_some_and(|r| r.starts_with('-')) {
             // git would read it as an option.
-            return Err(invalid("rev must not start with '-'"));
+            return Err(invalid(SpecProblem::RevLooksLikeOption));
         }
         let config = config.map(PathBuf::from);
         if let Some(path) = &config
             && !path.is_file()
         {
             // The settings loader would quietly fall back to another config.
-            return Err(invalid(&format!(
-                "config file {} does not exist",
-                py_repr(&path.to_string_lossy())
-            )));
+            return Err(invalid(SpecProblem::MissingConfig(path.clone())));
         }
         Ok(Self {
             brain,
@@ -215,8 +247,9 @@ mod tests {
     #[test]
     fn a_missing_config_is_rejected() {
         let missing = std::env::temp_dir().join("gomoku-engine-spec-missing.toml");
-        let err =
-            EngineSpec::parse(&format!("brain=threat,config={}", missing.display())).unwrap_err();
+        let err = EngineSpec::parse(&format!("brain=threat,config={}", missing.display()))
+            .unwrap_err()
+            .to_string();
         assert!(err.starts_with("Invalid engine spec"), "{err}");
         assert!(err.ends_with("does not exist"), "{err}");
     }
@@ -237,7 +270,7 @@ mod tests {
             "x,depth= ",
             "x,rev=--output=/tmp/x",
         ] {
-            let err = EngineSpec::parse(text).unwrap_err();
+            let err = EngineSpec::parse(text).unwrap_err().to_string();
             assert!(err.starts_with("Invalid engine spec"), "{text:?}: {err}");
         }
     }

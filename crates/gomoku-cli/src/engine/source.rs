@@ -11,10 +11,106 @@
 //! the cache.
 
 use std::fs::{self, OpenOptions};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::spec::EngineSpec;
+
+/// Why an engine's program could not be found, built or described.
+#[derive(Debug, thiserror::Error)]
+pub enum SourceError {
+    /// `git` itself could not be started.
+    #[error("git could not run: {0}")]
+    GitNotRun(#[source] io::Error),
+    /// `git` failed; its trimmed stderr.
+    #[error("{0}")]
+    Git(String),
+    /// The running program's path is unknown.
+    #[error("Engine {label}: cannot find this program: {source}")]
+    CurrentExe {
+        /// The engine's label.
+        label: String,
+        /// The error of `current_exe`.
+        source: io::Error,
+    },
+    /// `rev=` outside a git repository.
+    #[error("Engine {label}: rev= needs to be run inside the git repository")]
+    NoRepository {
+        /// The engine's label.
+        label: String,
+    },
+    /// `rev=` names no commit.
+    #[error("Unknown revision {rev}: {source}")]
+    UnknownRevision {
+        /// The revision as given.
+        rev: String,
+        /// git's error.
+        source: Box<SourceError>,
+    },
+    /// `describe_rev` found no commit.
+    #[error("Unknown revision: {0}")]
+    UnknownCommit(#[source] Box<SourceError>),
+    /// A file system step on the cache failed (`create`, `lock`, `clear`,
+    /// `copy`).
+    #[error("cannot {action} {}: {source}", path.display())]
+    Io {
+        /// What was being done.
+        action: &'static str,
+        /// The file or directory.
+        path: PathBuf,
+        /// The error.
+        source: io::Error,
+    },
+    /// `git archive` failed for a commit.
+    #[error("cannot export {short}: {source}")]
+    Export {
+        /// The commit, shortened to 10 characters.
+        short: String,
+        /// git's error.
+        source: Box<SourceError>,
+    },
+    /// A command (`tar`, `cargo`) could not be started.
+    #[error("{context}: {source}")]
+    CommandNotRun {
+        /// The step, such as `cannot build 0123456789`.
+        context: String,
+        /// The error.
+        source: io::Error,
+    },
+    /// A command failed; the last lines of its stderr.
+    #[error("{context}:\n{tail}")]
+    CommandFailed {
+        /// The step, such as `cannot build 0123456789`.
+        context: String,
+        /// The last 15 lines of its stderr.
+        tail: String,
+    },
+    /// The built revision predates `gomoku engine`.
+    #[error("revision {short} has no engine worker (gomoku engine came with #44)")]
+    NoEngineWorker {
+        /// The commit, shortened to 10 characters.
+        short: String,
+    },
+    /// The build could not be marked complete.
+    #[error("cannot mark {short} built: {source}")]
+    MarkBuilt {
+        /// The commit, shortened to 10 characters.
+        short: String,
+        /// The error.
+        source: io::Error,
+    },
+}
+
+/// A [`SourceError::Io`] for `action` on `path`.
+fn io_error(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> SourceError {
+    let path = path.to_path_buf();
+    move |source| SourceError::Io {
+        action,
+        path,
+        source,
+    }
+}
 
 /// The cache of built revisions: `$XDG_CACHE_HOME/gomoku-match`, else
 /// `$HOME/.cache/gomoku-match`, else `<temp>/gomoku-match` (Python uses
@@ -33,17 +129,19 @@ pub fn cache_root() -> PathBuf {
 }
 
 /// Run `git args` in `cwd` and return its trimmed stdout.
-fn git(args: &[&str], cwd: &Path) -> Result<String, String> {
+fn git(args: &[&str], cwd: &Path) -> Result<String, SourceError> {
     let output = Command::new("git")
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("git could not run: {e}"))?;
+        .map_err(SourceError::GitNotRun)?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     } else {
-        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+        Err(SourceError::Git(
+            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        ))
     }
 }
 
@@ -64,33 +162,37 @@ pub fn find_repo() -> Option<PathBuf> {
 /// `rev=` outside a git repository, an unknown revision, a failed export
 /// or build, a revision without the `engine` subcommand, or a build lock
 /// that cannot be taken.
-pub fn resolve_program(spec: &EngineSpec, repo: Option<&Path>) -> Result<PathBuf, String> {
+pub fn resolve_program(spec: &EngineSpec, repo: Option<&Path>) -> Result<PathBuf, SourceError> {
     let Some(rev) = &spec.rev else {
-        return std::env::current_exe()
-            .map_err(|e| format!("Engine {}: cannot find this program: {e}", spec.label()));
+        return std::env::current_exe().map_err(|source| SourceError::CurrentExe {
+            label: spec.label(),
+            source,
+        });
     };
     let Some(repo) = repo else {
-        return Err(format!(
-            "Engine {}: rev= needs to be run inside the git repository",
-            spec.label()
-        ));
+        return Err(SourceError::NoRepository {
+            label: spec.label(),
+        });
     };
     let sha = git(
         &["rev-parse", "--verify", &format!("{rev}^{{commit}}")],
         repo,
     )
-    .map_err(|e| format!("Unknown revision {rev}: {e}"))?;
+    .map_err(|e| SourceError::UnknownRevision {
+        rev: rev.clone(),
+        source: Box::new(e),
+    })?;
     build_revision(repo, &sha, &cache_root())
 }
 
 /// The binary of commit `sha`, built into `root` on first use.
-fn build_revision(repo: &Path, sha: &str, root: &Path) -> Result<PathBuf, String> {
+fn build_revision(repo: &Path, sha: &str, root: &Path) -> Result<PathBuf, SourceError> {
     let dir = root.join(sha);
     let binary = dir.join(format!("gomoku{}", std::env::consts::EXE_SUFFIX));
     if dir.join(".complete").exists() {
         return Ok(binary);
     }
-    fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;
+    fs::create_dir_all(root).map_err(io_error("create", root))?;
     // An advisory lock: a second build of the same commit waits here, and
     // the system releases it if this process dies mid-build, so a stale
     // lock file never blocks later builds.
@@ -100,10 +202,8 @@ fn build_revision(repo: &Path, sha: &str, root: &Path) -> Result<PathBuf, String
         .truncate(false)
         .write(true)
         .open(&lock)
-        .map_err(|e| format!("cannot create {}: {e}", lock.display()))?;
-    lock_file
-        .lock()
-        .map_err(|e| format!("cannot lock {}: {e}", lock.display()))?;
+        .map_err(io_error("create", &lock))?;
+    lock_file.lock().map_err(io_error("lock", &lock))?;
     if dir.join(".complete").exists() {
         return Ok(binary);
     }
@@ -116,13 +216,13 @@ fn export_and_build(
     root: &Path,
     dir: &Path,
     binary: &Path,
-) -> Result<(), String> {
+) -> Result<(), SourceError> {
     let short = &sha[..sha.len().min(10)];
     let src = dir.join("src");
     if src.exists() {
-        fs::remove_dir_all(&src).map_err(|e| format!("cannot clear {}: {e}", src.display()))?;
+        fs::remove_dir_all(&src).map_err(io_error("clear", &src))?;
     }
-    fs::create_dir_all(&src).map_err(|e| format!("cannot create {}: {e}", src.display()))?;
+    fs::create_dir_all(&src).map_err(io_error("create", &src))?;
     let archive = dir.join("src.tar");
     git(
         &[
@@ -138,7 +238,10 @@ fn export_and_build(
         ],
         repo,
     )
-    .map_err(|e| format!("cannot export {short}: {e}"))?;
+    .map_err(|e| SourceError::Export {
+        short: short.to_owned(),
+        source: Box::new(e),
+    })?;
     run(
         Command::new("tar")
             .arg("-xf")
@@ -165,7 +268,7 @@ fn export_and_build(
     let built = target
         .join("release")
         .join(format!("gomoku{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(&built, binary).map_err(|e| format!("cannot copy {}: {e}", built.display()))?;
+    fs::copy(&built, binary).map_err(io_error("copy", &built))?;
     let has_engine = Command::new(binary)
         .args(["engine", "--help"])
         .stdin(Stdio::null())
@@ -174,27 +277,36 @@ fn export_and_build(
         .status()
         .is_ok_and(|status| status.success());
     if !has_engine {
-        return Err(format!(
-            "revision {short} has no engine worker (gomoku engine came with #44)"
-        ));
+        return Err(SourceError::NoEngineWorker {
+            short: short.to_owned(),
+        });
     }
-    fs::write(dir.join(".complete"), b"").map_err(|e| format!("cannot mark {short} built: {e}"))
+    fs::write(dir.join(".complete"), b"").map_err(|source| SourceError::MarkBuilt {
+        short: short.to_owned(),
+        source,
+    })
 }
 
 /// Run `command`; on failure, `context` and the last lines of its stderr.
-fn run(command: &mut Command, context: &str) -> Result<(), String> {
+fn run(command: &mut Command, context: &str) -> Result<(), SourceError> {
     let output = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .output()
-        .map_err(|e| format!("{context}: {e}"))?;
+        .map_err(|source| SourceError::CommandNotRun {
+            context: context.to_owned(),
+            source,
+        })?;
     if output.status.success() {
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let lines: Vec<&str> = stderr.lines().collect();
     let tail = lines[lines.len().saturating_sub(15)..].join("\n");
-    Err(format!("{context}:\n{tail}"))
+    Err(SourceError::CommandFailed {
+        context: context.to_owned(),
+        tail,
+    })
 }
 
 /// One line naming the commit an engine runs, with a warning if its branch
@@ -203,13 +315,13 @@ fn run(command: &mut Command, context: &str) -> Result<(), String> {
 /// # Errors
 ///
 /// An unknown revision.
-pub fn describe_rev(spec: &EngineSpec, repo: Option<&Path>) -> Result<String, String> {
+pub fn describe_rev(spec: &EngineSpec, repo: Option<&Path>) -> Result<String, SourceError> {
     let (Some(rev), Some(repo)) = (&spec.rev, repo) else {
         return Ok("working tree".to_owned());
     };
     let commit = format!("{rev}^{{commit}}");
     let line = git(&["log", "-1", "--format=%h %s", &commit], repo)
-        .map_err(|e| format!("Unknown revision: {e}"))?;
+        .map_err(|e| SourceError::UnknownCommit(Box::new(e)))?;
     let Ok(upstream) = git(
         &[
             "rev-parse",
@@ -257,14 +369,14 @@ mod tests {
     #[test]
     fn a_rev_needs_a_repository_and_a_known_revision() {
         let spec = EngineSpec::parse("minimax,rev=main").unwrap();
-        let err = resolve_program(&spec, None).unwrap_err();
+        let err = resolve_program(&spec, None).unwrap_err().to_string();
         assert_eq!(
             err,
             "Engine minimax@main: rev= needs to be run inside the git repository"
         );
         if let Some(repo) = find_repo() {
             let spec = EngineSpec::parse("minimax,rev=no-such-revision-44").unwrap();
-            let err = resolve_program(&spec, Some(&repo)).unwrap_err();
+            let err = resolve_program(&spec, Some(&repo)).unwrap_err().to_string();
             assert!(
                 err.starts_with("Unknown revision no-such-revision-44"),
                 "{err}"
