@@ -2,7 +2,10 @@
 //!
 //! Port of `gomoku_brain/candidates.py`.
 
-use gomoku_core::{BoardView, Move};
+use gomoku_core::{BoardView, MAX_BOARD_SIZE, Move, Stone};
+
+/// Cells of the largest legal board.
+const MAX_CELLS: usize = MAX_BOARD_SIZE * MAX_BOARD_SIZE;
 
 /// Radius used by the phase 1 brains (Python `_RADIUS`).
 pub const DEFAULT_RADIUS: usize = 2;
@@ -23,30 +26,40 @@ pub const DEFAULT_RADIUS: usize = 2;
 #[must_use]
 pub fn radius(board: &(impl BoardView + ?Sized), radius: usize) -> Vec<Move> {
     let size = board.size();
-    let occupied = board.occupied();
-    if occupied.is_empty() {
+    let cells = board.cells();
+    // The near-mask lives on the stack for every legal board size; a
+    // larger board view (not built by `Board`) falls back to the heap.
+    let mut stack = [false; MAX_CELLS];
+    let mut heap = Vec::new();
+    let near: &mut [bool] = if size * size <= MAX_CELLS {
+        &mut stack[..size * size]
+    } else {
+        heap.resize(size * size, false);
+        &mut heap
+    };
+    let mut any_stone = false;
+    for (index, _) in cells
+        .iter()
+        .enumerate()
+        .filter(|&(_, &stone)| stone != Stone::Empty)
+    {
+        any_stone = true;
+        let (row, col) = (index / size, index % size);
+        let cols = col.saturating_sub(radius)..=col.saturating_add(radius).min(size - 1);
+        for r in row.saturating_sub(radius)..=row.saturating_add(radius).min(size - 1) {
+            near[r * size + cols.start()..=r * size + cols.end()].fill(true);
+        }
+    }
+    if !any_stone {
         let centre = to_u8(size / 2);
         return vec![Move::new(centre, centre)];
     }
-    let mut near = vec![false; size * size];
-    for stone in &occupied {
-        let (row, col) = (usize::from(stone.row), usize::from(stone.col));
-        for r in row.saturating_sub(radius)..=row.saturating_add(radius).min(size - 1) {
-            for c in col.saturating_sub(radius)..=col.saturating_add(radius).min(size - 1) {
-                near[r * size + c] = true;
-            }
-        }
-    }
-    let cells = board.cells();
-    let mut moves = Vec::new();
-    for r in 0..size {
-        for c in 0..size {
-            if near[r * size + c] && cells[r * size + c] == gomoku_core::Stone::Empty {
-                moves.push(Move::new(to_u8(r), to_u8(c)));
-            }
-        }
-    }
-    moves
+    near.iter()
+        .zip(cells)
+        .enumerate()
+        .filter(|&(_, (&near, &stone))| near && stone == Stone::Empty)
+        .map(|(index, _)| Move::new(to_u8(index / size), to_u8(index % size)))
+        .collect()
 }
 
 /// Board coordinates are below `MAX_BOARD_SIZE` (25).
