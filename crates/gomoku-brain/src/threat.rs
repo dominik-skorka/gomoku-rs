@@ -1,6 +1,6 @@
 //! The `threat` brain: forced wins by threats, then alpha-beta.
 //!
-//! Port of `gomoku_brain/threat.py` at Python `57bead3` (#32). A decision
+//! Port of `gomoku_brain/threat.py` at Python `9581dce` (#32, #66). A decision
 //! runs Python's steps in Python's order and stops at the first that
 //! decides:
 //!
@@ -19,10 +19,12 @@
 //! the last resort.
 //!
 //! With `time_limit_s` the tactical steps stop 10% of the limit early, so
-//! the fallback keeps time. Each step's searches keep Python's budgets and
-//! clock reads, so on a counting clock Rust stops on the same read as
-//! Python (the parity fixtures check it). Not ported: parallel probes
-//! (`probe_threads > 1`), diagnostics and Logfire.
+//! the fallback keeps time. If they are cut off, a short check of the
+//! opponent's VCF on that time comes before the fallback (#66). Each step's
+//! searches keep Python's budgets and clock reads, so on a counting clock
+//! Rust stops on the same read as Python (the parity fixtures check it).
+//! Not ported: parallel probes (`probe_threads > 1`), diagnostics and
+//! Logfire.
 
 use std::collections::HashSet;
 use std::mem;
@@ -50,6 +52,10 @@ use crate::threat_space::ThreatSpace;
 
 /// Share of `time_limit_s` kept for the fallback (Python's `_FALLBACK_RESERVE`).
 const FALLBACK_RESERVE: f64 = 0.1;
+
+/// Most seconds of the reserve spent on the opponent's VCF after a tactical
+/// timeout; at most half of the time left (Python's `choose_move`).
+const RESERVED_DEFENCE_MAX_S: f64 = 0.1;
 
 /// Share of `pns_time_s` for each PNS probe of a reply
 /// (`_OPP_PNS_TIME_FRACTION`); the node share is half too (`pns_nodes / 2`).
@@ -396,10 +402,11 @@ impl ThreatBrain {
     /// chose the move. The path is written where Python writes it, into
     /// one slot per move that the fallback `alphabeta` shares: a tactical
     /// stage's path; `vcf_aware_search` only if the fallback inside the
-    /// defence wrote none; `threat_timeout` and `threat_fallback_timeout`
-    /// for the emergency moves; the fallback's own path (`alphabeta` if it
-    /// wrote none), replaced by `threat_reserved_fallback` when a tactical
-    /// stage ran out of time.
+    /// defence wrote none, and always for a breaker found after a tactical
+    /// timeout; `threat_timeout` and `threat_fallback_timeout` for the
+    /// emergency moves; the fallback's own path (`alphabeta` if it wrote
+    /// none), replaced by `threat_reserved_fallback` when a tactical stage
+    /// ran out of time.
     ///
     /// # Errors
     ///
@@ -476,6 +483,15 @@ impl ThreatBrain {
         if parent.expired() {
             return emergency(&mut path, DecisionPath::ThreatTimeout);
         }
+        if interrupted && self.settings.vcf_depth > 0 {
+            // Our own search can use up the tactical time before the
+            // opponent's VCF is checked.
+            let guard = parent.child(RESERVED_DEFENCE_MAX_S.min(parent.remaining() / 2.0));
+            if let Some(mv) = self.reserved_defence(board, stone, opponent, guard) {
+                path.set(DecisionPath::VcfAwareSearch);
+                return Ok(chose(mv, path));
+            }
+        }
         match self.fallback_move(board, stone, parent, &mut path) {
             Ok(mv) => {
                 path.set_if_empty(DecisionPath::Alphabeta);
@@ -486,6 +502,36 @@ impl ThreatBrain {
             }
             Err(Interrupt::Timeout) => emergency(&mut path, DecisionPath::ThreatFallbackTimeout),
             Err(Interrupt::Failed(err)) => Err(err),
+        }
+    }
+
+    /// A breaker of the opponent's VCF, found on the time kept for the
+    /// fallback (Python's `_reserved_defence`): the first durable one, else
+    /// the first; when `budget` runs out during the classification, the
+    /// breaker confirmed so far. `None` without a VCF, without a breaker or
+    /// when the VCF search itself runs out of time.
+    ///
+    /// The caches start empty, as in Python: results of the interrupted
+    /// steps would change where the clock is read.
+    fn reserved_defence(
+        &self,
+        board: &Board,
+        stone: Stone,
+        opponent: Stone,
+        budget: SearchBudget<'_>,
+    ) -> Option<Move> {
+        let depth = self.settings.vcf_depth;
+        let space = &self.opponent_space;
+        budget.checkpoint().ok()?;
+        let mut search = ThreatSearch::new(budget);
+        let mut state = SearchState::from_board(board, opponent);
+        search.vcf(&mut state, opponent, depth, space).ok()??;
+        budget.checkpoint().ok()?;
+        let mut state = SearchState::from_board(board, stone);
+        let candidates = radius(&state, CANDIDATE_RADIUS);
+        match search.classify_vcf_breakers(&mut state, &candidates, stone, depth, space) {
+            Ok(breakers) => breakers.durable.first().or(breakers.all.first()).copied(),
+            Err(BreakerTimeout { confirmed }) => confirmed,
         }
     }
 
