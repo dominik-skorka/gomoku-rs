@@ -29,8 +29,8 @@ use gomoku_core::Move;
 
 use crate::CliError;
 use crate::engine::client::{Engine, EngineError};
-use crate::engine::source::{describe_rev, find_repo, resolve_program};
-use crate::engine::spec::EngineSpec;
+use crate::engine::source::{describe_rev, find_repo, resolve_program, resolve_revision};
+use crate::engine::spec::{EngineSpec, OracleSpec};
 use crate::match_cmd::game::{GameRecord, GameRules, Side, play_game};
 use crate::match_cmd::openings::{self, OpeningRules};
 use crate::match_cmd::schedule::{game_name, run_schedule, schedule};
@@ -279,7 +279,7 @@ type Slots = (EngineSlot, EngineSlot, EngineSlot);
 struct Programs {
     a: PathBuf,
     b: PathBuf,
-    oracle_spec: EngineSpec,
+    oracle_spec: OracleSpec,
     oracle: PathBuf,
     use_second: bool,
 }
@@ -293,17 +293,14 @@ impl Programs {
     ) -> Result<Self, CliError> {
         let a = resolve_program(spec_a, repo)?;
         let b = resolve_program(spec_b, repo)?;
-        let oracle_spec = EngineSpec {
-            brain: "random".to_owned(),
+        let oracle_spec = OracleSpec {
             rev: match options.oracle_rev.as_deref() {
                 Some(WORKTREE) => None,
                 Some(rev) => Some(rev.to_owned()),
                 None => spec_a.rev.clone(),
             },
-            config: None,
-            overrides: Vec::new(),
         };
-        let oracle = resolve_program(&oracle_spec, repo)?;
+        let oracle = resolve_revision(oracle_spec.rev.as_deref(), &oracle_spec.label(), repo)?;
         // The second oracle also runs when B is the oracle's code configured
         // to search differently (config= with its own threat space).
         let use_second = options.second_oracle && (b != oracle || spec_b.config.is_some());
@@ -417,10 +414,14 @@ pub fn run(options: &ReviewOptions) -> Result<(), CliError> {
                 Engine::start(&spec, &program, size, move_timeout)
             }))
         };
+        let (oracle_spec, program_oracle) = (oracle_spec.clone(), program_oracle.clone());
+        let oracle = EngineSlot::new(Box::new(move || {
+            Engine::start_oracle(&oracle_spec, &program_oracle, size, move_timeout)
+        }))?;
         Ok((
             slot(&spec_a, &program_a)?,
             slot(&spec_b, &program_b)?,
-            slot(&oracle_spec, &program_oracle)?,
+            oracle,
         ))
     };
     let games = schedule(0..pairs, openings.len())?;

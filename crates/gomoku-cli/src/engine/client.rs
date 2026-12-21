@@ -12,7 +12,7 @@ use gomoku_core::Move;
 use serde_json::{Map, Value as Json};
 
 use super::protocol::{Request, ThinkReply, overrides_to_json};
-use super::spec::EngineSpec;
+use super::spec::{EngineSpec, OracleSpec};
 
 /// How long a worker may take to start (Python's 600 s).
 pub const START_TIMEOUT: Duration = Duration::from_secs(600);
@@ -180,7 +180,6 @@ impl Engine {
         move_timeout: Duration,
         start_timeout: Duration,
     ) -> Result<Self, EngineError> {
-        let label = spec.label();
         let mut command = Command::new(program);
         command
             .arg("engine")
@@ -193,6 +192,51 @@ impl Engine {
             let overrides = Json::Object(overrides_to_json(&spec.overrides));
             command.args(["--overrides", &overrides.to_string()]);
         }
+        Self::spawn(spec.label(), command, move_timeout, start_timeout)
+    }
+
+    /// Start the `review` oracle: a status-only worker (`gomoku engine`
+    /// without `--brain`) and wait for it to be ready.
+    ///
+    /// A binary built before status-only workers existed (#61) requires
+    /// `--brain` and exits with a usage error (exit code 2) before `ready`;
+    /// it is then started once more with `--brain random`, whose brain the
+    /// oracle never asks for a move.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::start`].
+    pub fn start_oracle(
+        spec: &OracleSpec,
+        program: &Path,
+        size: usize,
+        move_timeout: Duration,
+    ) -> Result<Self, EngineError> {
+        let command = |legacy: bool| {
+            let mut command = Command::new(program);
+            command.arg("engine");
+            if legacy {
+                command.args(["--brain", "random"]);
+            }
+            command.args(["--size", &size.to_string()]);
+            command
+        };
+        match Self::spawn(spec.label(), command(false), move_timeout, START_TIMEOUT) {
+            Err(EngineError::Exited { code: Some(2), .. }) => {
+                Self::spawn(spec.label(), command(true), move_timeout, START_TIMEOUT)
+            }
+            started => started,
+        }
+    }
+
+    /// Run `command` as a worker labelled `label` and wait up to
+    /// `start_timeout` for its `ready` line.
+    fn spawn(
+        label: String,
+        mut command: Command,
+        move_timeout: Duration,
+        start_timeout: Duration,
+    ) -> Result<Self, EngineError> {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -233,7 +277,7 @@ impl Engine {
         Ok(engine)
     }
 
-    /// The engine's label ([`EngineSpec::label`]).
+    /// The engine's label ([`EngineSpec::label`] or [`OracleSpec::label`]).
     #[cfg(test)]
     #[must_use]
     pub fn label(&self) -> &str {
@@ -521,5 +565,105 @@ pub(crate) mod tests {
                 .starts_with("Engine minimax could not start"),
             "{err}"
         );
+    }
+
+    fn status_request() -> Request {
+        Request {
+            op: Some("status".into()),
+            moves: Some(cells(&[Move::new(7, 5), Move::new(0, 0), Move::new(7, 6)])),
+            ..Request::default()
+        }
+    }
+
+    #[test]
+    fn the_oracle_is_a_status_only_engine() {
+        let spec = OracleSpec { rev: None };
+        let mut oracle =
+            Engine::start_oracle(&spec, &program(), 15, Duration::from_secs(60)).unwrap();
+        assert_eq!(oracle.label(), "oracle");
+        let reply = oracle.query(&status_request(), None).unwrap();
+        assert!(reply["status"].is_string(), "{reply:?}");
+        let err = oracle.think(&[], false).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Engine oracle: no brain: this engine answers only status requests"
+        );
+        assert_eq!(
+            OracleSpec {
+                rev: Some("main".into())
+            }
+            .label(),
+            "oracle@main"
+        );
+    }
+
+    /// A binary from before #61 requires `--brain`: the oracle falls back
+    /// to `--brain random`.
+    #[cfg(unix)]
+    #[test]
+    fn an_oracle_from_an_older_revision_starts_with_a_random_brain() {
+        use std::os::unix::fs::PermissionsExt;
+        // ETXTBSY ("text file busy") on Linux and macOS.
+        const ETXTBSY: i32 = 26;
+
+        let dir = std::env::temp_dir().join(format!("gomoku-legacy-oracle-{}", std::process::id()));
+        // A directory left by an earlier crashed run with the same pid
+        // would carry an old call log.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("calls.log");
+        let stub = dir.join("gomoku-legacy");
+        // Written under another name and renamed into place, so that the
+        // write handle is open as briefly as possible.
+        let draft = dir.join("gomoku-legacy.tmp");
+        std::fs::write(
+            &draft,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \" $* \" in\n  *\" --brain \"*) exec '{real}' \"$@\" ;;\n  *) echo 'error: the following required arguments were not provided: --brain' >&2; exit 2 ;;\nesac\n",
+                log = log.display(),
+                real = program().display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&draft, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&draft, &stub).unwrap();
+
+        let spec = OracleSpec {
+            rev: Some("old".into()),
+        };
+        // Another test thread may fork while the stub's write handle is
+        // open, and the forked child holds it until its own exec, so the
+        // stub's exec can briefly fail with ETXTBSY: retry.
+        let mut attempts = 0;
+        let mut oracle = loop {
+            match Engine::start_oracle(&spec, &stub, 15, Duration::from_secs(60)) {
+                Err(EngineError::Start { source, .. })
+                    if source.raw_os_error() == Some(ETXTBSY) && attempts < 50 =>
+                {
+                    attempts += 1;
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                started => break started.unwrap(),
+            }
+        };
+        let reply = oracle.query(&status_request(), None).unwrap();
+        assert!(reply["status"].is_string(), "{reply:?}");
+        oracle.close();
+        // A retried start may have logged an extra status-only attempt
+        // first; the last two calls are the attempt and its fallback.
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let calls: Vec<_> = calls.lines().collect();
+        assert!(calls.len() >= 2, "{calls:?}");
+        assert_eq!(
+            calls[calls.len() - 2..],
+            ["engine --size 15", "engine --brain random --size 15"]
+        );
+        assert!(
+            calls[..calls.len() - 2]
+                .iter()
+                .all(|call| *call == "engine --size 15"),
+            "{calls:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

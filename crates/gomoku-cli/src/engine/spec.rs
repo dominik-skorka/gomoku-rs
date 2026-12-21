@@ -24,6 +24,26 @@ pub struct EngineSpec {
     pub overrides: Vec<(String, Value)>,
 }
 
+/// The `review` oracle: a status-only engine (`gomoku engine` without
+/// `--brain`, #61) built from `rev`, or the running binary. Python starts
+/// its oracle as a `random` engine, whose brain never plays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OracleSpec {
+    /// Git revision the oracle is built from; `None` is the running binary.
+    pub rev: Option<String>,
+}
+
+impl OracleSpec {
+    /// `oracle`, or `oracle@REV`.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match &self.rev {
+            Some(rev) => format!("oracle@{rev}"),
+            None => "oracle".to_owned(),
+        }
+    }
+}
+
 /// An engine spec that could not be parsed, in Python's wording.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("Invalid engine spec {}: {reason}", py_repr(.text))]

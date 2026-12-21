@@ -29,8 +29,10 @@ pub const STATUS_TIME_S: f64 = 30.0;
 pub struct Ready {
     /// Always `true`.
     pub ready: bool,
-    /// The brain name the worker was started with.
-    pub brain: String,
+    /// The brain name the worker was started with; left out by a
+    /// status-only worker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brain: Option<String>,
 }
 
 /// The reply to a request that failed (or to a worker that could not
