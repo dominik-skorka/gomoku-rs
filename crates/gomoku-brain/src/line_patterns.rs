@@ -170,43 +170,96 @@ pub fn five_cells_through(
     stone: Stone,
     split: bool,
 ) -> (usize, Cells<2>) {
-    let Some((row, col)) = signed_cell(board, (row, col)).filter(|_| is_step((dr, dc))) else {
+    let size = board.size();
+    if row >= size || col >= size || !is_step((dr, dc)) {
         return (1, Cells::new());
-    };
-    let mut ends = [(0, 0); 2];
-    let mut run = 1;
-    for (end, sign) in ends.iter_mut().zip([1, -1]) {
-        let (mut r, mut c) = (row + sign * dr, col + sign * dc);
-        while stone_at(board, r, c) == Some(stone) {
-            run += 1;
-            r += sign * dr;
-            c += sign * dc;
-        }
-        *end = (r, c);
     }
+    let rays = [
+        Ray::new(board, (row, col), (dr, dc)),
+        Ray::new(board, (row, col), (-dr, -dc)),
+    ];
+    let reach = rays
+        .each_ref()
+        .map(|ray| ray.run_after(0, stone, usize::MAX));
+    let run = 1 + reach[0] + reach[1];
     if run >= 5 {
         return (run, Cells::new());
     }
     let need = 4 - run;
     let mut cells = Cells::new();
-    for ((r, c), sign) in ends.into_iter().zip([1, -1]) {
-        if stone_at(board, r, c) != Some(Stone::Empty) {
-            continue;
-        }
-        let mut beyond = 0;
-        let (mut br, mut bc) = (r + sign * dr, c + sign * dc);
-        while split && beyond < need && stone_at(board, br, bc) == Some(stone) {
-            beyond += 1;
-            br += sign * dr;
-            bc += sign * dc;
-        }
-        if beyond >= need
-            && let Some(cell) = on_board(board, r, c)
+    for (ray, reach) in rays.iter().zip(reach) {
+        let end = reach + 1;
+        if ray.at(end) == Some(Stone::Empty)
+            && (need == 0 || split && ray.run_after(end, stone, need) == need)
         {
-            cells.push(cell);
+            cells.push(ray.cell(end));
         }
     }
     (run, cells)
+}
+
+/// The cells from `start` to the edge of the board in one direction,
+/// numbered by their distance from `start`. It reads the cell slice by
+/// index, with the edge worked out once instead of at every step.
+struct Ray<'b> {
+    cells: &'b [Stone],
+    start: Cell,
+    dir: (isize, isize),
+    /// Index of `start` in `cells`, and the index step along `dir`.
+    index: usize,
+    stride: isize,
+    /// Distance of the last cell on the board.
+    room: usize,
+}
+
+impl<'b> Ray<'b> {
+    /// `start` is on the board and `dir` is a unit step.
+    fn new(board: &'b (impl BoardView + ?Sized), start: Cell, dir: (isize, isize)) -> Self {
+        let size = board.size();
+        let room = |at: usize, step: isize| match step {
+            0 => usize::MAX,
+            1 => size - 1 - at,
+            _ => at,
+        };
+        Self {
+            cells: board.cells(),
+            start,
+            dir,
+            index: start.0 * size + start.1,
+            stride: dir.0 * size.cast_signed() + dir.1,
+            room: room(start.0, dir.0).min(room(start.1, dir.1)),
+        }
+    }
+
+    /// The stone `distance` steps from the start, or `None` off the board.
+    fn at(&self, distance: usize) -> Option<Stone> {
+        if distance > self.room {
+            return None;
+        }
+        let offset = self.stride * distance.cast_signed();
+        self.cells
+            .get(self.index.wrapping_add_signed(offset))
+            .copied()
+    }
+
+    /// How many cells right after `distance` hold `stone` without a break,
+    /// counting to `cap` at most.
+    fn run_after(&self, distance: usize, stone: Stone, cap: usize) -> usize {
+        let mut run = 0;
+        while run < cap && self.at(distance + run + 1) == Some(stone) {
+            run += 1;
+        }
+        run
+    }
+
+    /// The cell `distance` steps from the start, which is on the board.
+    fn cell(&self, distance: usize) -> Cell {
+        let along = |at: usize, step: isize| at.wrapping_add_signed(step * distance.cast_signed());
+        (
+            along(self.start.0, self.dir.0),
+            along(self.start.1, self.dir.1),
+        )
+    }
 }
 
 /// The cells (0-3) that stop every live four `stone` at `(row, col)` could
