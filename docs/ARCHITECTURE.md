@@ -123,7 +123,8 @@ the keys and the `TranspositionTable`. The move ordering of the
 `alphabeta` port is in free functions over `&dyn BoardView`, ported from
 Python's JIT kernels (#16): `line_patterns.rs` (fours and threes through a
 cell; the 0-3 cells found come back as a stack-held `Cells<N>` that derefs
-to `&[Cell]`, so these innermost helpers allocate nothing, #54),
+to `&[Cell]`, so these innermost helpers allocate nothing, #54;
+`five_cells_through` walks the cell slice by index, #58),
 `alphabeta_ordering.rs` (wins, threats, forks, the urgent move),
 `priors.rs` (pattern priors, shared later with MCTS) and `opening.rs`
 (board symmetries and the opening book). The quiescence search is the
@@ -136,7 +137,14 @@ ranked through a `rank` closure that is the brain's `search_defence`) and
 `selective_pns`. The threat scans of the
 `threat` phase start in `threat_detect.rs` (#28): winning cells, fours and
 threes with their defences, the short-circuit checks and
-`probe_immediate`, ported from the JIT kernels; `evaluate::find_fork_cells`
+`probe_immediate`, ported from the JIT kernels. Every scan iterates
+`candidates::near_cells` (#58): the empty cells within distance 2 of a
+stone, kept as one bit mask per row and built in one pass over the board,
+with no list collected (`candidates::radius` is the same cells as a
+`Vec`). The VCT defence moves need "does this move give the defender a
+four?" for every candidate; `FoursBefore` (#58) scans the board once
+before the loop and then checks only the lines through the candidate,
+which its documentation proves equal to the full scan; `evaluate::find_fork_cells`
 finds the opponent's fork cells and `threat_space.rs` holds the
 `ThreatSpace` the forced-win searches take. `threat_search.rs` (#29)
 holds the VCF and VCT searches on a `SearchState` with make/unmake, the

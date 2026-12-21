@@ -18,11 +18,10 @@ use std::fmt;
 use gomoku_core::{BoardView, Move, SearchBoard, Stone};
 
 use crate::alphabeta_ordering::check_win;
-use crate::candidates;
 use crate::search_budget::{SearchBudget, SearchTimeout};
 use crate::search_state::SearchState;
 use crate::threat_detect::{
-    find_four_threats, find_three_threats, find_winning_move, has_any_four_threat,
+    FoursBefore, find_four_threats, find_three_threats, find_winning_move, scan_cells,
 };
 use crate::threat_space::ThreatSpace;
 
@@ -443,14 +442,14 @@ impl<'b> ThreatSearch<'b> {
             return Ok(cells.into_iter().collect());
         }
         with_move(state, attack, stone, |state| {
-            for candidate in candidates::radius(state, 2) {
+            let fours = FoursBefore::new(state, opp, space.split_counter_fours);
+            for candidate in scan_cells(state) {
                 self.budget.checkpoint()?;
                 if cells.contains(&candidate) {
                     continue;
                 }
-                let counters = with_move(state, candidate, opp, |state| {
-                    has_any_four_threat(state, opp, space.split_counter_fours)
-                });
+                let counters =
+                    with_move(state, candidate, opp, |state| fours.after(state, candidate));
                 if counters {
                     cells.insert(candidate);
                 }
@@ -532,7 +531,7 @@ impl<'b> ThreatSearch<'b> {
                         found.durable.push(mv);
                         return Ok(());
                     }
-                    for reply in candidates::radius(state, 2) {
+                    for reply in scan_cells(state) {
                         let broken = with_move(state, reply, stone, |state| {
                             Ok::<_, SearchTimeout>(
                                 self.vcf_at(state, opp, vcf_depth, space)?.is_none(),
@@ -560,6 +559,7 @@ mod tests {
     use crate::threat_space::{DEFAULT_THREAT_SPACE, RUNS_ONLY_THREAT_SPACE};
 
     use super::*;
+    use crate::candidates;
 
     /// A board from `(row, col, stone code)` moves, as in the fixtures.
     fn board(size: usize, moves: &[(u8, u8, u8)]) -> Board {

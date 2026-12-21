@@ -169,10 +169,10 @@ pub fn is_three_threat_move(board: &(impl BoardView + ?Sized), mv: Move, stone: 
 /// The first empty candidate where `stone` would make five or more.
 pub(crate) fn winning_move(
     board: &(impl BoardView + ?Sized),
-    candidates: &[Move],
+    candidates: impl IntoIterator<Item = Move>,
     stone: Stone,
 ) -> Option<Move> {
-    candidates.iter().copied().find(|&mv| {
+    candidates.into_iter().find(|&mv| {
         board.is_valid_move(mv)
             && DIRECTIONS
                 .iter()
@@ -190,8 +190,8 @@ pub fn find_urgent_move(
     candidates: &[Move],
     stone: Stone,
 ) -> Option<Move> {
-    winning_move(board, candidates, stone)
-        .or_else(|| winning_move(board, candidates, opponent(stone)))
+    winning_move(board, candidates.iter().copied(), stone)
+        .or_else(|| winning_move(board, candidates.iter().copied(), opponent(stone)))
 }
 
 /// [`scored_moves`] ran out of time (Python's `ScoringTimeout`): the
