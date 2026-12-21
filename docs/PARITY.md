@@ -11,7 +11,7 @@ difference (AGENTS.md P2).
 | | |
 |---|---|
 | Repository | <https://github.com/dominik-skorka/gomoku> |
-| Commit | `57bead3394ff23b77094419eebf1bc186292ae50` (2026-12-15) |
+| Commit | `9581dce2ff48ff6e5b39bf95ea5a1a22096508f5` (2026-12-17) |
 | Generator | `tools/parity/export_fixtures.py`, `generator_version` 17 |
 
 The commit is also recorded in `tests/fixtures/parity/manifest.json`; the
@@ -101,7 +101,7 @@ commit or has uncommitted changes (both checks skipped only with
 Needs a checkout of the Python repository with its environment (`uv sync`):
 
 ```bash
-git -C ../gomoku checkout 57bead3394ff23b77094419eebf1bc186292ae50
+git -C ../gomoku checkout 9581dce2ff48ff6e5b39bf95ea5a1a22096508f5
 (cd ../gomoku && uv sync --all-packages --frozen)
 LOGFIRE_IGNORE_NO_CONFIG=1 uv run --no-sync --project ../gomoku \
   python -I tools/parity/export_fixtures.py
@@ -109,9 +109,10 @@ git diff --exit-code tests/fixtures/parity
 ```
 
 At the reference commit the last command prints nothing: the generator is
-deterministic. It takes about 10 minutes: about 5 for the depth-3
-minimax and negamax searches, 5.5 for the 4,010 `alphabeta` cases,
-15 s for the `alphabeta` games and 7 s for the timeout cases.
+deterministic. It takes about 50 minutes, mostly the depth-3 minimax and negamax
+searches and the `alphabeta` and `threat` cases. The `review` games use
+Python's built-in settings: the generator ignores this repository's
+`gomoku.toml` and any `GOMOKU_*` variable.
 
 The brain parity tests search a few hundred positions; the workspace builds
 tests with `opt-level = 2` (`[profile.test]` in `Cargo.toml`) so that

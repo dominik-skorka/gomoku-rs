@@ -190,7 +190,10 @@ immediate win or block, our VCF, our PNS or VCT, the opponent's VCF
 the opponent's PNS or VCT when it has a four or two threes (probes of the
 replies, then `search_defence` or the attack square), the opponent's fork
 cells, and otherwise the `alphabeta` fallback on the move's remaining time
-(`search_on_budget`), with `emergency_move` last. A private `Decision`
+(`search_on_budget`), with `emergency_move` last. When the tactical time
+runs out first, `reserved_defence` looks for the opponent's VCF before the
+fallback, on half of the time left and at most 0.1 s, and plays a breaker
+if it finds one (#66). A private `Decision`
 value holds what one move shares: both sides' `SearchState`s, the VCF
 cache every search of the move reuses, and the two budgets (the tactical
 steps stop 10% of `time_limit_s` early, `SearchBudget::shortened`). The
