@@ -231,7 +231,7 @@ pub fn unblockable_four_defences(
     let Some(defender) = attacker.opponent() else {
         return Vec::new();
     };
-    let candidates = scan_cells(state);
+    let candidates: Vec<Move> = scan_cells(state).collect();
     let threats: Vec<Move> = candidates
         .iter()
         .copied()

@@ -12,18 +12,15 @@
 use gomoku_core::{BoardView, DIRECTIONS, Move, Stone};
 
 use crate::alphabeta_ordering::winning_move;
-use crate::candidates;
+use crate::candidates::{self, NearCells};
 use crate::line_patterns::{
     Cell, Cells, five_cells_through, stone_at, straight_three_defences, three_defences,
 };
 
 /// The cells a scan tries: empty cells within distance 2 of a stone,
 /// row-major; none on an empty board.
-pub(crate) fn scan_cells(board: &(impl BoardView + ?Sized)) -> Vec<Move> {
-    if board.stone_count() == 0 {
-        return Vec::new();
-    }
-    candidates::radius(board, 2)
+pub(crate) fn scan_cells(board: &(impl BoardView + ?Sized)) -> NearCells {
+    candidates::near_cells(board, 2)
 }
 
 fn cell(mv: Move) -> Cell {
@@ -57,10 +54,7 @@ fn to_move((row, col): Cell) -> Move {
 /// ```
 #[must_use]
 pub fn find_winning_move(board: &(impl BoardView + ?Sized), stone: Stone) -> Option<Move> {
-    if board.stone_count() == 0 {
-        return None;
-    }
-    winning_move(board, &candidates::radius(board, 2), stone)
+    winning_move(board, scan_cells(board), stone)
 }
 
 /// `(count, open ends, end cells)` of the unbroken run of `stone` through
@@ -246,7 +240,7 @@ pub fn find_three_threats(
 /// split fours count. Stops at the first one.
 #[must_use]
 pub fn has_any_four_threat(board: &(impl BoardView + ?Sized), stone: Stone, split: bool) -> bool {
-    scan_cells(board).into_iter().any(|mv| {
+    scan_cells(board).any(|mv| {
         DIRECTIONS
             .iter()
             .any(|&dir| makes_four(board, cell(mv), dir, stone, split))
@@ -294,7 +288,7 @@ pub(crate) struct FoursBefore {
 impl FoursBefore {
     /// Scans `board` once for the fours of `stone`.
     pub(crate) fn new(board: &(impl BoardView + ?Sized), stone: Stone, split: bool) -> Self {
-        let mut fours = scan_cells(board).into_iter().filter(|&mv| {
+        let mut fours = scan_cells(board).filter(|&mv| {
             DIRECTIONS
                 .iter()
                 .any(|&dir| makes_four(board, cell(mv), dir, stone, split))
@@ -367,9 +361,7 @@ pub(crate) fn is_unblockable_four_at(
 /// unblockable class of [`find_four_threats`]). Stops at the first one.
 #[must_use]
 pub fn has_unblockable_four(board: &(impl BoardView + ?Sized), stone: Stone, split: bool) -> bool {
-    scan_cells(board)
-        .into_iter()
-        .any(|mv| is_unblockable_four_at(board, mv, stone, split))
+    scan_cells(board).any(|mv| is_unblockable_four_at(board, mv, stone, split))
 }
 
 /// The number of distinct moves that make a three for `stone`, counting
