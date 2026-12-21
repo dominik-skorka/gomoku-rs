@@ -277,7 +277,7 @@ impl Engine {
         Ok(engine)
     }
 
-    /// The engine's label ([`EngineSpec::label`]).
+    /// The engine's label ([`EngineSpec::label`] or [`OracleSpec::label`]).
     #[cfg(test)]
     #[must_use]
     pub fn label(&self) -> &str {
@@ -603,13 +603,21 @@ pub(crate) mod tests {
     #[test]
     fn an_oracle_from_an_older_revision_starts_with_a_random_brain() {
         use std::os::unix::fs::PermissionsExt;
+        // ETXTBSY ("text file busy") on Linux and macOS.
+        const ETXTBSY: i32 = 26;
 
         let dir = std::env::temp_dir().join(format!("gomoku-legacy-oracle-{}", std::process::id()));
+        // A directory left by an earlier crashed run with the same pid
+        // would carry an old call log.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("calls.log");
         let stub = dir.join("gomoku-legacy");
+        // Written under another name and renamed into place, so that the
+        // write handle is open as briefly as possible.
+        let draft = dir.join("gomoku-legacy.tmp");
         std::fs::write(
-            &stub,
+            &draft,
             format!(
                 "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \" $* \" in\n  *\" --brain \"*) exec '{real}' \"$@\" ;;\n  *) echo 'error: the following required arguments were not provided: --brain' >&2; exit 2 ;;\nesac\n",
                 log = log.display(),
@@ -617,18 +625,20 @@ pub(crate) mod tests {
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&draft, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&draft, &stub).unwrap();
 
         let spec = OracleSpec {
             rev: Some("old".into()),
         };
         // Another test thread may fork while the stub's write handle is
-        // open, so its exec can briefly fail with ETXTBSY (26): retry.
+        // open, and the forked child holds it until its own exec, so the
+        // stub's exec can briefly fail with ETXTBSY: retry.
         let mut attempts = 0;
         let mut oracle = loop {
             match Engine::start_oracle(&spec, &stub, 15, Duration::from_secs(60)) {
                 Err(EngineError::Start { source, .. })
-                    if source.raw_os_error() == Some(26) && attempts < 50 =>
+                    if source.raw_os_error() == Some(ETXTBSY) && attempts < 50 =>
                 {
                     attempts += 1;
                     std::thread::sleep(Duration::from_millis(20));
