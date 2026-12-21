@@ -1,6 +1,6 @@
 //! Proof-number search (PN1) in threat space.
 //!
-//! Port of `gomoku_brain/pns.py` at Python `57bead3` (JIT path):
+//! Port of `gomoku_brain/pns.py` at Python `9581dce` (JIT path):
 //! `pns_threat_status`, `pns_threat_search`, `_expand`, `_evaluate_leaf`,
 //! `_attack_cells`, `_pns_defence_cells`, `_unblockable_four_defences`,
 //! `_update_ancestors`, `_select_mpn` and `_backpropagate_path`.
@@ -632,7 +632,11 @@ impl Search<'_, '_> {
             }
             previous = moves;
             let leaf = *path.last().unwrap_or(&0);
-            if !self.nodes[leaf].expanded {
+            // A stale path can end at a leaf already solved through another
+            // move order. Expanding it would overwrite its result; the update
+            // below passes the result on to the ancestors.
+            let node = &self.nodes[leaf];
+            if !node.expanded && node.proof != 0 && node.disproof != 0 {
                 nodes_created +=
                     self.expand(leaf, state, limits.check_root_counterattacks && leaf == 0)?;
             }
