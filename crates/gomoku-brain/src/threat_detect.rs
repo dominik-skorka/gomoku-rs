@@ -466,8 +466,10 @@ mod tests {
         let mut rng = SplitMix64::new(58);
         // Answers seen, by (some four before the move, a four after it).
         let mut seen = [[0_u32; 2]; 2];
-        for round in 0..500 {
-            let size = 5 + rng.below(21);
+        for round in 0..1_500 {
+            // Mostly small boards: only a five blocked on every side leaves
+            // no four after it, which is rare on a large one.
+            let size = 5 + rng.below(if round % 5 == 0 { 21 } else { 5 });
             let density = 5 + rng.below(90);
             let black_share = 20 + rng.below(61);
             let mut b = Board::new(size).expect("valid size");
