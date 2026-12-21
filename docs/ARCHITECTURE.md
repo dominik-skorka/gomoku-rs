@@ -313,7 +313,7 @@ engine worker ask any built brain for it.
 `gomoku match` and `gomoku review` (#45, #47) let two *engines* play each
 other. An engine is `brain=NAME[,rev=REV][,config=PATH][,KEY=VALUE...]`
 (`engine::spec::EngineSpec`; `KEY=VALUE` parts follow the `play` rules).
-Each engine is a process of its own, the hidden `gomoku engine --brain NAME
+Each engine is a process of its own, the hidden `gomoku engine [--brain NAME]
 --size N [--config PATH] [--overrides JSON]` subcommand, which speaks
 Python's `match_worker.py` protocol: one JSON object per line, `ready` at
 start-up, then a move per request (`{"moves": [...]}`), `{"op": "settings"}`
@@ -323,6 +323,14 @@ decision path or `null` (`Decide::decide`), and
 `{"error": ...}` for a bad request without stopping (`engine::protocol`,
 `engine::worker`). Settings and request overrides go through the same
 `spec::resolve` as `play`.
+
+Without `--brain` (#61) the worker is *status-only*: it reads no settings
+(`--config` and `--overrides` need `--brain`), its `ready` line has no
+`brain` key, it answers `{"op": "status"}` with the default `ThreatSpace`
+exactly as a brain engine does, and any other request gets
+`{"error": "no brain: this engine answers only status requests"}`. The
+review oracle is such a worker (`engine::spec::OracleSpec`,
+`Engine::start_oracle`).
 
 `engine::client::Engine` starts a worker, waits for `ready` and sends
 requests; a reader thread forwards stdout lines over a channel, so each
@@ -415,8 +423,11 @@ flowchart LR
   retries use the same engine.
 - `report`: Python's report text, progress line and `--out` file
   (`pyfmt::PyJson`).
-- `review::run`: the oracle is a `random` engine from A's revision, from
-  `--oracle-rev REV`, or the running binary (`worktree`); the second
+- `review::run`: the oracle is a status-only engine from A's revision,
+  from `--oracle-rev REV`, or the running binary (`worktree`). A binary
+  from before #61 rejects `gomoku engine` without `--brain` (clap exits
+  with code 2), so `Engine::start_oracle` then starts it once more with
+  `--brain random`, whose status replies are the same; the second
   oracle is used when B's binary differs from the oracle's or B has
   `config=`. Openings are always quiet, as in Python.
 

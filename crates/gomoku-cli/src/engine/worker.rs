@@ -1,6 +1,11 @@
 //! The hidden `gomoku engine` subcommand: one brain over JSON lines
 //! (Python's `match_worker.py`; protocol in [`super::protocol`]).
 //!
+//! Without `--brain` the worker is status-only (the `review` oracle, #61):
+//! it answers `status` as a worker with a brain does (the default threat
+//! space), reads no config file, and answers every other op with an error.
+//! Python starts its oracle as a `random` engine instead.
+//!
 //! Only protocol lines go to stdout. Python warms its brain up first
 //! (JIT compilation); Rust has nothing to warm up, so `ready` comes at
 //! once.
@@ -85,6 +90,9 @@ enum WorkerError {
     /// A `stone` other than 1 or 2.
     #[error("invalid stone {0}")]
     InvalidStone(u8),
+    /// A request other than `status` to a status-only worker.
+    #[error("no brain: this engine answers only status requests")]
+    NoBrain,
     /// A reply could not be serialized.
     #[error(transparent)]
     Reply(serde_json::Error),
@@ -93,8 +101,9 @@ enum WorkerError {
 /// Options of `gomoku engine`.
 #[derive(Debug, Clone)]
 pub struct WorkerOptions {
-    /// Brain type or alias.
-    pub brain: String,
+    /// Brain type or alias; `None` starts a status-only worker, which
+    /// ignores `config` and `overrides`.
+    pub brain: Option<String>,
     /// Board size.
     pub size: usize,
     /// Config file; `None` loads the default one, as `play` does.
@@ -103,8 +112,14 @@ pub struct WorkerOptions {
     pub overrides: Option<String>,
 }
 
-/// The brain and everything a request needs to rebuild it with overrides.
+/// The board size and, unless status-only, the brain.
 struct Worker {
+    size: usize,
+    brain: Option<BrainWorker>,
+}
+
+/// The brain and everything a request needs to rebuild it with overrides.
+struct BrainWorker {
     name: String,
     size: usize,
     settings: Settings,
@@ -175,6 +190,39 @@ fn json<T: Serialize>(reply: &T) -> Result<Json, WorkerError> {
 
 impl Worker {
     fn start(options: &WorkerOptions) -> Result<Self, WorkerError> {
+        let Some(name) = &options.brain else {
+            Board::new(options.size)?;
+            return Ok(Self {
+                size: options.size,
+                brain: None,
+            });
+        };
+        Ok(Self {
+            size: options.size,
+            brain: Some(BrainWorker::start(name, options)?),
+        })
+    }
+
+    fn handle(&mut self, line: &str) -> Result<Json, WorkerError> {
+        let request: Request = serde_json::from_str(line).map_err(WorkerError::InvalidRequest)?;
+        let op = request.op.as_deref().unwrap_or("move");
+        if op == "status" {
+            return status(self.size, self.brain.as_ref().map(|b| b.base), &request);
+        }
+        let brain = self.brain.as_mut().ok_or(WorkerError::NoBrain)?;
+        match op {
+            "move" => brain.think(&request),
+            "settings" => json(&SettingsReply {
+                brain_type: brain.base.brain_type().to_owned(),
+                settings: Resolved::Brain(brain.base).settings_json(),
+            }),
+            other => Err(WorkerError::UnknownOp(other.to_owned())),
+        }
+    }
+}
+
+impl BrainWorker {
+    fn start(name: &str, options: &WorkerOptions) -> Result<Self, WorkerError> {
         let settings = match &options.config {
             Some(path) => Settings::from_file(path),
             None => Settings::load(),
@@ -189,9 +237,9 @@ impl Worker {
             None => Vec::new(),
         };
         let available = spec::available_names(&settings.brains);
-        if options.brain == spec::KEYBOARD || !available.contains(&options.brain) {
+        if name == spec::KEYBOARD || !available.iter().any(|n| n == name) {
             return Err(WorkerError::UnknownBrain {
-                name: options.brain.clone(),
+                name: name.to_owned(),
                 available: available
                     .into_iter()
                     .filter(|n| n != spec::KEYBOARD)
@@ -199,7 +247,7 @@ impl Worker {
             });
         }
         let mut worker = Self {
-            name: options.brain.clone(),
+            name: name.to_owned(),
             size: options.size,
             settings,
             base_overrides,
@@ -228,37 +276,8 @@ impl Worker {
         }
     }
 
-    fn handle(&mut self, line: &str) -> Result<Json, WorkerError> {
-        let request: Request = serde_json::from_str(line).map_err(WorkerError::InvalidRequest)?;
-        match request.op.as_deref().unwrap_or("move") {
-            "move" => self.think(&request),
-            "settings" => json(&SettingsReply {
-                brain_type: self.base.brain_type().to_owned(),
-                settings: Resolved::Brain(self.base).settings_json(),
-            }),
-            "status" => self.status(&request),
-            other => Err(WorkerError::UnknownOp(other.to_owned())),
-        }
-    }
-
-    /// The board after `moves` (Black first) and the side to move.
-    fn position(&self, request: &Request) -> Result<(Board, Stone), WorkerError> {
-        let moves = request.moves.as_ref().ok_or(WorkerError::MissingMoves)?;
-        let mut board = Board::new(self.size)?;
-        let mut stone = Stone::Black;
-        for &[row, col] in moves {
-            let mv = match (u8::try_from(row), u8::try_from(col)) {
-                (Ok(row), Ok(col)) => Move::new(row, col),
-                _ => return Err(WorkerError::InvalidMove { row, col }),
-            };
-            board = board.place_stone(mv, stone)?;
-            stone = stone.opponent().ok_or(WorkerError::NoSideToMove)?;
-        }
-        Ok((board, stone))
-    }
-
     fn think(&mut self, request: &Request) -> Result<Json, WorkerError> {
-        let (board, stone) = self.position(request)?;
+        let (board, stone) = position(self.size, request)?;
         if board.is_full() {
             return Err(WorkerError::BoardFull);
         }
@@ -283,39 +302,58 @@ impl Worker {
                 .then(|| path.map(|path| path.as_str().to_owned())),
         })
     }
+}
 
-    fn status(&self, request: &Request) -> Result<Json, WorkerError> {
-        let (board, to_move) = self.position(request)?;
-        let stone = match request.stone {
-            None => to_move,
-            Some(1) => Stone::Black,
-            Some(2) => Stone::White,
-            Some(other) => return Err(WorkerError::InvalidStone(other)),
+/// The board after `moves` (Black first) and the side to move.
+fn position(size: usize, request: &Request) -> Result<(Board, Stone), WorkerError> {
+    let moves = request.moves.as_ref().ok_or(WorkerError::MissingMoves)?;
+    let mut board = Board::new(size)?;
+    let mut stone = Stone::Black;
+    for &[row, col] in moves {
+        let mv = match (u8::try_from(row), u8::try_from(col)) {
+            (Ok(row), Ok(col)) => Move::new(row, col),
+            _ => return Err(WorkerError::InvalidMove { row, col }),
         };
-        let space = match (&request.space, self.base) {
-            (Some(space), BrainSpec::Threat(settings)) if space == "brain" => {
-                settings.threats.own_space()
-            }
-            _ => ThreatSpace::default(),
-        };
-        let limits = PnsLimits {
-            max_nodes: usize::try_from(request.nodes.unwrap_or(STATUS_NODES)).unwrap_or(usize::MAX),
-            max_time_s: request.time_s.unwrap_or(STATUS_TIME_S),
-            ..PnsLimits::default()
-        };
-        let clock = monotonic_clock();
-        let budget = SearchBudget::start(0.0, &clock);
-        let mut state = SearchState::from_board(&board, stone);
-        let (status, mv) = match pns_threat_status(&mut state, stone, &limits, &space, budget) {
-            PnsStatus::Proved(mv) => ("PROVED", Some([mv.row, mv.col])),
-            PnsStatus::Disproved => ("DISPROVED", None),
-            PnsStatus::Unknown => ("UNKNOWN", None),
-        };
-        json(&StatusReply {
-            status: status.to_owned(),
-            mv,
-        })
+        board = board.place_stone(mv, stone)?;
+        stone = stone.opponent().ok_or(WorkerError::NoSideToMove)?;
     }
+    Ok((board, stone))
+}
+
+/// A threat-space proof-number search for the side to move or
+/// `request.stone`; `space: "brain"` uses `brain`'s own space when it is a
+/// `threat` brain, the default space otherwise (and without a brain).
+fn status(size: usize, brain: Option<BrainSpec>, request: &Request) -> Result<Json, WorkerError> {
+    let (board, to_move) = position(size, request)?;
+    let stone = match request.stone {
+        None => to_move,
+        Some(1) => Stone::Black,
+        Some(2) => Stone::White,
+        Some(other) => return Err(WorkerError::InvalidStone(other)),
+    };
+    let space = match (&request.space, brain) {
+        (Some(space), Some(BrainSpec::Threat(settings))) if space == "brain" => {
+            settings.threats.own_space()
+        }
+        _ => ThreatSpace::default(),
+    };
+    let limits = PnsLimits {
+        max_nodes: usize::try_from(request.nodes.unwrap_or(STATUS_NODES)).unwrap_or(usize::MAX),
+        max_time_s: request.time_s.unwrap_or(STATUS_TIME_S),
+        ..PnsLimits::default()
+    };
+    let clock = monotonic_clock();
+    let budget = SearchBudget::start(0.0, &clock);
+    let mut state = SearchState::from_board(&board, stone);
+    let (status, mv) = match pns_threat_status(&mut state, stone, &limits, &space, budget) {
+        PnsStatus::Proved(mv) => ("PROVED", Some([mv.row, mv.col])),
+        PnsStatus::Disproved => ("DISPROVED", None),
+        PnsStatus::Unknown => ("UNKNOWN", None),
+    };
+    json(&StatusReply {
+        status: status.to_owned(),
+        mv,
+    })
 }
 
 /// `map` with keys sorted at every level (Python's `sort_keys=True`), so

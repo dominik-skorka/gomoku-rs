@@ -259,17 +259,18 @@ fn oracle_time(value: &str) -> Result<f64, String> {
 
 #[derive(Debug, clap::Args)]
 struct EngineArgs {
-    /// Brain type or alias.
+    /// Brain type or alias; without it the engine answers only status
+    /// requests (the review oracle).
     #[arg(long, value_name = "NAME")]
-    brain: String,
+    brain: Option<String>,
     /// Board size (N x N).
     #[arg(long, value_name = "N", default_value_t = 15)]
     size: usize,
     /// Path to gomoku.toml config file.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", requires = "brain")]
     config: Option<PathBuf>,
     /// Brain settings to change, as a JSON object.
-    #[arg(long, value_name = "JSON")]
+    #[arg(long, value_name = "JSON", requires = "brain")]
     overrides: Option<String>,
 }
 

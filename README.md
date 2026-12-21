@@ -168,8 +168,11 @@ candidate) play a few games as in `match`, and an *oracle*, a proof-number
 threat search with a much larger budget than the brains get, judges every
 engine move. It finds five kinds of blunder: a missed win, a missed block,
 a losing move (with a move that held), an unsound proof, and a claimed
-forced win the game did not bear out. The oracle runs from A's revision by
-default (`--oracle-rev REV`, or `worktree` for the running binary); with
+forced win the game did not bear out. The oracle is an engine without a
+brain that answers only these threat-search requests; it runs from A's
+revision by default (`--oracle-rev REV`, or `worktree` for the running
+binary), and an older revision whose `gomoku engine` still needs `--brain`
+is started with `--brain random`, which the threat search does not use; with
 `--second-oracle` (default) B's own threat search re-judges each blunder,
 and a blunder the two disagree on is DISPUTED. With `--escalate` (default)
 each blunder is asked again, unchanged and then with larger settings: one

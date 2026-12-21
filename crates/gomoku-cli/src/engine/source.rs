@@ -163,15 +163,29 @@ pub fn find_repo() -> Option<PathBuf> {
 /// or build, a revision without the `engine` subcommand, or a build lock
 /// that cannot be taken.
 pub fn resolve_program(spec: &EngineSpec, repo: Option<&Path>) -> Result<PathBuf, SourceError> {
-    let Some(rev) = &spec.rev else {
+    resolve_revision(spec.rev.as_deref(), &spec.label(), repo)
+}
+
+/// [`resolve_program`] for revision `rev` of an engine labelled `label`
+/// (also the review oracle, which has no [`EngineSpec`]).
+///
+/// # Errors
+///
+/// As [`resolve_program`].
+pub fn resolve_revision(
+    rev: Option<&str>,
+    label: &str,
+    repo: Option<&Path>,
+) -> Result<PathBuf, SourceError> {
+    let Some(rev) = rev else {
         return std::env::current_exe().map_err(|source| SourceError::CurrentExe {
-            label: spec.label(),
+            label: label.to_owned(),
             source,
         });
     };
     let Some(repo) = repo else {
         return Err(SourceError::NoRepository {
-            label: spec.label(),
+            label: label.to_owned(),
         });
     };
     let sha = git(
@@ -179,7 +193,7 @@ pub fn resolve_program(spec: &EngineSpec, repo: Option<&Path>) -> Result<PathBuf
         repo,
     )
     .map_err(|e| SourceError::UnknownRevision {
-        rev: rev.clone(),
+        rev: rev.to_owned(),
         source: Box::new(e),
     })?;
     build_revision(repo, &sha, &cache_root())

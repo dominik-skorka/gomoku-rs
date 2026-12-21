@@ -30,11 +30,16 @@ struct Worker {
 
 impl Worker {
     fn start(dir: &Path, args: &[&str]) -> Self {
+        let config = dir.join("gomoku.toml");
+        let config = config.to_str().expect("the scratch path is UTF-8");
+        Self::spawn(dir, &[args, &["--config", config]].concat())
+    }
+
+    /// `gomoku engine ARGS` run in `dir`, with no `--config` added.
+    fn spawn(dir: &Path, args: &[&str]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_gomoku"))
             .arg("engine")
             .args(args)
-            .arg("--config")
-            .arg(dir.join("gomoku.toml"))
             .current_dir(dir)
             .env_remove("GOMOKU_CONFIG")
             .stdin(Stdio::piped())
@@ -254,4 +259,67 @@ fn a_worker_plays_the_brain_s_own_moves() {
         );
         worker.finish();
     }
+}
+
+#[test]
+fn a_status_only_worker_answers_status_like_a_random_engine() {
+    // A broken config in the working directory: the status-only worker
+    // must not read it (#61).
+    let broken = scratch("status-only", "this is [not toml");
+    let mut oracle = Worker::spawn(&broken, &["--size", "15"]);
+    assert_eq!(oracle.read(), json!({"ready": true}));
+    let clean = scratch("status-random", "");
+    let mut random = Worker::start(&clean, &["--brain", "random"]);
+    random.read();
+    for moves in positions() {
+        let moves: Vec<[u8; 2]> = moves.iter().map(|mv| [mv.row, mv.col]).collect();
+        for extra in [
+            json!({}),
+            json!({"stone": 1}),
+            json!({"stone": 2}),
+            json!({"space": "brain"}),
+        ] {
+            let mut request =
+                json!({"op": "status", "moves": moves, "nodes": 2000, "time_s": 30.0});
+            for (key, value) in extra.as_object().expect("an object") {
+                request[key] = value.clone();
+            }
+            assert_eq!(oracle.ask(&request), random.ask(&request), "{request}");
+        }
+    }
+    for request in [
+        json!({"moves": [[7, 7]]}),
+        json!({"op": "move", "moves": []}),
+        json!({"op": "settings"}),
+    ] {
+        let reply = oracle.ask(&request);
+        assert_eq!(
+            reply["error"], "no brain: this engine answers only status requests",
+            "{request}"
+        );
+    }
+    let reply = oracle.ask(&json!({"op": "status", "moves": [], "stone": 3}));
+    assert!(reply["error"].is_string(), "{reply}");
+    oracle.finish();
+    random.finish();
+}
+
+#[test]
+fn a_status_only_worker_takes_no_config_or_overrides() {
+    let dir = scratch("status-only-usage", "");
+    for args in [&["--config", "gomoku.toml"][..], &["--overrides", "{}"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_gomoku"))
+            .arg("engine")
+            .args(args)
+            .current_dir(&dir)
+            .env_remove("GOMOKU_CONFIG")
+            .output()
+            .expect("the gomoku binary starts");
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
+    // An invalid size is reported on the protocol, as with a brain.
+    let mut worker = Worker::spawn(&dir, &["--size", "3"]);
+    assert!(worker.read()["error"].is_string());
+    assert!(worker.child.wait().unwrap().success());
 }
