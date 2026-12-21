@@ -247,11 +247,92 @@ pub fn find_three_threats(
 #[must_use]
 pub fn has_any_four_threat(board: &(impl BoardView + ?Sized), stone: Stone, split: bool) -> bool {
     scan_cells(board).into_iter().any(|mv| {
-        DIRECTIONS.iter().any(|&dir| {
-            let (run, cells) = five_cells_through(board, cell(mv), dir, stone, split);
-            run >= 5 || !cells.is_empty()
-        })
+        DIRECTIONS
+            .iter()
+            .any(|&dir| makes_four(board, cell(mv), dir, stone, split))
     })
+}
+
+/// Whether `stone` on the empty `at` would make a four (or five) along
+/// `dir`.
+fn makes_four(
+    board: &(impl BoardView + ?Sized),
+    at: Cell,
+    dir: (isize, isize),
+    stone: Stone,
+    split: bool,
+) -> bool {
+    let (run, cells) = five_cells_through(board, at, dir, stone, split);
+    run >= 5 || !cells.is_empty()
+}
+
+/// The fours of `stone` in one position, to answer for many moves of
+/// `stone` whether it has a four after them without scanning the board
+/// again.
+///
+/// [`after`](Self::after) equals [`has_any_four_threat`] on the position
+/// with one more `stone` on `mv`, because:
+///
+/// - a cell that makes a four is within distance 2 of a stone (its run is
+///   joined to a stone, or a split four has one just past the gap), so the
+///   radius-2 limit of the scan leaves none out;
+/// - what a cell makes along a line depends on that line alone, and one
+///   more `stone` there can only lengthen a run or fill a gap. So a cell
+///   that makes a four still does after `mv`, unless it is `mv` itself;
+/// - a cell that makes a four only after `mv` does so on a line through
+///   `mv`, at most four cells away: with `mv` farther off, the stones
+///   between them would already have made five.
+#[derive(Debug)]
+pub(crate) struct FoursBefore {
+    stone: Stone,
+    split: bool,
+    /// The first two cells where `stone` makes a four: with two, one is
+    /// always left after a move.
+    cells: [Option<Move>; 2],
+}
+
+impl FoursBefore {
+    /// Scans `board` once for the fours of `stone`.
+    pub(crate) fn new(board: &(impl BoardView + ?Sized), stone: Stone, split: bool) -> Self {
+        let mut fours = scan_cells(board).into_iter().filter(|&mv| {
+            DIRECTIONS
+                .iter()
+                .any(|&dir| makes_four(board, cell(mv), dir, stone, split))
+        });
+        Self {
+            stone,
+            split,
+            cells: [fours.next(), fours.next()],
+        }
+    }
+
+    /// Whether `stone` has a move that makes a four once it also holds
+    /// `mv`. `board` is the scanned position with `stone` on `mv`.
+    pub(crate) fn after(&self, board: &(impl BoardView + ?Sized), mv: Move) -> bool {
+        self.cells.iter().flatten().any(|&four| four != mv)
+            || DIRECTIONS
+                .iter()
+                .any(|&dir| self.four_on_line(board, mv, dir))
+    }
+
+    /// Whether an empty cell within four of `mv` along `dir` makes a four
+    /// on that line.
+    fn four_on_line(
+        &self,
+        board: &(impl BoardView + ?Sized),
+        mv: Move,
+        (dr, dc): (isize, isize),
+    ) -> bool {
+        (-4..=4).any(|off: isize| {
+            let at = usize::from(mv.row)
+                .checked_add_signed(off * dr)
+                .zip(usize::from(mv.col).checked_add_signed(off * dc));
+            at.is_some_and(|(row, col)| {
+                board.get(row, col) == Some(Stone::Empty)
+                    && makes_four(board, (row, col), (dr, dc), self.stone, self.split)
+            })
+        })
+    }
 }
 
 /// Whether `stone` on the empty `mv` could not be blocked (JIT
@@ -367,9 +448,11 @@ pub fn probe_immediate(board: &(impl BoardView + ?Sized), stone: Stone) -> Optio
 
 #[cfg(test)]
 mod tests {
-    use gomoku_core::Board;
+    use gomoku_core::{Board, SearchBoard};
 
     use super::*;
+    use crate::rng::SplitMix64;
+    use crate::search_state::SearchState;
 
     fn board(stones: &[(u8, u8, Stone)]) -> Board {
         stones
@@ -381,6 +464,60 @@ mod tests {
 
     fn row(cols: &[u8], stone: Stone) -> Vec<(u8, u8, Stone)> {
         cols.iter().map(|&c| (7, c, stone)).collect()
+    }
+
+    /// `FoursBefore::after` against the full scan, for every empty cell of
+    /// random positions: sizes 5-25, sparse to nearly full, either colour
+    /// dominating.
+    #[test]
+    fn fours_after_a_move_equal_the_full_scan() {
+        let mut rng = SplitMix64::new(58);
+        // Answers seen, by (some four before the move, a four after it).
+        let mut seen = [[0_u32; 2]; 2];
+        for round in 0..500 {
+            let size = 5 + rng.below(21);
+            let density = 5 + rng.below(90);
+            let black_share = 20 + rng.below(61);
+            let mut b = Board::new(size).expect("valid size");
+            for i in 0..size * size {
+                if rng.below(100) < density {
+                    let stone = if rng.below(100) < black_share {
+                        Stone::Black
+                    } else {
+                        Stone::White
+                    };
+                    b = b
+                        .place_stone(to_move((i / size, i % size)), stone)
+                        .expect("empty cell");
+                }
+            }
+            let mut state = SearchState::from_board(&b, Stone::Black);
+            for (stone, split) in [
+                (Stone::Black, true),
+                (Stone::Black, false),
+                (Stone::White, true),
+                (Stone::White, false),
+            ] {
+                let fours = FoursBefore::new(&state, stone, split);
+                let before = has_any_four_threat(&state, stone, split);
+                for i in 0..size * size {
+                    let mv = to_move((i / size, i % size));
+                    if state.make(mv, stone).is_err() {
+                        continue;
+                    }
+                    let full = has_any_four_threat(&state, stone, split);
+                    assert_eq!(
+                        fours.after(&state, mv),
+                        full,
+                        "round {round}, {stone:?} at {mv:?}, split {split}: {:?}",
+                        state.cells()
+                    );
+                    seen[usize::from(before)][usize::from(full)] += 1;
+                    state.unmake();
+                }
+            }
+        }
+        assert!(seen.iter().flatten().all(|&n| n > 100), "{seen:?}");
     }
 
     #[test]

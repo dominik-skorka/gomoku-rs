@@ -21,9 +21,7 @@ use crate::alphabeta_ordering::check_win;
 use crate::candidates;
 use crate::search_budget::{SearchBudget, SearchTimeout};
 use crate::search_state::SearchState;
-use crate::threat_detect::{
-    find_four_threats, find_three_threats, find_winning_move, has_any_four_threat,
-};
+use crate::threat_detect::{FoursBefore, find_four_threats, find_three_threats, find_winning_move};
 use crate::threat_space::ThreatSpace;
 
 /// What a search learnt about one position (Python's `_CacheEntry`).
@@ -443,14 +441,14 @@ impl<'b> ThreatSearch<'b> {
             return Ok(cells.into_iter().collect());
         }
         with_move(state, attack, stone, |state| {
+            let fours = FoursBefore::new(state, opp, space.split_counter_fours);
             for candidate in candidates::radius(state, 2) {
                 self.budget.checkpoint()?;
                 if cells.contains(&candidate) {
                     continue;
                 }
-                let counters = with_move(state, candidate, opp, |state| {
-                    has_any_four_threat(state, opp, space.split_counter_fours)
-                });
+                let counters =
+                    with_move(state, candidate, opp, |state| fours.after(state, candidate));
                 if counters {
                     cells.insert(candidate);
                 }
