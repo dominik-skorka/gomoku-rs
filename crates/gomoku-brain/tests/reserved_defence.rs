@@ -121,3 +121,23 @@ fn an_opponent_without_a_vcf_leaves_the_move_to_the_fallback() {
     assert_eq!(checked.path, Some(DecisionPath::ThreatReservedFallback));
     assert_eq!(checked, decide(&board, Stone::Black, 0, &steps));
 }
+
+/// B1 comes first and stops the opponent's VCF, but the opponent can force
+/// it back. C1 is durable, so it is the one played. The stones are those of
+/// `walk seed13 s9 #0 n30` in `defence.json` (`row * 9 + col`).
+#[test]
+fn a_durable_breaker_is_preferred_to_the_first_one() {
+    let black: [u8; 15] = [40, 26, 52, 19, 25, 4, 66, 60, 3, 11, 61, 0, 77, 9, 79];
+    let white: [u8; 15] = [33, 29, 15, 47, 8, 43, 35, 49, 37, 73, 55, 24, 14, 76, 80];
+    let mut board = Board::new(9).expect("a valid size");
+    for (cells, stone) in [(&black, Stone::Black), (&white, Stone::White)] {
+        for &cell in cells {
+            board = board
+                .place_stone(Move::new(cell / 9, cell % 9), stone)
+                .expect("a free cell");
+        }
+    }
+    let choice = decide(&board, Stone::Black, 20, &[(20, INTERRUPTED)]);
+    assert_eq!(name(choice.mv), "C1");
+    assert_eq!(choice.path, Some(DecisionPath::VcfAwareSearch));
+}
