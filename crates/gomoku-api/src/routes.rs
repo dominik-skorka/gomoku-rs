@@ -4,8 +4,8 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::State;
 use axum::extract::rejection::BytesRejection;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
@@ -18,6 +18,10 @@ use tokio::sync::Semaphore;
 use crate::error::ApiError;
 use crate::request::MoveRequest;
 use crate::{brains, request_id};
+
+/// Largest request body in bytes. A full 25x25 board, indented and with
+/// Python's list of occupied cells, takes less than a third of it.
+const MAX_BODY: usize = 256 * 1024;
 
 /// What every request shares.
 #[derive(Debug, Clone)]
@@ -64,6 +68,7 @@ pub fn router(settings: Settings, parallel_searches: NonZeroUsize) -> Router {
         .method_not_allowed_fallback(async || {
             detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
         })
+        .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn(request_id::echo))
         .with_state(AppState {
             settings: Arc::new(settings),

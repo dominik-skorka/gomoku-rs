@@ -48,9 +48,10 @@ pub enum ApiError {
     /// The request's `brain_overrides` are invalid.
     #[error("{0}")]
     InvalidOverrides(String),
-    /// An override of a setting only the server may choose (dotted path).
-    #[error("server-only settings cannot be overridden: {0}")]
-    ServerOnly(&'static str),
+    /// Overrides that change settings only the server may choose (dotted
+    /// paths).
+    #[error("server-only settings cannot be overridden: {}", .0.join(", "))]
+    ServerOnly(Vec<String>),
     /// The search failed; the cause is in the server's log.
     #[error("Internal Server Error")]
     Internal,
@@ -78,9 +79,9 @@ impl ApiError {
             }
             Self::BrainResolution(_) => coded("brain_resolution_failed"),
             Self::InvalidOverrides(_) => coded("invalid_brain_overrides"),
-            Self::ServerOnly(field) => {
+            Self::ServerOnly(settings) => {
                 let mut detail = coded("invalid_brain_overrides");
-                detail["server_only"] = json!([field]);
+                detail["server_only"] = json!(settings);
                 detail
             }
         }

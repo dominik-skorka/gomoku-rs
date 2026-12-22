@@ -169,9 +169,9 @@ fn invalid_body(kind: &'static str, path: &[Value], msg: &str) -> ApiError {
 fn is_json(content_type: &str) -> bool {
     let essence = content_type.split(';').next().unwrap_or_default();
     let essence = essence.trim().to_ascii_lowercase();
-    essence
-        .strip_prefix("application/")
-        .is_some_and(|subtype| subtype == "json" || subtype.ends_with("+json"))
+    essence.strip_prefix("application/").is_some_and(|subtype| {
+        subtype == "json" || (subtype.ends_with("+json") && !subtype.contains('/'))
+    })
 }
 
 /// Byte offset of a JSON error. `serde_json` counts the bytes of the line
@@ -239,18 +239,20 @@ fn board_size(value: &Value) -> Result<usize, (&'static str, &'static str)> {
     }
 }
 
-/// Every stone of the grid; `None` when a row or a cell is invalid.
+/// Every stone of the grid; `None` when a row or a cell is invalid. Reads no
+/// further than the largest board: [`check_shape`] refuses a larger grid, and
+/// a problem per cell of it would take a thousand times the body's memory.
 fn read_stones(rows: &[Value], issues: &mut Issues) -> Option<Vec<(usize, usize, Stone)>> {
     let mut stones = Vec::new();
     let mut valid = true;
-    for (row, cells) in rows.iter().enumerate() {
+    for (row, cells) in rows.iter().enumerate().take(MAX_BOARD_SIZE) {
         let path = |tail: &[Value]| [&["board".into(), "grid".into(), json!(row)], tail].concat();
         let Value::Array(cells) = cells else {
             issues.add("list_type", &path(&[]), "expected a list of cells");
             valid = false;
             continue;
         };
-        for (col, cell) in cells.iter().enumerate() {
+        for (col, cell) in cells.iter().enumerate().take(MAX_BOARD_SIZE) {
             match lax_stone(cell) {
                 Some(Stone::Empty) => {}
                 Some(stone) => stones.push((row, col, stone)),
@@ -395,6 +397,34 @@ mod tests {
             uneven[3] = vec![0; cols];
             let row = |r: usize| ("grid_shape", [whole.clone(), vec![json!(r)]].concat());
             assert_eq!(issues(&with_grid(&json!(uneven))), [row(1), row(3)]);
+        }
+    }
+
+    #[test]
+    fn a_huge_grid_gives_a_bounded_reply() {
+        let row = vec![""; 1000];
+        assert_eq!(issues(&with_grid(&json!([row]))).len(), MAX_BOARD_SIZE);
+        let grid = vec![json!(null); 1000];
+        assert_eq!(issues(&with_grid(&json!(grid))).len(), MAX_BOARD_SIZE);
+    }
+
+    #[test]
+    fn content_types() {
+        for json in [
+            "application/json",
+            "Application/JSON; a=b",
+            "application/x.y+json",
+        ] {
+            assert!(is_json(json), "{json}");
+        }
+        for other in [
+            "text/json",
+            "application/a/b+json",
+            "application/jsonp",
+            "json",
+            "",
+        ] {
+            assert!(!is_json(other), "{other}");
         }
     }
 

@@ -115,7 +115,7 @@ async fn unknown_paths_and_methods() {
 
 #[tokio::test]
 async fn a_huge_body_is_refused() {
-    let response = send(&app(1), post_move(" ".repeat(3 << 20))).await;
+    let response = send(&app(1), post_move(" ".repeat((256 << 10) + 1))).await;
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     let detail = json!({"detail": "request body too large"});
     assert_eq!(json_of(response).await, detail);

@@ -459,6 +459,49 @@ flowchart LR
   oracle is used when B's binary differs from the oracle's or B has
   `config=`. Openings are always quiet, as in Python.
 
+## REST API (`gomoku-api`)
+
+The server keeps no state between requests: each one carries the whole
+board ([ADR 0008](adr/0008-rest-api.md)).
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant R as routes
+    participant Q as request
+    participant B as brains
+    participant T as Blocking thread
+    C->>R: POST /v1/move
+    R->>Q: MoveRequest::parse(content type, body)
+    Q-->>R: board, side, brain name, overrides
+    R->>B: select(name, overrides, [brains], max_time_limit_s)
+    B-->>R: BrainSpec with the time cap
+    R->>R: wait for a search permit
+    R->>T: spec.build().get_move(board, side)
+    T-->>R: Move, permit released
+    R-->>C: {move, brain, diagnostics: null}
+```
+
+- `request.rs` validates the JSON by hand, so that one reply lists every
+  problem with pydantic's error type and location, in Python's order.
+- `brains.rs` hides `alphabeta_basic` and `mcts`, writes the overrides over
+  the alias's table (a nested table is replaced whole) and lets
+  `resolve_spec` validate the result. `defence_policy`, `top_candidates` and
+  `opening_book` belong to the server: a request that changes one is
+  refused, and a replaced `fallback` keeps the server's values. Then it caps the search time with
+  `[api] max_time_limit_s`.
+- `routes.rs` holds a semaphore with one permit per CPU core. A search runs
+  through `spawn_blocking`, so other requests are answered meanwhile. The
+  search owns its permit: a client that disconnects does not stop the
+  search, and its core stays counted until the search ends. A panic in a
+  search is a 500 for that request only.
+- `error.rs` turns an `ApiError` into the status and `{"detail": ...}`.
+- `request_id.rs` puts `X-Request-ID` on every reply.
+- `main.rs` loads `gomoku.toml` once at the start. After Ctrl-C or SIGTERM
+  it accepts no new connections and lets running requests finish; a second
+  signal stops it at once. A client that never finishes sending its request
+  also holds the server until the second signal.
+
 ## CI workflows
 
 `.github/workflows/` holds three workflows (#48; see the README's CI
@@ -492,43 +535,4 @@ accepted differences.
 - [ADR 0005](adr/0005-strategy-traits.md): `Evaluator` and `MoveGenerator` as traits (supersedes the strategy part of ADR 0003).
 - [ADR 0006](adr/0006-search-board.md): `BoardView` / `SearchBoard` traits, `SearchState`, Zobrist keys and the transposition table.
 - [ADR 0007](adr/0007-incremental-threats.md): the pattern map that keeps the threats of the proof-number search up to date.
-
-## REST API (`gomoku-api`)
-
-The server keeps no state between requests: each one carries the whole
-board ([ADR 0008](adr/0008-rest-api.md)).
-
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant R as routes
-    participant Q as request
-    participant B as brains
-    participant T as Blocking thread
-    C->>R: POST /v1/move
-    R->>Q: MoveRequest::parse(content type, body)
-    Q-->>R: board, side, brain name, overrides
-    R->>B: select(name, overrides, [brains], max_time_limit_s)
-    B-->>R: BrainSpec with the time cap
-    R->>R: wait for a search permit
-    R->>T: spec.build().get_move(board, side)
-    T-->>R: Move, permit released
-    R-->>C: {move, brain, diagnostics: null}
-```
-
-- `request.rs` validates the JSON by hand, so that one reply lists every
-  problem with pydantic's error type and location, in Python's order.
-- `brains.rs` hides `alphabeta_basic` and `mcts`, writes the overrides over
-  the alias's table (a nested table is replaced whole) and lets
-  `resolve_spec` validate the result. Then it caps the search time with
-  `[api] max_time_limit_s`.
-- `routes.rs` holds a semaphore with one permit per CPU core. A search runs
-  through `spawn_blocking`, so other requests are answered meanwhile. The
-  search owns its permit: a client that disconnects does not stop the
-  search, and its core stays counted until the search ends. A panic in a
-  search is a 500 for that request only.
-- `error.rs` turns an `ApiError` into the status and `{"detail": ...}`.
-- `request_id.rs` puts `X-Request-ID` on every reply.
-- `main.rs` loads `gomoku.toml` once at the start. After Ctrl-C or SIGTERM
-  it accepts no new connections and lets running requests finish; a second
-  signal stops it at once.
+- [ADR 0008](adr/0008-rest-api.md): the REST API server and how it runs searches.

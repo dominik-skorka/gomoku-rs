@@ -52,6 +52,8 @@ A in all three.
   `gomoku_brain::resolve_spec`, the code that validates `gomoku.toml`, so
   the ranges exist once. JSON `null` has no TOML form; it is accepted only
   for the `threat` brain's `fallback`, where it removes the table.
+- Settings Python marks as server-only (`defence_policy`, `top_candidates`,
+  `opening_book`) cannot be changed by a request, as in Python.
 - `[api] max_time_limit_s` caps the search time, as in Python.
 
 ## Consequences
@@ -70,7 +72,7 @@ A in all three.
 
 ## Validation
 
-- `crates/gomoku-api/tests/parity_move.rs`: 348 requests against Python's
+- `crates/gomoku-api/tests/parity_move.rs`: 372 requests against Python's
   replies (`api_move.json`).
 - `tests/server.rs`: `/healthz` during a search on a single server thread,
   two searches behind one permit, an abandoned request, request ids, body

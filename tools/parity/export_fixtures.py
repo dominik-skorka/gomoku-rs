@@ -3432,6 +3432,24 @@ split_threes = true
 depth = 1
 vcf_depth = 0
 
+[brains.tuned]
+type = "alphabeta"
+depth = 1
+defence_policy = "constrained"
+top_candidates = 5
+
+[brains.guarded]
+type = "threat"
+depth = 1
+pns_nodes = 1000
+vct_depth = 2
+defence_policy = "adaptive"
+
+[brains.guarded.fallback]
+depth = 1
+defence_policy = "fixed"
+top_candidates = 7
+
 [brains.broken]
 type = "negamax"
 depth = 99
@@ -3589,6 +3607,37 @@ def api_move_requests(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         ("nested", {"threats": {"own": {"threes": "maybe"}}}),
         ("nested", {"pns_time_s": 0.05}),
         ("nested", {"opening_book": "book.json"}),
+        # Settings only the server may choose: changed, repeated, invalid, several at once.
+        ("quick", {"defence_policy": "adaptive"}),
+        ("quick", {"defence_policy": "baseline"}),
+        ("quick", {"defence_policy": "nope"}),
+        ("quick", {"top_candidates": 5}),
+        ("quick", {"top_candidates": "10"}),
+        ("quick", {"top_candidates": 51}),
+        ("quick", {"opening_book": "b", "top_candidates": 5, "defence_policy": "fixed", "depth": 1}),
+        ("tuned", {"depth": 2}),
+        ("tuned", {"defence_policy": "constrained", "top_candidates": 5, "opening_book": ""}),
+        ("tuned", {"defence_policy": "baseline"}),
+        ("tuned", {"top_candidates": 10}),
+        ("nested", {"defence_policy": "adaptive"}),
+        ("nested", {"top_candidates": 5}),
+        ("nested", {"fallback": {"defence_policy": "fixed", "depth": 1}}),
+        ("nested", {"fallback": {"top_candidates": 3}}),
+        ("nested", {"fallback": {"top_candidates": 3, "depth": 99}}),
+        ("guarded", {"fallback": {"depth": 2}}),
+        ("guarded", {"fallback": None}),
+        ("guarded", {"fallback": {"defence_policy": "fixed", "top_candidates": 7}}),
+        ("guarded", {"fallback": {"defence_policy": "baseline"}}),
+        (
+            "guarded",
+            {
+                "fallback": {"opening_book": "b", "top_candidates": 10, "defence_policy": "baseline"},
+                "defence_policy": "baseline",
+            },
+        ),
+        ("threat", {**API_SMALL_THREAT, "defence_policy": "constrained"}),
+        ("threat", {**API_SMALL_THREAT, "fallback": {"top_candidates": 9}}),
+        ("negamax", {"defence_policy": "baseline"}),
     ):
         add(f"{brain} overrides {json.dumps(overrides)}", brain=brain, brain_overrides=overrides)
 

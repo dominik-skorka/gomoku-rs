@@ -1,7 +1,6 @@
 //! Which brain a request plays with, and its settings.
 
-use gomoku_brain::{AVAILABLE_TYPES, NOT_PORTED};
-use gomoku_brain::{BrainError, BrainSpec, resolve_spec};
+use gomoku_brain::{AVAILABLE_TYPES, AlphaBetaSettings, BrainSpec, resolve_spec};
 use serde_json::{Map, Value};
 use toml::Table;
 
@@ -11,9 +10,6 @@ use crate::error::ApiError;
 /// and one that the Rust port does not have yet. Aliases of them are hidden
 /// too.
 const HIDDEN_TYPES: [&str; 2] = ["alphabeta_basic", "mcts"];
-
-/// Settings that name files of the server, with their dotted paths.
-const SERVER_ONLY: [&str; 2] = ["fallback.opening_book", "opening_book"];
 
 /// The brain called `name` with the request's `overrides`, its search time
 /// limited to `max_time_limit_s` seconds (0: no limit). `brains` is the
@@ -61,11 +57,99 @@ fn available(brains: &Table) -> Vec<String> {
     names
 }
 
-/// The brain with `overrides` written over its alias. As in Python, a nested
-/// table (`threats`, `fallback`) is replaced whole.
+/// The brain with `overrides` written over its alias, except for the
+/// settings only the server may choose: changing one is an error, and one
+/// that is left out keeps the value of `server` (the brain without
+/// overrides), also where its nested table is replaced.
 fn apply_overrides(
     name: &str,
-    spec: &BrainSpec,
+    server: &BrainSpec,
+    overrides: &Map<String, Value>,
+    brains: &Table,
+) -> Result<BrainSpec, ApiError> {
+    // The registry refuses every opening book, so its change is noted first.
+    let mut overrides = overrides.clone();
+    let changes_book = match server {
+        BrainSpec::AlphaBeta(_) => take_book_change(&mut overrides),
+        BrainSpec::Threat(_) => overrides
+            .get_mut("fallback")
+            .and_then(Value::as_object_mut)
+            .is_some_and(take_book_change),
+        _ => false,
+    };
+    let mut spec = merge(name, server, &overrides, brains)?;
+
+    let mut changed = Vec::new();
+    match (&mut spec, server) {
+        (BrainSpec::AlphaBeta(requested), BrainSpec::AlphaBeta(server)) => {
+            changed = pin_server_only(requested, server, &overrides, changes_book);
+        }
+        (BrainSpec::Threat(requested), BrainSpec::Threat(server)) => {
+            if requested.defence_policy != server.defence_policy {
+                requested.defence_policy = server.defence_policy;
+                changed.push("defence_policy".to_owned());
+            }
+            let sent = overrides.get("fallback").and_then(Value::as_object);
+            if let (Some(fallback), Some(sent)) = (&mut requested.fallback, sent) {
+                let server = server.fallback.unwrap_or_default();
+                let nested = pin_server_only(fallback, &server, sent, changes_book);
+                changed.extend(nested.into_iter().map(|key| format!("fallback.{key}")));
+            }
+        }
+        _ => {}
+    }
+    if changed.is_empty() {
+        Ok(spec)
+    } else {
+        Err(ApiError::ServerOnly(changed))
+    }
+}
+
+/// Removes a valid `opening_book` from `overrides`; `true` if it names a
+/// file. The server never has a book (not ported), so that is a change.
+fn take_book_change(overrides: &mut Map<String, Value>) -> bool {
+    let changes = match overrides.get("opening_book") {
+        Some(Value::String(path)) => !path.is_empty(),
+        _ => return false,
+    };
+    overrides.remove("opening_book");
+    changes
+}
+
+/// Gives `requested` the values of `server` for the settings only the server
+/// may choose. Returns those that `sent` changed, in Python's field order.
+fn pin_server_only(
+    requested: &mut AlphaBetaSettings,
+    server: &AlphaBetaSettings,
+    sent: &Map<String, Value>,
+    changes_book: bool,
+) -> Vec<String> {
+    let changes = [
+        (
+            "defence_policy",
+            requested.defence_policy != server.defence_policy,
+        ),
+        (
+            "top_candidates",
+            requested.top_candidates != server.top_candidates,
+        ),
+    ];
+    requested.defence_policy = server.defence_policy;
+    requested.top_candidates = server.top_candidates;
+    changes
+        .into_iter()
+        .filter(|(key, differs)| *differs && sent.contains_key(*key))
+        .map(|(key, _)| key)
+        .chain(changes_book.then_some("opening_book"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The alias's table with `overrides` written over it, validated. As in
+/// Python, a nested table (`threats`, `fallback`) is replaced whole.
+fn merge(
+    name: &str,
+    server: &BrainSpec,
     overrides: &Map<String, Value>,
     brains: &Table,
 ) -> Result<BrainSpec, ApiError> {
@@ -74,7 +158,7 @@ fn apply_overrides(
         .and_then(toml::Value::as_table)
         .cloned()
         .unwrap_or_default();
-    table.insert("type".to_owned(), spec.brain_type().into());
+    table.insert("type".to_owned(), server.brain_type().into());
     for (key, value) in overrides {
         match (key.as_str(), value) {
             // Otherwise it would switch the brain.
@@ -82,7 +166,7 @@ fn apply_overrides(
                 return Err(ApiError::InvalidOverrides("type: unknown setting".into()));
             }
             // Python's only setting that takes null: no fallback of its own.
-            ("fallback", Value::Null) if matches!(spec, BrainSpec::Threat(_)) => {
+            ("fallback", Value::Null) if matches!(server, BrainSpec::Threat(_)) => {
                 table.remove(key);
             }
             _ => {
@@ -94,20 +178,7 @@ fn apply_overrides(
         }
     }
     let changed = Table::from_iter([(name.to_owned(), toml::Value::Table(table))]);
-    resolve_spec(name, &changed).map_err(|error| override_error(name, &error))
-}
-
-/// The reply for overrides the registry refused. It refuses a server-only
-/// setting (not ported) after every other check, as Python does.
-fn override_error(name: &str, error: &BrainError) -> ApiError {
-    if let BrainError::InvalidSetting { field, reason } = error
-        && reason == NOT_PORTED
-        && let Some(setting) = field.strip_prefix(&format!("brains.{name}."))
-        && let Some(setting) = SERVER_ONLY.into_iter().find(|&known| known == setting)
-    {
-        return ApiError::ServerOnly(setting);
-    }
-    ApiError::InvalidOverrides(error.to_string())
+    resolve_spec(name, &changed).map_err(|error| ApiError::InvalidOverrides(error.to_string()))
 }
 
 /// The same value in TOML, which has no null: `None` if there is one inside.
@@ -161,7 +232,7 @@ fn cap_time(mut spec: BrainSpec, cap: f64) -> BrainSpec {
 
 #[cfg(test)]
 mod tests {
-    use gomoku_brain::{AlphaBetaSettings, ThreatSettings};
+    use gomoku_brain::{DefencePolicy, ThreatSettings};
     use serde_json::json;
 
     use super::*;
@@ -263,6 +334,20 @@ mod tests {
             let spec = selected(name, &json!({}), "", 5.0).unwrap();
             assert_eq!(spec, resolve_spec(name, &Table::new()).unwrap());
         }
+    }
+
+    #[test]
+    fn a_replaced_fallback_keeps_the_server_s_own_settings() {
+        let toml = "[guarded]\ntype = \"threat\"\n[guarded.fallback]\ndepth = 5\n\
+                    defence_policy = \"adaptive\"\ntop_candidates = 7\n";
+        let overrides = json!({"fallback": {"depth": 2}});
+        let Ok(BrainSpec::Threat(settings)) = selected("guarded", &overrides, toml, 0.0) else {
+            panic!("the overrides are valid");
+        };
+        let fallback = settings.fallback.unwrap();
+        assert_eq!(fallback.depth, 2);
+        assert_eq!(fallback.defence_policy, DefencePolicy::Adaptive);
+        assert_eq!(fallback.top_candidates, 7);
     }
 
     #[test]
