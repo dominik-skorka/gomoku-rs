@@ -35,7 +35,9 @@
 //!   defence loop that probes candidate replies for the opponent's forced
 //!   win, and the choice among the breakers of the opponent's VCF,
 //! - [`RandomBrain`]: a seeded random candidate,
-//! - [`resolve_brain`]: brains by name or `[brains.<alias>]` table.
+//! - [`resolve_brain`]: brains by name or `[brains.<alias>]` table,
+//! - [`BrainSpec::settings_json`], [`settings_schema`]: a brain's settings as
+//!   JSON and their JSON Schema, for recordings and the REST API.
 //!
 //! With the same settings, minimax and negamax choose the same moves as
 //! Python, and `alphabeta_basic` the same moves as negamax (see
@@ -65,6 +67,8 @@ pub mod rng;
 mod search;
 pub mod search_budget;
 mod search_state;
+mod settings;
+mod settings_table;
 mod strategies;
 mod threat;
 pub mod threat_detect;
@@ -86,6 +90,7 @@ pub use registry::{
 };
 pub use search::{SearchOutcome, SearchSettings};
 pub use search_state::SearchState;
+pub use settings::{server_only_settings, setting_names, settings_schema};
 pub use strategies::{
     Evaluator, EvaluatorName, MoveGenerator, MoveGeneratorName, PatternEvaluator, RadiusGenerator,
 };

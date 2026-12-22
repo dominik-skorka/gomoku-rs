@@ -55,6 +55,13 @@ A in all three.
 - Settings Python marks as server-only (`defence_policy`, `top_candidates`,
   `opening_book`) cannot be changed by a request, as in Python.
 - `[api] max_time_limit_s` caps the search time, as in Python.
+- The JSON Schemas of `GET /v1/brains` come from the lists of settings in
+  `gomoku-brain` that `resolve_spec` reads too (option A of #77, accepted
+  2026-12-22), so a limit cannot differ between the form and the parser.
+  Schemas written by hand would repeat every limit. Python's schema file
+  embedded in the binary would need an export for each change in Rust. A
+  derive crate would be a new dependency with another output than
+  pydantic's.
 
 ## Consequences
 
@@ -76,6 +83,9 @@ A in all three.
 
 - `crates/gomoku-api/tests/parity_move.rs`: 372 requests against Python's
   replies (`api_move.json`).
+- `crates/gomoku-api/tests/parity_brains.rs`: 60 replies about brains and
+  settings (`api_brains.json`); `crates/gomoku-brain/tests/settings_schema.rs`:
+  schemas against the parser.
 - `tests/server.rs`: `/healthz` during a search on a single server thread,
   two searches behind one permit, an abandoned request, request ids, body
   limit.

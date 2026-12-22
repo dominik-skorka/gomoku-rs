@@ -8,22 +8,20 @@
 //! known, so that their aliases give a clear error and never stop the
 //! file from loading.
 
-use gomoku_core::settings::{lax_bool, lax_f64, lax_usize};
-use toml::{Table, Value};
+use serde_json::{Map, Value as Json};
+use toml::Table;
 
-use crate::alphabeta::{AlphaBetaBrain, AlphaBetaSettings, DefencePolicy};
+use crate::alphabeta::{AlphaBetaBrain, AlphaBetaSettings};
 use crate::alphabeta_basic::AlphaBetaBasicBrain;
 use crate::decision_path::Decide;
 use crate::error::BrainError;
 use crate::minimax::MinimaxBrain;
 use crate::negamax::NegamaxBrain;
 use crate::random::RandomBrain;
-use crate::search::{DEPTH_RANGE, SearchSettings};
-use crate::strategies::{EvaluatorName, MoveGeneratorName};
-use crate::threat::{
-    ThreatAttack, ThreatBrain, ThreatDefence, ThreatForks, ThreatSearchKind, ThreatSettings,
-    ThreatSpaces,
-};
+use crate::search::SearchSettings;
+use crate::settings::NoSettings;
+use crate::settings_table::{read, to_json};
+use crate::threat::{ThreatBrain, ThreatSettings};
 
 /// Brain types this crate provides.
 pub const AVAILABLE_TYPES: [&str; 6] = [
@@ -69,6 +67,30 @@ impl BrainSpec {
             Self::Negamax(_) => "negamax",
             Self::Random => "random",
             Self::Threat(_) => "threat",
+        }
+    }
+
+    /// Every setting in Python's field order, as Python's `model_dump()`
+    /// writes it: nested tables included, `null` for a `threat` brain
+    /// without a `fallback` table, `{}` for `random`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use gomoku_brain::{BrainSpec, SearchSettings};
+    ///
+    /// let settings = BrainSpec::Minimax(SearchSettings::default()).settings_json();
+    /// assert_eq!(settings["depth"], 3);
+    /// ```
+    #[must_use]
+    pub fn settings_json(&self) -> Map<String, Json> {
+        match self {
+            Self::AlphaBeta(settings) => to_json(settings),
+            Self::AlphaBetaBasic(settings) | Self::Minimax(settings) | Self::Negamax(settings) => {
+                to_json(settings)
+            }
+            Self::Random => to_json(&NoSettings),
+            Self::Threat(settings) => to_json(settings),
         }
     }
 
@@ -127,7 +149,7 @@ pub fn resolve_brain(
 ///   a feature not ported yet (reason [`NOT_PORTED`]).
 ///
 pub fn resolve_spec(name: &str, brains: &Table) -> Result<BrainSpec, BrainError> {
-    let (brain_type, params): (&str, Vec<(&String, &Value)>) = match brains.get(name) {
+    let (brain_type, settings): (&str, Table) = match brains.get(name) {
         Some(raw) => {
             let table = raw
                 .as_table()
@@ -138,10 +160,11 @@ pub fn resolve_spec(name: &str, brains: &Table) -> Result<BrainSpec, BrainError>
             let Some(brain_type) = brain_type.as_str() else {
                 return Err(unknown_type(name, &brain_type.to_string()));
             };
-            let params = table.iter().filter(|(k, _)| k.as_str() != "type").collect();
-            (brain_type, params)
+            let mut settings = table.clone();
+            settings.remove("type");
+            (brain_type, settings)
         }
-        None if is_type(name) => (name, Vec::new()),
+        None if is_type(name) => (name, Table::new()),
         None => {
             let mut names: Vec<&str> = all_types().collect();
             names.extend(brains.keys().map(String::as_str));
@@ -155,14 +178,12 @@ pub fn resolve_spec(name: &str, brains: &Table) -> Result<BrainSpec, BrainError>
     };
     let prefix = format!("brains.{name}");
     match brain_type {
-        "alphabeta" => Ok(BrainSpec::AlphaBeta(alphabeta_settings(&prefix, &params)?)),
-        "alphabeta_basic" => Ok(BrainSpec::AlphaBetaBasic(search_settings(
-            &prefix, &params,
-        )?)),
-        "minimax" => Ok(BrainSpec::Minimax(search_settings(&prefix, &params)?)),
-        "negamax" => Ok(BrainSpec::Negamax(search_settings(&prefix, &params)?)),
-        "random" => no_settings(&prefix, &params).map(|()| BrainSpec::Random),
-        "threat" => Ok(BrainSpec::Threat(threat_settings(&prefix, &params)?)),
+        "alphabeta" => read(&prefix, &settings).map(BrainSpec::AlphaBeta),
+        "alphabeta_basic" => read(&prefix, &settings).map(BrainSpec::AlphaBetaBasic),
+        "minimax" => read(&prefix, &settings).map(BrainSpec::Minimax),
+        "negamax" => read(&prefix, &settings).map(BrainSpec::Negamax),
+        "random" => read(&prefix, &settings).map(|NoSettings| BrainSpec::Random),
+        "threat" => read(&prefix, &settings).map(BrainSpec::Threat),
         planned if PLANNED_TYPES.contains(&planned) => {
             Err(BrainError::NotYetAvailable(planned.to_owned()))
         }
@@ -185,319 +206,5 @@ fn unknown_type(alias: &str, brain_type: &str) -> BrainError {
         alias: alias.to_owned(),
         brain_type: brain_type.to_owned(),
         available: types.join(", "),
-    }
-}
-
-fn invalid(prefix: &str, key: &str, reason: impl Into<String>) -> BrainError {
-    BrainError::InvalidSetting {
-        field: format!("{prefix}.{key}"),
-        reason: reason.into(),
-    }
-}
-
-fn no_settings(prefix: &str, params: &[(&String, &Value)]) -> Result<(), BrainError> {
-    match params.first() {
-        Some((key, _)) => Err(invalid(prefix, key, "unknown setting")),
-        None => Ok(()),
-    }
-}
-
-fn search_settings(
-    prefix: &str,
-    params: &[(&String, &Value)],
-) -> Result<SearchSettings, BrainError> {
-    let defaults = SearchSettings::default();
-    let mut depth = defaults.depth();
-    let mut evaluator = defaults.evaluator;
-    let mut move_generator = defaults.move_generator;
-    for &(key, value) in params {
-        match key.as_str() {
-            "depth" => depth = int_in(prefix, key, value, DEPTH_RANGE)?,
-            "evaluator" => {
-                let name = value
-                    .as_str()
-                    .ok_or_else(|| invalid(prefix, key, "expected a string"))?;
-                evaluator = name.parse::<EvaluatorName>()?;
-            }
-            "move_generator" => {
-                let name = value
-                    .as_str()
-                    .ok_or_else(|| invalid(prefix, key, "expected a string"))?;
-                move_generator = name.parse::<MoveGeneratorName>()?;
-            }
-            _ => return Err(invalid(prefix, key, "unknown setting")),
-        }
-    }
-    SearchSettings::new(depth, evaluator, move_generator)
-}
-
-/// An integer setting in `range`, read like pydantic's lax int (which also
-/// takes a boolean: `true` is 1).
-fn int_in<T>(
-    prefix: &str,
-    key: &str,
-    value: &Value,
-    range: std::ops::RangeInclusive<T>,
-) -> Result<T, BrainError>
-where
-    T: TryFrom<usize> + PartialOrd + std::fmt::Display,
-{
-    let raw = match value {
-        Value::Boolean(b) => Some(usize::from(*b)),
-        other => lax_usize(other),
-    }
-    .ok_or_else(|| invalid(prefix, key, "expected an integer"))?;
-    T::try_from(raw)
-        .ok()
-        .filter(|n| range.contains(n))
-        .ok_or_else(|| {
-            invalid(
-                prefix,
-                key,
-                format!("must be {}-{}", range.start(), range.end()),
-            )
-        })
-}
-
-/// A float setting in `range`, read like pydantic's lax float.
-fn float_in(
-    prefix: &str,
-    key: &str,
-    value: &Value,
-    range: std::ops::RangeInclusive<f64>,
-) -> Result<f64, BrainError> {
-    let raw = lax_f64(value).ok_or_else(|| invalid(prefix, key, "expected a number"))?;
-    if range.contains(&raw) {
-        Ok(raw)
-    } else {
-        Err(invalid(
-            prefix,
-            key,
-            format!("must be {}-{}", range.start(), range.end()),
-        ))
-    }
-}
-
-fn boolean(prefix: &str, key: &str, value: &Value) -> Result<bool, BrainError> {
-    lax_bool(value).ok_or_else(|| invalid(prefix, key, "expected a boolean"))
-}
-
-fn string<'v>(prefix: &str, key: &str, value: &'v Value) -> Result<&'v str, BrainError> {
-    value
-        .as_str()
-        .ok_or_else(|| invalid(prefix, key, "expected a string"))
-}
-
-/// Python's `AlphaBetaBrainSettings`: every field validated with its range,
-/// then, in Python's field order, a non-default value of a feature not
-/// ported yet is rejected with [`NOT_PORTED`].
-fn alphabeta_settings(
-    prefix: &str,
-    params: &[(&String, &Value)],
-) -> Result<AlphaBetaSettings, BrainError> {
-    let (settings, not_ported) = alphabeta_fields(prefix, params)?;
-    match not_ported {
-        Some(field) => Err(invalid(prefix, field, NOT_PORTED)),
-        None => Ok(settings),
-    }
-}
-
-/// Every `AlphaBetaBrainSettings` field validated, and the first field (in
-/// Python's order) of a feature not ported yet that is set.
-fn alphabeta_fields(
-    prefix: &str,
-    params: &[(&String, &Value)],
-) -> Result<(AlphaBetaSettings, Option<&'static str>), BrainError> {
-    let mut s = AlphaBetaSettings::default();
-    let mut opening_book_set = false;
-    for &(key, value) in params {
-        let k = key.as_str();
-        match k {
-            "defence_policy" => {
-                let name = string(prefix, k, value)?;
-                s.defence_policy = DefencePolicy::from_name(name).ok_or_else(|| {
-                    invalid(
-                        prefix,
-                        k,
-                        "expected 'baseline', 'adaptive', 'constrained' or 'fixed'",
-                    )
-                })?;
-            }
-            "depth" => s.depth = int_in(prefix, k, value, DEPTH_RANGE)?,
-            "top_candidates" => s.top_candidates = int_in(prefix, k, value, 1..=50)?,
-            "vcf_depth" => s.vcf_depth = int_in(prefix, k, value, 0..=40)?,
-            "qs_vcf_depth" => s.qs_vcf_depth = int_in(prefix, k, value, 0..=40)?,
-            "threat_ordering" => s.threat_ordering = boolean(prefix, k, value)?,
-            "threat_extensions" => s.threat_extensions = int_in(prefix, k, value, 0..=8)?,
-            "null_move_pruning" => s.null_move_pruning = boolean(prefix, k, value)?,
-            "null_move_reduction" => s.null_move_reduction = int_in(prefix, k, value, 1..=4)?,
-            "lmr" => s.lmr = boolean(prefix, k, value)?,
-            "lmr_threshold" => s.lmr_threshold = int_in(prefix, k, value, 2..=10)?,
-            "lmr_min_depth" => s.lmr_min_depth = int_in(prefix, k, value, 2..=10)?,
-            "early_game_radius" => s.early_game_radius = int_in(prefix, k, value, 1..=2)?,
-            "early_game_threshold" => s.early_game_threshold = int_in(prefix, k, value, 2..=15)?,
-            "early_game_max_candidates" => {
-                s.early_game_max_candidates = int_in(prefix, k, value, 5..=20)?;
-            }
-            "early_game_lmr_threshold" => {
-                s.early_game_lmr_threshold = int_in(prefix, k, value, 1..=10)?;
-            }
-            "early_game_futility_margin" => {
-                s.early_game_futility_margin = int_in(prefix, k, value, 200..=1500)?;
-            }
-            "max_candidates" => s.max_candidates = int_in(prefix, k, value, 5..=60)?,
-            "futility_margin" => s.futility_margin = int_in(prefix, k, value, 200..=5000)?,
-            "eval_ordering_depth" => s.eval_ordering_depth = int_in(prefix, k, value, 1..=11)?,
-            "time_limit_s" => s.time_limit_s = float_in(prefix, k, value, 0.0..=600.0)?,
-            "opening_book" => opening_book_set = !string(prefix, k, value)?.is_empty(),
-            "selective_pns_nodes" => {
-                s.selective_pns_nodes = int_in(prefix, k, value, 0..=1_000_000)?;
-            }
-            "vcf_breaker_pns_nodes" => {
-                s.vcf_breaker_pns_nodes = int_in(prefix, k, value, 0..=1_000_000)?;
-            }
-            "vcf_breaker_time_s" => {
-                s.vcf_breaker_time_s = float_in(prefix, k, value, 0.1..=60.0)?;
-            }
-            "probe_threads" => s.probe_threads = int_in(prefix, k, value, 1..=64)?,
-            "evaluator" => s.evaluator = string(prefix, k, value)?.parse::<EvaluatorName>()?,
-            "move_generator" => {
-                s.move_generator = string(prefix, k, value)?.parse::<MoveGeneratorName>()?;
-            }
-            _ => return Err(invalid(prefix, k, "unknown setting")),
-        }
-    }
-    // The file opening book comes with #34.
-    Ok((s, opening_book_set.then_some("opening_book")))
-}
-
-/// The key-value pairs of a nested table setting.
-fn table_params<'v>(
-    prefix: &str,
-    key: &str,
-    value: &'v Value,
-) -> Result<Vec<(&'v String, &'v Value)>, BrainError> {
-    value
-        .as_table()
-        .map(|table| table.iter().collect())
-        .ok_or_else(|| invalid(prefix, key, "expected a table"))
-}
-
-/// Python's `ThreatAttackSettings` (`threats.own`, `threats.opponent`).
-fn threat_attack(prefix: &str, params: &[(&String, &Value)]) -> Result<ThreatAttack, BrainError> {
-    let mut a = ThreatAttack::default();
-    for &(key, value) in params {
-        let k = key.as_str();
-        let flag = boolean(prefix, k, value);
-        match k {
-            "fours" => a.fours = flag?,
-            "split_fours" => a.split_fours = flag?,
-            "threes" => a.threes = flag?,
-            "split_threes" => a.split_threes = flag?,
-            _ => return Err(invalid(prefix, k, "unknown setting")),
-        }
-    }
-    Ok(a)
-}
-
-/// Python's `ThreatDefenceSettings` (`threats.defence`).
-fn threat_defence(prefix: &str, params: &[(&String, &Value)]) -> Result<ThreatDefence, BrainError> {
-    let mut d = ThreatDefence::default();
-    for &(key, value) in params {
-        let k = key.as_str();
-        let flag = boolean(prefix, k, value);
-        match k {
-            "block_fours" => d.block_fours = flag?,
-            "block_threes" => d.block_threes = flag?,
-            "counter_fours" => d.counter_fours = flag?,
-            "split_counter_fours" => d.split_counter_fours = flag?,
-            "counter_threes" => d.counter_threes = flag?,
-            "split_counter_threes" => d.split_counter_threes = flag?,
-            "unblockable_four_defences" => d.unblockable_four_defences = flag?,
-            _ => return Err(invalid(prefix, k, "unknown setting")),
-        }
-    }
-    Ok(d)
-}
-
-/// Python's `ThreatSearchSettings` (`threats`).
-fn threat_spaces(prefix: &str, params: &[(&String, &Value)]) -> Result<ThreatSpaces, BrainError> {
-    let mut t = ThreatSpaces::default();
-    for &(key, value) in params {
-        let k = key.as_str();
-        let nested = format!("{prefix}.{k}");
-        match k {
-            "own" => t.own = threat_attack(&nested, &table_params(prefix, k, value)?)?,
-            "opponent" => t.opponent = threat_attack(&nested, &table_params(prefix, k, value)?)?,
-            "defence" => t.defence = threat_defence(&nested, &table_params(prefix, k, value)?)?,
-            "forks" => {
-                for (fk, fv) in table_params(prefix, k, value)? {
-                    match fk.as_str() {
-                        "split" => {
-                            t.forks = ThreatForks {
-                                split: boolean(&nested, fk, fv)?,
-                            }
-                        }
-                        _ => return Err(invalid(&nested, fk, "unknown setting")),
-                    }
-                }
-            }
-            _ => return Err(invalid(prefix, k, "unknown setting")),
-        }
-    }
-    Ok(t)
-}
-
-/// Python's `ThreatBrainSettings`: every field validated with its range
-/// (the `fallback` table as `AlphaBetaBrainSettings`), then the fallback's
-/// features not ported yet are rejected with [`NOT_PORTED`].
-fn threat_settings(
-    prefix: &str,
-    params: &[(&String, &Value)],
-) -> Result<ThreatSettings, BrainError> {
-    let mut s = ThreatSettings::default();
-    let mut fallback_not_ported = None;
-    for &(key, value) in params {
-        let k = key.as_str();
-        match k {
-            "defence_policy" => {
-                let name = string(prefix, k, value)?;
-                s.defence_policy = DefencePolicy::from_name(name).ok_or_else(|| {
-                    invalid(
-                        prefix,
-                        k,
-                        "expected 'baseline', 'adaptive', 'constrained' or 'fixed'",
-                    )
-                })?;
-            }
-            "depth" => s.depth = int_in(prefix, k, value, DEPTH_RANGE)?,
-            "vcf_depth" => s.vcf_depth = int_in(prefix, k, value, 1..=40)?,
-            "vct_depth" => s.vct_depth = int_in(prefix, k, value, 1..=30)?,
-            "threat_search" => {
-                let name = string(prefix, k, value)?;
-                s.threat_search = ThreatSearchKind::from_name(name)
-                    .ok_or_else(|| invalid(prefix, k, "expected 'pns' or 'vct'"))?;
-            }
-            "pns_nodes" => s.pns_nodes = int_in(prefix, k, value, 1_000..=10_000_000)?,
-            "time_limit_s" => s.time_limit_s = float_in(prefix, k, value, 0.0..=600.0)?,
-            "pns_time_s" => s.pns_time_s = float_in(prefix, k, value, 0.1..=60.0)?,
-            "probe_threads" => s.probe_threads = int_in(prefix, k, value, 1..=64)?,
-            "threats" => {
-                s.threats =
-                    threat_spaces(&format!("{prefix}.{k}"), &table_params(prefix, k, value)?)?;
-            }
-            "fallback" => {
-                let nested = format!("{prefix}.{k}");
-                let (fallback, not_ported) =
-                    alphabeta_fields(&nested, &table_params(prefix, k, value)?)?;
-                s.fallback = Some(fallback);
-                fallback_not_ported = not_ported.map(|field| invalid(&nested, field, NOT_PORTED));
-            }
-            _ => return Err(invalid(prefix, k, "unknown setting")),
-        }
-    }
-    match fallback_not_ported {
-        Some(err) => Err(err),
-        None => Ok(s),
     }
 }

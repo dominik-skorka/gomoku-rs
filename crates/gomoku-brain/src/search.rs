@@ -21,13 +21,13 @@ pub(crate) const WIN: i64 = 100_000;
 pub(crate) const SEARCH_WIN_LENGTH: usize = 5;
 
 /// Smallest and largest search depth Python accepts.
-pub const DEPTH_RANGE: std::ops::RangeInclusive<u8> = 1..=10;
+pub const DEPTH_RANGE: std::ops::RangeInclusive<i64> = 1..=10;
 
 /// Settings shared by minimax, negamax and `alphabeta_basic` (Python
 /// `MinimaxBrainSettings`, `NegamaxBrainSettings`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchSettings {
-    depth: u8,
+    pub(crate) depth: u8,
     /// Leaf evaluation, default `pattern`.
     pub evaluator: EvaluatorName,
     /// Candidate moves, default `radius`.
@@ -99,7 +99,7 @@ pub struct SearchOutcome {
 }
 
 pub(crate) fn check_depth(depth: u8) -> Result<(), BrainError> {
-    if DEPTH_RANGE.contains(&depth) {
+    if DEPTH_RANGE.contains(&depth.into()) {
         Ok(())
     } else {
         Err(BrainError::InvalidSetting {
