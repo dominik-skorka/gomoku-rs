@@ -256,7 +256,7 @@ pub struct ThreatSettings {
     pub pns_time_s: f64,
     /// Threads that probe our replies to the opponent's forced win (1-64,
     /// default 1). More threads give the same move, sooner, unless a time
-    /// limit cuts the probes off.
+    /// limit, `pns_time_s` included, cuts the probes off.
     pub probe_threads: u8,
     /// The threat spaces.
     pub threats: ThreatSpaces,

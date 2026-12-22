@@ -140,7 +140,10 @@ setting of Python's `ThreatBrainSettings` with its nested tables
 a fallback `opening_book` is an error. `probe_threads` (1-64, default 1, for
 both brains) checks the replies to the opponent's forced win on several
 threads: the move is the same, unless a time limit is reached, and comes
-sooner. Leave it at 1 in `gomoku match` with several `--jobs`, where the
+sooner. The limits of the probes count too (`pns_time_s` of `threat`,
+`vcf_breaker_time_s` of `alphabeta`), also with `time_limit_s = 0`. Use at
+most as many threads as the computer has cores: more slow each probe down.
+Leave it at 1 in `gomoku match` with several `--jobs`, where the
 games already use the cores. As in Python, `[diagnostics] top_candidates` is recorded as the
 `alphabeta` setting of that name unless the alias sets it.
 

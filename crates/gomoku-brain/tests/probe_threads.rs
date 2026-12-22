@@ -4,9 +4,13 @@
 //! The cases are those of `decision_paths.json` where the brain answers the
 //! opponent's forced win, so that it probes its replies. They run on the
 //! real clock, with time limits far above what they take and at most
-//! [`MAX_NODES`] nodes per search.
+//! [`MAX_NODES`] nodes per search. The last tests check that both brains
+//! really hand their probes to the threads, with the move's time limit.
 
 mod common;
+
+use std::cell::Cell;
+use std::time::{Duration, Instant};
 
 use gomoku_brain::{
     AlphaBetaBrain, AlphaBetaSettings, DecisionPath, DefencePolicy, ThreatBrain, ThreatSettings,
@@ -112,4 +116,125 @@ fn part_2() {
 #[test]
 fn part_3() {
     assert_eq!(check_part(3), [45, 0, 2, 0, 86]);
+}
+
+/// The position after `moves` on a 15x15 board, Black first, and the side
+/// to move.
+fn after(moves: &[(u8, u8)]) -> (Board, Stone) {
+    let mut board = Board::new(15).expect("a valid size");
+    let mut side = Stone::Black;
+    for &(row, col) in moves {
+        board = board
+            .place_stone(Move::new(row, col), side)
+            .expect("a free cell");
+        side = side.opponent().expect("a player");
+    }
+    (board, side)
+}
+
+/// The result of `choose` and how often it read its clock, which shows
+/// microseconds per read and so never reaches a limit.
+fn count_reads<T>(choose: impl FnOnce(&dyn Fn() -> f64) -> T) -> (T, u32) {
+    let reads = Cell::new(0_u32);
+    let clock = || {
+        reads.set(reads.get() + 1);
+        f64::from(reads.get()) * 1e-6
+    };
+    let result = choose(&clock);
+    (result, reads.get())
+}
+
+// Parallel probes read the real clock instead of the injected one, so most
+// of the reads disappear when the probes run on threads.
+
+#[test]
+fn threat_probes_on_threads() {
+    let (board, side) = after(&[
+        (7, 9),
+        (4, 10),
+        (5, 5),
+        (7, 6),
+        (5, 6),
+        (6, 10),
+        (6, 7),
+        (5, 10),
+        (7, 10),
+    ]);
+    let run = |probe_threads| {
+        let settings = ThreatSettings {
+            probe_threads,
+            ..ThreatSettings::default()
+        };
+        count_reads(|clock| {
+            ThreatBrain::new(settings)
+                .decide_with_clock(&board, side, clock)
+                .expect("a move")
+        })
+    };
+    let (serial, serial_reads) = run(1);
+    let (parallel, parallel_reads) = run(2);
+    assert_eq!(serial.path, Some(DecisionPath::VctAwareSearch));
+    assert_eq!(parallel, serial);
+    assert!(
+        parallel_reads < serial_reads / 10,
+        "{parallel_reads} reads on 2 threads, {serial_reads} on 1"
+    );
+}
+
+#[test]
+fn alphabeta_probes_on_threads() {
+    let (board, side) = after(&[
+        (10, 10),
+        (4, 10),
+        (10, 6),
+        (5, 9),
+        (10, 9),
+        (5, 7),
+        (10, 8),
+        (10, 7),
+        (11, 9),
+        (3, 11),
+    ]);
+    let run = |probe_threads| {
+        let settings = AlphaBetaSettings {
+            vcf_depth: 20,
+            vcf_breaker_pns_nodes: 10_000,
+            probe_threads,
+            ..AlphaBetaSettings::default()
+        };
+        count_reads(|clock| {
+            AlphaBetaBrain::new(settings)
+                .search_with_clock(&board, side, clock)
+                .expect("a move")
+        })
+    };
+    let (serial, serial_reads) = run(1);
+    let (parallel, parallel_reads) = run(2);
+    assert_eq!(serial.path, Some(DecisionPath::VcfBreaker));
+    assert_eq!(
+        (parallel.best_move, parallel.path),
+        (serial.best_move, serial.path)
+    );
+    assert!(
+        parallel_reads < serial_reads / 10,
+        "{parallel_reads} reads on 2 threads, {serial_reads} on 1"
+    );
+}
+
+/// The nodes allow each probe 10 s here; the time limit must end them.
+#[test]
+fn parallel_probes_keep_the_time_limit() {
+    let (board, side) = after(&[(10, 6), (4, 9), (9, 9), (7, 7), (8, 9), (7, 8), (8, 10)]);
+    let start = Instant::now();
+    ThreatBrain::new(ThreatSettings {
+        pns_nodes: 10_000_000,
+        pns_time_s: 20.0,
+        time_limit_s: 1.0,
+        probe_threads: 4,
+        ..ThreatSettings::default()
+    })
+    .decide_move(&board, side)
+    .expect("a move");
+    let elapsed = start.elapsed();
+    assert!(elapsed < Duration::from_secs(5), "took {elapsed:?}");
 }

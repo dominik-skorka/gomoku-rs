@@ -102,8 +102,9 @@ vcf_breaker_time_s = 2.0
 
 # Threads that probe candidate moves in parallel for the opponent's forced
 # win (the VCF breaker probes above).  The move is the same as with 1
-# thread unless a time limit is reached.  Keep 1 in matches with several
-# --jobs, which already use the cores.
+# thread unless a time limit is reached (vcf_breaker_time_s counts too).
+# Use at most the number of cores, and 1 in matches with several --jobs,
+# which already use them.
 # Default: 1 | Valid range: 1–64
 probe_threads = 1
 
@@ -308,8 +309,9 @@ pns_time_s = 5.0
 
 # Threads that probe candidate moves in parallel for the opponent's forced
 # win (breaker probes after a VCT / VCF threat).  The move is the same as
-# with 1 thread unless a time limit is reached.  Keep 1 in matches with
-# several --jobs, which already use the cores.
+# with 1 thread unless a time limit is reached (pns_time_s counts too).
+# Use at most the number of cores, and 1 in matches with several --jobs,
+# which already use them.
 # Default: 1 | Valid range: 1–64
 # probe_threads = 1
 

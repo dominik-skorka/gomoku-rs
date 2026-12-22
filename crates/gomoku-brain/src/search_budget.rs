@@ -194,8 +194,8 @@ impl<'c> SearchBudget<'c> {
     /// `remaining`: `max(0, deadline - clock())`); infinite without a
     /// deadline; 0 once a parallel probe has been stopped.
     ///
-    /// Reads the clock once (not once stopped), also on a budget without a deadline, as Python
-    /// does.
+    /// Reads the clock once, also on a budget without a deadline, as Python
+    /// does; a stopped probe's budget does not read it.
     ///
     /// # Examples
     ///
