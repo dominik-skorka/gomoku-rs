@@ -35,27 +35,23 @@ fn repository_config() -> Settings {
 fn every_alias_resolves() {
     let settings = repository_config();
     let aliases: Vec<&str> = settings.brains.keys().map(String::as_str).collect();
-    assert_eq!(
-        aliases,
-        [
-            "alphabeta",
-            "alphabeta_depth_6",
-            "minimax",
-            "negamax",
-            "threat"
-        ]
-    );
+    assert_eq!(aliases, ["alphabeta", "minimax", "negamax", "threat"]);
     for alias in aliases {
         resolve_spec(alias, &settings.brains).unwrap_or_else(|e| panic!("{alias}: {e}"));
     }
 }
 
 #[test]
-fn equals_python_config_without_mcts_and_with_the_tuned_values() {
+fn equals_python_config_apart_from_left_out_and_tuned_aliases() {
     let fixture = repository_root().join("tests/fixtures/parity/settings/gomoku.toml");
     let mut python = Settings::from_file(&fixture).expect("Python gomoku.toml loads");
     // mcts is not ported; [evaluation] and [bitboard] are not interpreted.
     assert!(python.brains.remove("mcts").is_some(), "Python ships mcts");
+    // Removed from this repository's file by decision (#81).
+    assert!(
+        python.brains.remove("alphabeta_depth_6").is_some(),
+        "Python ships alphabeta_depth_6"
+    );
     for (alias, key, theirs, ours) in TUNED {
         let table = python.brains[alias].as_table_mut().expect("a table");
         let old = table.insert(key.to_owned(), Value::Integer(ours));
