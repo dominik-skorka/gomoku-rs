@@ -1,10 +1,11 @@
 //! Binary `gomoku-api`: serves the REST API until Ctrl-C or SIGTERM.
 
 use std::error::Error;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroUsize;
 use std::thread;
 
+use axum::Router;
 use clap::Parser;
 use gomoku_core::settings::Settings;
 use tokio::net::TcpListener;
@@ -30,22 +31,24 @@ struct Args {
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
     let settings = Settings::load()?;
+    let cores = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+    let app = gomoku_api::router(settings, cores)?;
     let runtime = Runtime::new()?;
-    let served = runtime.block_on(serve(&args, settings));
+    let served = runtime.block_on(serve(&args, app));
     // Searches whose client went away are not worth waiting for.
     runtime.shutdown_background();
     Ok(served?)
 }
 
-async fn serve(args: &Args, settings: Settings) -> std::io::Result<()> {
-    let cores = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+async fn serve(args: &Args, app: Router) -> std::io::Result<()> {
     // Before the address is printed, so that a signal sent after it is seen.
     let mut signals = stop_signals()?;
     let listener = TcpListener::bind((args.host, args.port)).await?;
     println!("Listening on http://{}", listener.local_addr()?);
 
     let mut first = signals.clone();
-    let server = axum::serve(listener, gomoku_api::router(settings, cores))
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
+    let server = axum::serve(listener, app)
         .with_graceful_shutdown(async move { stopped(&mut first, 1).await });
     tokio::select! {
         result = server => result,

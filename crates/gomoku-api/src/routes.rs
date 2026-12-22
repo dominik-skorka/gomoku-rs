@@ -2,23 +2,26 @@
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, PathRejection};
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{MethodRouter, get, post};
 use axum::{Json, Router, middleware};
+use gomoku_brain::evaluate::{PatternWeights, evaluate};
 use gomoku_core::Move;
-use gomoku_core::settings::Settings;
+use gomoku_core::settings::{Settings, SettingsError};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 
 use crate::error::ApiError;
-use crate::request::MoveRequest;
-use crate::{brains, request_id};
+use crate::rate_limit::{self, Client, Limit, RateLimiter};
+use crate::request::{EvaluateRequest, MoveRequest};
+use crate::{brains, cors, request_id, versions};
 
 /// Largest request body in bytes. A full 25x25 board, indented and with
 /// Python's list of occupied cells, takes less than a third of it.
@@ -30,6 +33,8 @@ struct AppState {
     settings: Arc<Settings>,
     /// One permit per search that may run at the same time.
     searches: Arc<Semaphore>,
+    /// `[api] rate_limit_compute`.
+    move_limit: Arc<RateLimiter>,
 }
 
 /// The reply to `POST /v1/move`.
@@ -66,40 +71,102 @@ struct BrainSettingsReply {
     settings: Map<String, Value>,
 }
 
+/// The reply to `POST /v1/evaluate`.
+#[derive(Debug, Serialize)]
+struct EvaluateReply {
+    /// Higher is better for the side to move. Python sends a float.
+    score: f64,
+}
+
 /// The API with `settings` from `gomoku.toml`. At most `parallel_searches`
 /// moves are searched at the same time; further requests wait their turn,
 /// and a search's time limit starts when the search does.
 ///
+/// Requests are limited per client address, which the server must pass on
+/// with `into_make_service_with_connect_info`, as below. Without it all
+/// clients share the limits.
+///
+/// # Errors
+///
+/// [`SettingsError::Invalid`] when a rate limit or a CORS origin of `[api]`
+/// is not one.
+///
 /// # Examples
 ///
 /// ```no_run
-/// # async fn serve() -> std::io::Result<()> {
+/// # async fn serve() -> Result<(), Box<dyn std::error::Error>> {
+/// use std::net::SocketAddr;
 /// use std::num::NonZeroUsize;
 ///
 /// use gomoku_core::settings::Settings;
 ///
-/// let app = gomoku_api::router(Settings::default(), NonZeroUsize::MIN);
+/// let app = gomoku_api::router(Settings::default(), NonZeroUsize::MIN)?;
+/// let app = app.into_make_service_with_connect_info::<SocketAddr>();
 /// let listener = tokio::net::TcpListener::bind("127.0.0.1:8000").await?;
-/// axum::serve(listener, app).await
+/// axum::serve(listener, app).await?;
+/// # Ok(())
 /// # }
 /// ```
-pub fn router(settings: Settings, parallel_searches: NonZeroUsize) -> Router {
+pub fn router(
+    settings: Settings,
+    parallel_searches: NonZeroUsize,
+) -> Result<Router, SettingsError> {
+    let api = &settings.api;
+    let default_limits = limits("api.rate_limit_default", &api.rate_limit_default)?;
+    let move_limits = limits("api.rate_limit_compute", &api.rate_limit_compute)?;
+    let cors = cors::layer(&api.cors_origins)?;
     let permits = parallel_searches.get().min(Semaphore::MAX_PERMITS);
-    Router::new()
-        .route("/healthz", get(async || Json(json!({"status": "ok"}))))
-        .route("/v1/move", post(choose_move))
-        .route("/v1/brains", get(list_brains))
-        .route("/v1/brains/{name}/settings", get(brain_settings))
-        .fallback(async || detail(StatusCode::NOT_FOUND, "Not Found"))
+
+    // Every endpoint counts on its own; a wrong method does not count.
+    let limited = |endpoint: MethodRouter<AppState>| {
+        let limiter = Arc::new(RateLimiter::new(default_limits.clone()));
+        endpoint.route_layer(middleware::from_fn_with_state(limiter, rate_limit::enforce))
+    };
+    let router = Router::new()
+        .route(
+            "/healthz",
+            limited(get(async || Json(json!({"status": "ok"})))),
+        )
+        .route("/versions", limited(get(versions::list)))
+        .route("/v1", limited(get(versions::home)))
+        .route("/v1/openapi.json", limited(get(versions::openapi)))
+        .route("/v1/move", limited(post(choose_move)))
+        .route("/v1/evaluate", limited(post(evaluate_board)))
+        .route("/v1/brains", limited(get(list_brains)))
+        .route("/v1/brains/{name}/settings", limited(get(brain_settings)))
+        .fallback(not_found)
         .method_not_allowed_fallback(async || {
             detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
         })
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn(request_id::echo))
+        .layer(middleware::from_fn(versions::mark))
         .with_state(AppState {
             settings: Arc::new(settings),
             searches: Arc::new(Semaphore::new(permits)),
-        })
+            move_limit: Arc::new(RateLimiter::new(move_limits)),
+        });
+    Ok(match cors {
+        Some(cors) => router.layer(cors),
+        None => router,
+    })
+}
+
+/// The limits in the setting `field`.
+fn limits(field: &str, text: &str) -> Result<Vec<Limit>, SettingsError> {
+    Limit::parse_many(text).ok_or_else(|| SettingsError::Invalid {
+        field: field.to_owned(),
+        reason: format!("{text:?} is not a rate limit such as \"30/minute\", nor empty"),
+    })
+}
+
+async fn not_found(uri: Uri) -> Response {
+    let Some(version) = versions::unknown(uri.path()) else {
+        return detail(StatusCode::NOT_FOUND, "Not Found").into_response();
+    };
+    let detail = format!("API version {version} is not served. Supported versions: v1.");
+    let reply = json!({"detail": detail, "versions": "/versions"});
+    (StatusCode::NOT_FOUND, Json(reply)).into_response()
 }
 
 fn detail(status: StatusCode, text: &str) -> (StatusCode, Json<Value>) {
@@ -139,16 +206,38 @@ async fn brain_settings(
     .into_response()
 }
 
+fn content_type(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::CONTENT_TYPE)?.to_str().ok()
+}
+
+async fn evaluate_board(
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Json<EvaluateReply>, ApiError> {
+    let body = body.map_err(|_| ApiError::BodyTooLarge)?;
+    let request = EvaluateRequest::parse(content_type(&headers), &body)?;
+    let weights = PatternWeights::default();
+    let score = evaluate(&request.board, request.side_to_move, &weights);
+    // Far below 2^53, so exact.
+    #[allow(clippy::cast_precision_loss)]
+    let score = score as f64;
+    Ok(Json(EvaluateReply { score }))
+}
+
 async fn choose_move(
     State(state): State<AppState>,
+    client: Client,
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Json<MoveReply>, ApiError> {
     let body = body.map_err(|_| ApiError::BodyTooLarge)?;
-    let content_type = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok());
-    let request = MoveRequest::parse(content_type, &body)?;
+    let request = MoveRequest::parse(content_type(&headers), &body);
+    // As in Python, a request with a malformed body is not a move, but one
+    // for side 0 or a full board is.
+    if !matches!(request, Err(ApiError::InvalidBody(_))) {
+        state.move_limit.check(client, Instant::now())?;
+    }
+    let request = request?;
     let spec = brains::select(
         &request.brain,
         &request.overrides,

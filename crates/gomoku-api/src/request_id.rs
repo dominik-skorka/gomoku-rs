@@ -7,7 +7,8 @@ use axum::http::{HeaderName, HeaderValue};
 use axum::middleware::Next;
 use axum::response::Response;
 
-const HEADER: HeaderName = HeaderName::from_static("x-request-id");
+/// The id of a request, for finding it in logs.
+pub const HEADER: HeaderName = HeaderName::from_static("x-request-id");
 
 /// Longest client value that is echoed whole, in characters.
 const MAX_LENGTH: usize = 64;

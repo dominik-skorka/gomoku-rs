@@ -1,4 +1,5 @@
-//! The body of `POST /v1/move`, validated like Python's `MoveRequest`.
+//! The bodies of `POST /v1/move` and `POST /v1/evaluate`, validated like
+//! Python's `MoveRequest` and `EvaluateRequest`.
 //!
 //! The reply to an invalid body lists every problem with pydantic's error
 //! type and location, in Python's field order. A `serde` derive stops at the
@@ -13,7 +14,7 @@ use crate::error::{ApiError, Issue};
 /// Python's default for `board.size`.
 const DEFAULT_SIZE: usize = 15;
 
-/// The top-level fields; any other is an error.
+/// The top-level fields of a move request; any other is an error.
 const FIELDS: [&str; 5] = [
     "board",
     "side_to_move",
@@ -38,51 +39,12 @@ pub struct MoveRequest {
 impl MoveRequest {
     /// The request in `body`, sent with the header `content_type`.
     pub fn parse(content_type: Option<&str>, body: &[u8]) -> Result<Self, ApiError> {
-        if body.is_empty() {
-            return Err(invalid_body("missing", &[], "a JSON object is required"));
-        }
-        // FastAPI reads a body of another type as plain bytes.
-        if !content_type.is_some_and(is_json) {
-            return Err(invalid_body(
-                "model_attributes_type",
-                &[],
-                "expected a JSON object with content type application/json",
-            ));
-        }
-        let json: Value = serde_json::from_slice(body).map_err(|error| {
-            let position = json!(error_position(body, &error));
-            invalid_body("json_invalid", &[position], &error.to_string())
-        })?;
-        let Value::Object(fields) = json else {
-            return Err(invalid_body(
-                "model_attributes_type",
-                &[],
-                "expected a JSON object",
-            ));
-        };
-        Self::from_fields(fields)
+        Self::from_fields(json_object(content_type, body)?)
     }
 
     fn from_fields(mut fields: Map<String, Value>) -> Result<Self, ApiError> {
         let mut issues = Issues::default();
-        let board = issues.required(&fields, "board").and_then(|value| {
-            let object = value.as_object();
-            if object.is_none() {
-                issues.add(
-                    "model_attributes_type",
-                    &["board".into()],
-                    "expected an object",
-                );
-            }
-            read_board(object?, &mut issues)
-        });
-        let side = issues.required(&fields, "side_to_move").and_then(|value| {
-            let stone = lax_stone(value);
-            if stone.is_none() {
-                issues.add("enum", &["side_to_move".into()], "expected 0, 1 or 2");
-            }
-            stone
-        });
+        let (board, side) = issues.position(&fields);
         let brain = issues.required(&fields, "brain").and_then(|value| {
             let name = value.as_str();
             if name.is_none() {
@@ -106,9 +68,7 @@ impl MoveRequest {
         if let Some(kind) = fields.get("diagnostics").and_then(bool_issue) {
             issues.add(kind, &["diagnostics".into()], "expected a boolean");
         }
-        for key in fields.keys().filter(|key| !FIELDS.contains(&key.as_str())) {
-            issues.add("extra_forbidden", &[json!(key)], "unknown field");
-        }
+        issues.unknown_fields(&fields, &FIELDS);
 
         // A field that could not be read has left an issue.
         let (Some(board), Some(side_to_move), Some(brain), true) =
@@ -131,6 +91,35 @@ impl MoveRequest {
     }
 }
 
+/// The body of `POST /v1/evaluate`: a position, also one with a full board.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EvaluateRequest {
+    /// The position.
+    pub board: Board,
+    /// Black or White: the side the score is for.
+    pub side_to_move: Stone,
+}
+
+impl EvaluateRequest {
+    /// The request in `body`, sent with the header `content_type`.
+    pub fn parse(content_type: Option<&str>, body: &[u8]) -> Result<Self, ApiError> {
+        let fields = json_object(content_type, body)?;
+        let mut issues = Issues::default();
+        let (board, side) = issues.position(&fields);
+        issues.unknown_fields(&fields, &["board", "side_to_move"]);
+        let (Some(board), Some(side_to_move), true) = (board, side, issues.0.is_empty()) else {
+            return Err(ApiError::InvalidBody(issues.0));
+        };
+        if side_to_move == Stone::Empty {
+            return Err(ApiError::InvalidSideToMove);
+        }
+        Ok(Self {
+            board,
+            side_to_move,
+        })
+    }
+}
+
 /// The problems found so far, in Python's order.
 #[derive(Default)]
 struct Issues(Vec<Issue>);
@@ -149,6 +138,61 @@ impl Issues {
         }
         value
     }
+
+    /// The fields `board` and `side_to_move`; `None` for one that left an
+    /// issue.
+    fn position(&mut self, fields: &Map<String, Value>) -> (Option<Board>, Option<Stone>) {
+        let board = self.required(fields, "board").and_then(|value| {
+            let object = value.as_object();
+            if object.is_none() {
+                let path = ["board".into()];
+                self.add("model_attributes_type", &path, "expected an object");
+            }
+            read_board(object?, self)
+        });
+        let side = self.required(fields, "side_to_move").and_then(|value| {
+            let stone = lax_stone(value);
+            if stone.is_none() {
+                self.add("enum", &["side_to_move".into()], "expected 0, 1 or 2");
+            }
+            stone
+        });
+        (board, side)
+    }
+
+    /// An issue for every field that is not in `known`.
+    fn unknown_fields(&mut self, fields: &Map<String, Value>, known: &[&str]) {
+        for key in fields.keys().filter(|key| !known.contains(&key.as_str())) {
+            self.add("extra_forbidden", &[json!(key)], "unknown field");
+        }
+    }
+}
+
+/// The JSON object in `body`, sent with the header `content_type`.
+fn json_object(content_type: Option<&str>, body: &[u8]) -> Result<Map<String, Value>, ApiError> {
+    if body.is_empty() {
+        return Err(invalid_body("missing", &[], "a JSON object is required"));
+    }
+    // FastAPI reads a body of another type as plain bytes.
+    if !content_type.is_some_and(is_json) {
+        return Err(invalid_body(
+            "model_attributes_type",
+            &[],
+            "expected a JSON object with content type application/json",
+        ));
+    }
+    let json: Value = serde_json::from_slice(body).map_err(|error| {
+        let position = json!(error_position(body, &error));
+        invalid_body("json_invalid", &[position], &error.to_string())
+    })?;
+    let Value::Object(fields) = json else {
+        return Err(invalid_body(
+            "model_attributes_type",
+            &[],
+            "expected a JSON object",
+        ));
+    };
+    Ok(fields)
 }
 
 fn issue(kind: &'static str, path: &[Value], msg: &str) -> Issue {

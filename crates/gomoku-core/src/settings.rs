@@ -8,9 +8,9 @@
 //! keys are errors, as in Python. The `[brains]` table is kept as raw TOML
 //! for `gomoku-brain`, which resolves brain aliases from it. Of
 //! `[diagnostics]` only `top_candidates` is read (the CLI gives it to
-//! `alphabeta` brains), and of `[api]` only `max_time_limit_s`. The other
-//! tables Python knows (`evaluation`, `bitboard`) are accepted and not
-//! interpreted.
+//! `alphabeta` brains), and of `[api]` not the settings for Python's logging.
+//! The other tables Python knows (`evaluation`, `bitboard`) are accepted and
+//! not interpreted.
 
 use std::env;
 use std::fs;
@@ -87,12 +87,24 @@ pub struct ApiSettings {
     /// Upper limit of a request's search time in seconds (0-600), default
     /// 10; 0 turns the limit off.
     pub max_time_limit_s: f64,
+    /// Origins whose pages may call the API from a browser, default none;
+    /// `*` allows every origin.
+    pub cors_origins: Vec<String>,
+    /// Requests that one client may send to one endpoint, default
+    /// `120/minute`; empty: no limit. Checked by the server.
+    pub rate_limit_default: String,
+    /// Moves that one client may ask for, default `30/minute`; empty: no
+    /// limit of their own. Checked by the server.
+    pub rate_limit_compute: String,
 }
 
 impl Default for ApiSettings {
     fn default() -> Self {
         Self {
             max_time_limit_s: 10.0,
+            cors_origins: Vec::new(),
+            rate_limit_default: "120/minute".to_owned(),
+            rate_limit_compute: "30/minute".to_owned(),
         }
     }
 }
@@ -107,7 +119,8 @@ pub struct Settings {
     /// `[diagnostics] top_candidates`; the rest of `[diagnostics]` is not
     /// interpreted.
     pub diagnostics: DiagnosticsSettings,
-    /// `[api] max_time_limit_s`; the rest of `[api]` is not interpreted.
+    /// `[api]` without the settings for Python's logging, which are not
+    /// interpreted.
     pub api: ApiSettings,
     /// `[brains]` as written: one `[brains.<alias>]` table per alias, not
     /// validated here (Python validates an alias only when it is used).
@@ -383,6 +396,25 @@ fn parse_api(table: &Table) -> Result<ApiSettings, SettingsError> {
             return Err(invalid(FIELD, "must be 0-600"));
         }
         api.max_time_limit_s = seconds;
+    }
+    if let Some(value) = table.get("cors_origins") {
+        let origins = value.as_array().and_then(|origins| {
+            let text = |origin: &Value| origin.as_str().map(str::to_owned);
+            origins.iter().map(text).collect()
+        });
+        api.cors_origins =
+            origins.ok_or_else(|| invalid("api.cors_origins", "expected a list of strings"))?;
+    }
+    for (key, limit) in [
+        ("rate_limit_default", &mut api.rate_limit_default),
+        ("rate_limit_compute", &mut api.rate_limit_compute),
+    ] {
+        if let Some(value) = table.get(key) {
+            value
+                .as_str()
+                .ok_or_else(|| invalid(&format!("api.{key}"), "expected a string"))?
+                .clone_into(limit);
+        }
     }
     Ok(api)
 }
@@ -712,6 +744,30 @@ mod tests {
         for bad in ["-1", "600.5", "nan", "\"x\"", "[]"] {
             let err = read(&format!("[api]\nmax_time_limit_s = {bad}\n")).unwrap_err();
             assert_eq!(err.field(), Some("api.max_time_limit_s"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn api_origins_and_rate_limits() {
+        let read = |text: &str| Settings::from_toml_str(text).map(|s| s.api);
+        let api = read("").unwrap();
+        assert_eq!(api.cors_origins, [""; 0]);
+        assert_eq!(api.rate_limit_default, "120/minute");
+        assert_eq!(api.rate_limit_compute, "30/minute");
+        let text = "[api]\ncors_origins = [\"http://a\", \"*\"]\nrate_limit_default = \"\"\n\
+                    rate_limit_compute = \"7/hour\"\nlogfire_console = false\n";
+        let api = read(text).unwrap();
+        assert_eq!(api.cors_origins, ["http://a", "*"]);
+        assert_eq!(api.rate_limit_default, "");
+        assert_eq!(api.rate_limit_compute, "7/hour");
+        for (field, bad) in [
+            ("cors_origins", "\"http://a\""),
+            ("cors_origins", "[1]"),
+            ("rate_limit_default", "5"),
+            ("rate_limit_compute", "[]"),
+        ] {
+            let err = read(&format!("[api]\n{field} = {bad}\n")).unwrap_err();
+            assert_eq!(err.field(), Some(format!("api.{field}").as_str()), "{bad}");
         }
     }
 

@@ -1,11 +1,13 @@
 //! Behaviour of the server around the moves: health, headers, waiting
-//! searches, body limit.
+//! searches, body limit, clients.
 
+use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode, header};
 use axum::response::Response;
 use gomoku_core::settings::Settings;
@@ -18,11 +20,16 @@ const SEARCH_TIME: Duration = Duration::from_millis(1500);
 
 /// A server where every `alphabeta` search takes [`SEARCH_TIME`].
 fn app(parallel_searches: usize) -> Router {
-    let settings = format!("[api]\nmax_time_limit_s = {}\n", SEARCH_TIME.as_secs_f64());
+    let api = format!("max_time_limit_s = {}", SEARCH_TIME.as_secs_f64());
+    app_with(&format!("[api]\n{api}\n"), parallel_searches)
+}
+
+fn app_with(settings: &str, parallel_searches: usize) -> Router {
     gomoku_api::router(
-        Settings::from_toml_str(&settings).unwrap(),
+        Settings::from_toml_str(settings).unwrap(),
         NonZeroUsize::new(parallel_searches).unwrap(),
     )
+    .unwrap()
 }
 
 /// A search far deeper than the time limit allows.
@@ -165,11 +172,7 @@ async fn every_reply_has_a_request_id() {
 
 #[tokio::test]
 async fn brain_names_in_a_path_are_decoded() {
-    let settings = "[brains.\"zażółć 1\"]\ntype = \"negamax\"\n";
-    let app = gomoku_api::router(
-        Settings::from_toml_str(settings).unwrap(),
-        NonZeroUsize::MIN,
-    );
+    let app = app_with("[brains.\"zażółć 1\"]\ntype = \"negamax\"\n", 1);
     let path = "/v1/brains/za%C5%BC%C3%B3%C5%82%C4%87%201/settings";
     let response = send(&app, get(path)).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -178,4 +181,42 @@ async fn brain_names_in_a_path_are_decoded() {
     let response = send(&app, get("/v1/brains/%FF/settings")).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(json_of(response).await, json!({"detail": "Not Found"}));
+}
+
+#[tokio::test]
+async fn clients_are_limited_by_their_address() {
+    let app = app_with("[api]\nrate_limit_default = \"1/hour\"\n", 1);
+    let status = async |peer: &str, forwarded: &str| {
+        let mut request = get("/healthz");
+        let peer: SocketAddr = peer.parse().unwrap();
+        request.extensions_mut().insert(ConnectInfo(peer));
+        let forwarded = forwarded.parse().unwrap();
+        request.headers_mut().insert("x-forwarded-for", forwarded);
+        send(&app, request).await.status().as_u16()
+    };
+    // The port changes with every connection.
+    assert_eq!(status("192.0.2.1:1000", "192.0.2.7").await, 200);
+    assert_eq!(status("192.0.2.1:1001", "192.0.2.8").await, 429);
+    assert_eq!(status("192.0.2.2:1000", "192.0.2.7").await, 200);
+    assert_eq!(status("127.0.0.1:1000", "192.0.2.3").await, 200);
+    assert_eq!(status("127.0.0.1:1001", "192.0.2.3").await, 429);
+    assert_eq!(status("127.0.0.1:1002", "192.0.2.1").await, 429);
+    assert_eq!(status("127.0.0.1:1003", "192.0.2.4").await, 200);
+}
+
+#[test]
+fn invalid_limits_and_origins_are_errors() {
+    for (field, value) in [
+        ("rate_limit_default", "\"often\""),
+        ("rate_limit_compute", "\"5/fortnight\""),
+        ("cors_origins", "[\"http://localhost:5173/\"]"),
+        ("cors_origins", "[\"*\", \"localhost\"]"),
+        ("cors_origins", "[\"http://a\\nb\"]"),
+        ("cors_origins", "[\"\"]"),
+    ] {
+        let settings = Settings::from_toml_str(&format!("[api]\n{field} = {value}\n")).unwrap();
+        let error = gomoku_api::router(settings, NonZeroUsize::MIN).unwrap_err();
+        let expected = format!("api.{field}");
+        assert_eq!(error.field(), Some(expected.as_str()), "{value}");
+    }
 }

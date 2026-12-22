@@ -1,7 +1,7 @@
 # ADR 0008: REST API server
 
-- Status: Accepted (framework and endpoints: issue #75; parallel searches: issue #76, option A; accepted by Dominik on 2026-12-22)
-- Issues: [#75](https://github.com/dominik-skorka/gomoku-rs/issues/75), [#76](https://github.com/dominik-skorka/gomoku-rs/issues/76)
+- Status: Accepted (framework and endpoints: issue #75; parallel searches: issue #76, option A; OpenAPI document: issue #78, option A; accepted by Dominik on 2026-12-22)
+- Issues: [#75](https://github.com/dominik-skorka/gomoku-rs/issues/75), [#76](https://github.com/dominik-skorka/gomoku-rs/issues/76), [#78](https://github.com/dominik-skorka/gomoku-rs/issues/78)
 
 ## Context
 
@@ -62,11 +62,28 @@ A in all three.
   embedded in the binary would need an export for each change in Rust. A
   derive crate would be a new dependency with another output than
   pydantic's.
+- Rate limits are a module of our own (about 200 lines with the reading of
+  Python's limit texts): a fixed window per client address and endpoint, in
+  memory, because the server is one process. Fixed windows let a client send
+  twice the limit around the end of a window; Python has the same property.
+- CORS comes from `tower-http` with only its `cors` feature. Rules that a
+  browser relies on are better not written twice.
+- The OpenAPI document is a JSON file in the crate. Deriving it from the Rust
+  types (`utoipa`) would be a new dependency, and the requests are validated
+  by hand, so their schemas would be written by hand anyway. Python's
+  document cut down at the start would describe Python's internals and have
+  no place for Rust's own endpoints.
 
 ## Consequences
 
 - With more players than cores, requests queue without a limit on the
-  queue's length. Rate limits come with #78.
+  queue's length; the limit of 30 moves per minute and client slows its
+  growth.
+- `X-Forwarded-For` counts only from a peer on the same machine. Behind a
+  proxy on another machine all clients share one limit, because trusting the
+  header from anyone would let a client choose its address.
+- A new endpoint or field must be added to `openapi.json` by hand. The test
+  finds a missing endpoint only if Python has it too.
 - `minimax` and `negamax` have no time limit, and a client may ask for depth
   10: such a search keeps a core for as long as it takes, also after the
   client has gone. Python has the same property.
@@ -86,9 +103,11 @@ A in all three.
 - `crates/gomoku-api/tests/parity_brains.rs`: 60 replies about brains and
   settings (`api_brains.json`); `crates/gomoku-brain/tests/settings_schema.rs`:
   schemas against the parser.
+- `crates/gomoku-api/tests/parity_service.rs`: limits, CORS, versions,
+  evaluation and the OpenAPI document (`api_service.json`).
 - `tests/server.rs`: `/healthz` during a search on a single server thread,
   two searches behind one permit, an abandoned request, request ids, body
-  limit.
+  limit, clients behind a proxy.
 - `tests/binary.rs`: SIGTERM and SIGINT during a search, a second signal, an
   invalid `gomoku.toml`.
 - Unit tests of the time cap with the cases of Python's `test_time_cap.py`.
