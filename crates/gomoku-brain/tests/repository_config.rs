@@ -1,12 +1,22 @@
 //! The repository's own `gomoku.toml` (#59): it loads, every alias in it
 //! resolves to a brain, it equals the Python reference implementation's
-//! file (the parity fixture) apart from the documented differences, and
-//! the CLI's walk-up from inside the repository finds it.
+//! file (the parity fixture) apart from the documented differences and the
+//! values tuned in Rust ([`TUNED`]), and the CLI's walk-up from inside the
+//! repository finds it.
 
 use std::path::{Path, PathBuf};
 
 use gomoku_brain::resolve_spec;
 use gomoku_core::settings::{Settings, find_config_file_with};
+use toml::Value;
+
+/// The brain settings tuned for the Rust engine (#69): alias, key, Python's
+/// value (`None` where its file leaves the default) and ours. Every other
+/// value must equal Python's.
+const TUNED: [(&str, &str, Option<i64>, i64); 2] = [
+    ("threat", "pns_nodes", Some(120_000), 480_000),
+    ("threat", "probe_threads", None, 4),
+];
 
 /// The repository root (two levels above this crate).
 fn repository_root() -> PathBuf {
@@ -41,11 +51,16 @@ fn every_alias_resolves() {
 }
 
 #[test]
-fn equals_python_config_without_mcts() {
+fn equals_python_config_without_mcts_and_with_the_tuned_values() {
     let fixture = repository_root().join("tests/fixtures/parity/settings/gomoku.toml");
     let mut python = Settings::from_file(&fixture).expect("Python gomoku.toml loads");
     // mcts is not ported; [evaluation] and [bitboard] are not interpreted.
     assert!(python.brains.remove("mcts").is_some(), "Python ships mcts");
+    for (alias, key, theirs, ours) in TUNED {
+        let table = python.brains[alias].as_table_mut().expect("a table");
+        let old = table.insert(key.to_owned(), Value::Integer(ours));
+        assert_eq!(old, theirs.map(Value::Integer), "Python's {alias}.{key}");
+    }
     assert_eq!(repository_config(), python);
 }
 

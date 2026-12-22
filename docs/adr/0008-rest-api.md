@@ -71,7 +71,9 @@ A in all three.
   10: such a search keeps a core for as long as it takes, also after the
   client has gone. Python has the same property.
 - A client may set `probe_threads` up to 64, so one search can use more than
-  its core. The default is 1.
+  its core. The default is 1, but `threat` in the repository's `gomoku.toml`
+  sets 4 (#69), so parallel searches of it share the cores. On a server with
+  several players at once, set 1 there.
 - The server has no authentication. It listens on `127.0.0.1` unless told
   otherwise.
 - Accepted values follow pydantic only as far as the fixture shows; the

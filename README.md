@@ -109,8 +109,8 @@ gomoku play --black alphabeta,depth=10,time_limit_s=0.5 --white negamax,depth=2
 gomoku play --black alphabeta --white threat --board-size 15
 gomoku play --black alphabeta,vcf_depth=20,qs_vcf_depth=6,defence_policy=constrained
 
-# The threat brain; Python's shipped [brains.threat] alias in gomoku.toml
-# plays as it is. Dotted keys reach nested tables.
+# The threat brain with the [brains.threat] alias of gomoku.toml (tuned in
+# Rust); Python's shipped alias plays as it is too. Dotted keys reach nested tables.
 gomoku play --black threat --white alphabeta --board-size 15
 gomoku play --black threat,time_limit_s=2,fallback.depth=3,threats.own.split_threes=true
 
@@ -146,9 +146,12 @@ threads: the move is the same, unless a time limit is reached, and comes
 sooner. The limits of the probes count too (`pns_time_s` of `threat`,
 `vcf_breaker_time_s` of `alphabeta`), also with `time_limit_s = 0`. Use at
 most as many threads as the computer has cores: more slow each probe down.
-Leave it at 1 in `gomoku match` with several `--jobs`, where the
-games already use the cores. As in Python, `[diagnostics] top_candidates` is recorded as the
-`alphabeta` setting of that name unless the alias sets it.
+The repository's `gomoku.toml` sets 4 for `threat`. In `gomoku match` and
+`gomoku review` with several `--jobs` the games already use the cores, so
+set 1 there: `--a threat,probe_threads=1`. An engine from a revision
+before #74 (`rev=`) starts with this file only with that setting, because
+it accepts no other value. As in Python, `[diagnostics] top_candidates` is
+recorded as the `alphabeta` setting of that name unless the alias sets it.
 
 ### Match
 
@@ -174,9 +177,8 @@ differ from Python's for the same `--seed` ([docs/PARITY.md](docs/PARITY.md)).
 
 A quick tactical check before a long match: A (the baseline) and B (the
 candidate) play a few games as in `match`, and an *oracle*, a proof-number
-threat search with a much larger budget than the brains get, judges every
-engine move. It finds five kinds of blunder: a missed win, a missed block,
-a losing move (with a move that held), an unsound proof, and a claimed
+threat search with its own budget, judges every engine move. It finds five
+kinds of blunder: a missed win, a missed block, a losing move (with a move that held), an unsound proof, and a claimed
 forced win the game did not bear out. The oracle is an engine without a
 brain that answers only these threat-search requests; it runs from A's
 revision by default (`--oracle-rev REV`, or `worktree` for the running
@@ -190,11 +192,16 @@ think-time cost), one that nothing fixes is a BUG.
 
 ```bash
 # The working tree against main, 3 games at a time, the review saved as JSON.
-gomoku review --a brain=threat,rev=main --b brain=threat --games 6 --jobs 3 --out review.json
+gomoku review --a brain=threat,rev=main,probe_threads=1 --b brain=threat,probe_threads=1 \
+    --oracle-nodes 1000000 --games 6 --jobs 3 --out review.json
 
 # A quick look on a small board, without retries or boards in the report.
 gomoku review --a alphabeta,depth=2 --b alphabeta,depth=3 --board-size 9 --no-escalate --no-boards
 ```
+
+The oracle must search more than the brains, or it misses their blunders.
+Its default of 200,000 nodes is below the 480,000 of `threat` in the
+repository's `gomoku.toml`: pass `--oracle-nodes 1000000` for that brain.
 
 The report lists each blunder (B's first) with its retries, its verdict and
 the position, then `Verdict: PASS`, `WARN` or `FAIL`. The command exits 1
@@ -251,7 +258,9 @@ curl -s http://127.0.0.1:8000/v1/move -H 'Content-Type: application/json' -d '{
 
 A search takes at most `[api] max_time_limit_s` seconds (default 10; `minimax`
 and `negamax` have no time limit, so keep their depth low). One search runs
-per CPU core and further requests wait for a free core. Every reply carries
+per CPU core and further requests wait for a free core. `threat` of the
+repository's `gomoku.toml` may use 4 threads in each search: with several
+players at once set its `probe_threads` to 1. Every reply carries
 `X-Request-ID`, the client's value or a new one. The settings
 `defence_policy`, `top_candidates` and `opening_book` belong to the server's
 `gomoku.toml`: no reply shows them and no request can change them. The server
