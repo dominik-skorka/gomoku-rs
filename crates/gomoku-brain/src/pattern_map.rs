@@ -11,8 +11,8 @@
 //! back subtracts the same constant. What a case means is read from a table
 //! filled once by [`five_cells_through`], [`three_defences`] and
 //! [`straight_three_defences`], which stay the only definition of the
-//! patterns. Rust only (ADR 0007, #67): Python scans the board at every node
-//! of its proof-number search, with the same results.
+//! patterns. Rust only (ADR 0007, #67, #73): Python scans the board at every
+//! node of its searches, with the same results.
 
 use std::sync::LazyLock;
 
@@ -131,8 +131,9 @@ fn side(stone: Stone) -> usize {
 /// The case numbers of one position; see the [module](self) documentation.
 ///
 /// The map does not hold the stones: the queries take the board it belongs
-/// to, and the caller plays every move on both.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// to, and the caller plays every move on both. The default is the map of
+/// no board, a placeholder for one that is lent out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PatternMap {
     size: usize,
     /// By cell (row-major), side ([`side`]) and line ([`DIRECTIONS`]).
@@ -227,6 +228,24 @@ impl PatternMap {
         })
     }
 
+    /// [`has_any_four_threat`](crate::threat_detect::has_any_four_threat).
+    pub(crate) fn has_any_four_threat(
+        &self,
+        board: &(impl BoardView + ?Sized),
+        stone: Stone,
+        split: bool,
+    ) -> bool {
+        let table = &**TABLE;
+        scan_cells(board).any(|mv| {
+            self.numbers(mv, stone).iter().any(|&number| {
+                !matches!(
+                    table[usize::from(number)].fours[usize::from(split)],
+                    Four::None
+                )
+            })
+        })
+    }
+
     /// [`find_three_threats`](crate::threat_detect::find_three_threats).
     pub(crate) fn three_threats(
         &self,
@@ -307,7 +326,9 @@ mod tests {
     use crate::pns::unblockable_four_defences;
     use crate::rng::SplitMix64;
     use crate::search_state::SearchState;
-    use crate::threat_detect::{find_four_threats, find_three_threats, find_winning_move};
+    use crate::threat_detect::{
+        find_four_threats, find_three_threats, find_winning_move, has_any_four_threat,
+    };
 
     /// Compares every query with the full scan of `state`; returns how many
     /// queries had an answer, by kind.
@@ -322,6 +343,11 @@ mod tests {
                 let context = format!("{context} {stone:?} split {split}: {:?}", state.cells());
                 let fours = find_four_threats(state, stone, split);
                 assert_eq!(map.four_threats(state, stone, split), fours, "{context}");
+                assert_eq!(
+                    map.has_any_four_threat(state, stone, split),
+                    has_any_four_threat(state, stone, split),
+                    "{context}"
+                );
                 let threes = find_three_threats(state, stone, split);
                 assert_eq!(map.three_threats(state, stone, split), threes, "{context}");
                 let defences = unblockable_four_defences(state, stone, split);

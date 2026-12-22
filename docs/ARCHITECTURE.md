@@ -35,6 +35,9 @@ sides; prints the best time and a checksum of the moves found, so runs on
 two revisions prove the same answers). Run one with
 `cargo run --release -p gomoku-brain --example threat_bench`; `-- 20 1`
 takes 20 positions and one run, small enough for `valgrind --tool=callgrind`.
+`alphabeta_bench` (#73) does the same for `alphabeta` decisions that reach
+the main search, with the shipped alias, the alias at depth 6 and the
+built-in defaults; its checksum covers the node counts too.
 
 ## Interfaces
 
@@ -162,7 +165,12 @@ changed suffix. A `PatternMap` (`pattern_map.rs`, #67) follows the same
 path and holds, for every cell, side and line, the number of its pattern
 (one of 3^8 for the eight neighbours); a move changes at most 32 cells,
 and an expansion reads fives, fours and threes from a table instead of
-scanning the board ([ADR 0007](adr/0007-incremental-threats.md)). It
+scanning the board ([ADR 0007](adr/0007-incremental-threats.md)). A
+`SearchState` can keep the same map (#73): the `alphabeta` main search
+turns it on when it starts, a VCF on its first position with a four to
+play, and VCF, VCT and quiescence then read it through the state; without
+it the state scans the board. PNS takes the map from the state and gives
+it back at the end, so no move updates two maps. It
 runs on `SearchBudget::child(max_time_s)` of the caller's budget and
 returns `PnsStatus` (`Proved(move)`, `Disproved`, `Unknown`). `probe.rs`
 (#31) runs the defence loop both brains end with:
@@ -249,7 +257,7 @@ A new setting is a field of its struct, its default and one line in the list.
 | `BoardView`, `SearchBoard` (traits) | core | Read a position (`size`, row-major `cells`, `stone_count`); change it in place (`make`, `unmake`) ([ADR 0006](adr/0006-search-board.md)) | `interfaces.BoardView`, `SearchBoard` |
 | `Evaluator` (trait) | brain | `evaluate(&dyn BoardView, Stone) -> i64`, leaf score ([ADR 0005](adr/0005-strategy-traits.md)) | `interfaces.Evaluator` |
 | `MoveGenerator` (trait) | brain | `candidates(&dyn BoardView, Stone) -> Vec<Move>`, search order | `interfaces.MoveGenerator` |
-| `SearchState` | brain | Mutable `SearchBoard` with an undo stack and an incremental Zobrist hash | `gomoku_brain.search_state` |
+| `SearchState` | brain | Mutable `SearchBoard` with an undo stack, an incremental Zobrist hash and, once a search asks for it, the threat map | `gomoku_brain.search_state` |
 | `zobrist::{hash_board, TranspositionTable}` | brain | Rust's own compile-time keys; TT with Python's replacement and generation rules | `gomoku_brain.zobrist` |
 | `alphabeta_ordering::*`, `line_patterns::*` | brain | Move classification for the `alphabeta` ordering: `check_win`, `split_threats`, `find_urgent_move`, four and three threats; `line_patterns::Cells<N>` holds their 0-3 cells on the stack | `gomoku_brain.alphabeta_ordering`, `line_patterns`, `evaluate_jit` kernels |
 | `priors::compute_priors` | brain | Normalised pattern priors of candidates, bit-equal to Python's JIT kernel | `gomoku_brain.priors` |
@@ -592,5 +600,5 @@ accepted differences.
 - [ADR 0004](adr/0004-cli-libraries.md): command-line parsing and terminal input.
 - [ADR 0005](adr/0005-strategy-traits.md): `Evaluator` and `MoveGenerator` as traits (supersedes the strategy part of ADR 0003).
 - [ADR 0006](adr/0006-search-board.md): `BoardView` / `SearchBoard` traits, `SearchState`, Zobrist keys and the transposition table.
-- [ADR 0007](adr/0007-incremental-threats.md): the pattern map that keeps the threats of the proof-number search up to date.
+- [ADR 0007](adr/0007-incremental-threats.md): the pattern map that keeps the threats of a search up to date.
 - [ADR 0008](adr/0008-rest-api.md): the REST API server and how it runs searches.

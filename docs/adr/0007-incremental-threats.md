@@ -1,6 +1,6 @@
-# ADR 0007: Incremental threats in the proof-number search
+# ADR 0007: Incremental threats in the forced-win searches
 
-- Status: Accepted (issue #67 and its plan, option A, accepted by Dominik on 2026-12-22)
+- Status: Accepted (issue #67 and its plan, option A, accepted by Dominik on 2026-12-22); amended by #73 (plan option A, accepted on 2026-12-22), see [below](#amendment-the-map-in-searchstate-73)
 - Issue: [#67](https://github.com/dominik-skorka/gomoku-rs/issues/67), part of [#70](https://github.com/dominik-skorka/gomoku-rs/issues/70)
 
 ## Context
@@ -53,7 +53,8 @@ examples took 32 s instead of 19 s.
   fixture changed.
 - Code that plays a move on the state of a running PNS must play it on the
   map too if threats are read afterwards.
-- VCF and VCT still scan the board. They could use the map later.
+- VCF and VCT still scan the board. They could use the map later (done in
+  #73, below).
 
 ## Validation
 
@@ -72,3 +73,75 @@ examples took 32 s instead of 19 s.
 | `pns_bench`, 200,000 nodes on 15x15, best of 3 | 0.553 s | 0.251 s |
 | 24 `threat` decisions with `gomoku.toml`, one run | 3.99 s | 1.47 s |
 | `threat_bench 200 1` checksum | `8112d68ec46fe31d` | the same |
+
+## Amendment: the map in `SearchState` (#73)
+
+### Context
+
+VCF, VCT and quiescence still scanned the board at every node. With the
+`alphabeta` alias of `gomoku.toml`, which runs a VCF at quiescence leaves,
+these scans took more than half of the instructions of the main search.
+These searches play on one `SearchState`, one inside the other.
+
+### Alternatives
+
+| Option | Pros | Cons |
+|---|---|---|
+| A. An optional map in `SearchState`, created on demand | `make` and `unmake` keep it right in one place; it survives from one VCF to the next | A state has two forms, with and without a map |
+| B. A map in every `SearchState` | One form | Paid for by states that never look for threats |
+| C. A map owned by `ThreatSearch` | `SearchState` unchanged | Built again for every VCF at a quiescence leaf; each caller updates it next to every move |
+
+### Decision
+
+Option A. It replaces "owned by the PNS search" in the decision above.
+
+- `SearchState` answers for fives, fours and threes: from the map when it
+  keeps one, else with the full scans (always for `Stone::Empty`). Equality
+  of states ignores the map, which follows from the cells.
+- The `alphabeta` main search creates the map when it starts. A VCF creates
+  it at the first position that has a four to play, so a VCF that ends at
+  its first position builds no map.
+- PNS takes the map from the state, or a new one, and gives it back at the
+  end. It lends it to the state while the root checks the defender's VCF.
+  So no move updates two maps, and PNS still leaves out the moves it plays
+  only to link a child.
+- The 9.6% that ruled out option B of #67 no longer counts against it: only
+  searches that use the map build it, and `quiesce` now reads it. The
+  `alphabeta` part of `bench_depth3` executes 11% fewer instructions than on
+  `main` (0.225 G against 0.254 G).
+- `vct_defence_moves` looks for counter-fours with `FoursBefore` as before.
+
+### Consequences
+
+- Moves, results, node counts and clock reads are unchanged; no fixture
+  changed.
+- A state that has a map updates it with every move, also in searches that
+  do not read it. Copies for parallel probes copy the map (16 bytes per
+  cell, 3.6 kB on 15x15).
+- New code that needs threats of a `SearchState` should ask the state.
+
+### Validation
+
+- Seeded tests compare VCF, VCT, `vct_defence_moves`,
+  `classify_vcf_breakers` and `quiesce` on a state that always scans, one
+  that gets the map on demand and one that starts with it: equal results,
+  cache entries and clock reads, for both sides, on board sizes 5-25, with
+  every switch of the threat space these searches read, and for `quiesce`
+  with timeouts.
+- Debug builds, the parity tests included, compare the map with a new one at
+  the end of every VCF, VCT, PNS, breaker classification and main search,
+  timeouts included.
+- Callgrind instructions, `main` c7cc971 against this change; the
+  checksums are equal:
+
+| | main | this change |
+|---|---|---|
+| `alphabeta_bench 10 alias` (`[brains.alphabeta]`, main search) | 9.93 G | 4.72 G (-52%) |
+| `alphabeta_bench 2 depth6` (the same at depth 6) | 32.87 G | 14.95 G (-55%) |
+| `alphabeta_bench 20 defaults` (built-in settings) | 11.43 G | 9.49 G (-17%) |
+| `threat_bench 20 1` | 13.17 G | 6.75 G (-49%) |
+| `pns_bench` | 2.80 G | 2.80 G (0%) |
+| 10 `[brains.threat]` decisions of recorded games, 120,000 PNS nodes, 1 thread | 8.45 G | 8.28 G (-2%) |
+
+- `threat_bench 200 1` keeps the checksum `8112d68ec46fe31d` and takes 6.4 s
+  instead of 9.1 s (two runs each).

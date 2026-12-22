@@ -50,7 +50,12 @@ pub(crate) fn near_cells(board: &(impl BoardView + ?Sized), radius: usize) -> Ne
     }
     let radius = radius.min(size - 1);
     // Stones spread sideways, then over the rows above and below.
-    let wide = stones.map(|row| (1..=radius).fold(row, |near, d| near | row << d | row >> d));
+    // A loop, not `stones.map`: the compiler does not always inline that,
+    // and then every scan executes more instructions (#73).
+    let mut wide = stones;
+    for row in &mut wide[..size] {
+        *row = (1..=radius).fold(*row, |near, d| near | *row << d | *row >> d);
+    }
     let on_board = (1 << size) - 1;
     let mut rows = [0; MAX_BOARD_SIZE];
     for (r, row) in rows[..size].iter_mut().enumerate() {
