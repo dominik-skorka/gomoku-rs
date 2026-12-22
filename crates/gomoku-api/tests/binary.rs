@@ -18,12 +18,13 @@ struct Server {
 }
 
 impl Server {
-    /// Starts the server on a free port; its searches take `limit`.
+    /// Starts the server on a free port; its searches take `limit`, and it
+    /// answers 3 requests of a client to an endpoint.
     fn start(name: &str, limit: Duration) -> Self {
         let file = format!("gomoku-api-{}-{name}.toml", std::process::id());
         let config = std::env::temp_dir().join(file);
         let toml = format!(
-            "[api]\nmax_time_limit_s = {}\n[brains.slow]\ntype = \"alphabeta\"\ndepth = 10\n",
+            "[api]\nmax_time_limit_s = {}\nrate_limit_default = \"3/hour\"\n[brains.slow]\ntype = \"alphabeta\"\ndepth = 10\n",
             limit.as_secs_f64()
         );
         std::fs::write(&config, toml).unwrap();
@@ -125,15 +126,49 @@ fn a_second_signal_stops_at_once() {
 
 #[test]
 fn an_invalid_config_is_an_error() {
-    let config = std::env::temp_dir().join(format!("gomoku-api-{}-bad.toml", std::process::id()));
-    std::fs::write(&config, "[api]\nmax_time_limit_s = 601\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_gomoku-api"))
-        .args(["--port", "0"])
-        .env("GOMOKU_CONFIG", &config)
-        .output()
+    for (index, (field, value)) in [
+        ("max_time_limit_s", "601"),
+        ("rate_limit_compute", "\"often\""),
+        ("cors_origins", "[\"localhost\"]"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let file = format!("gomoku-api-{}-bad{index}.toml", std::process::id());
+        let config = std::env::temp_dir().join(file);
+        std::fs::write(&config, format!("[api]\n{field} = {value}\n")).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_gomoku-api"))
+            .args(["--port", "0"])
+            .env("GOMOKU_CONFIG", &config)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&config).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{field}");
+        assert!(output.stdout.is_empty(), "{field}: the server started");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(&format!("api.{field}")), "{stderr}");
+    }
+}
+
+/// The server knows the peer's address, or every client would share a limit.
+#[test]
+fn a_proxy_on_this_machine_names_its_clients() {
+    let server = Server::start("proxy", SEARCH_TIME);
+    let status = |client: &str| {
+        let mut stream = TcpStream::connect(&server.address).unwrap();
+        write!(
+            stream,
+            "GET /healthz HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+             X-Forwarded-For: {client}\r\n\r\n"
+        )
         .unwrap();
-    std::fs::remove_file(&config).unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("api.max_time_limit_s"), "{stderr}");
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        reply.split(' ').nth(1).unwrap().to_owned()
+    };
+    for _ in 0..3 {
+        assert_eq!(status("192.0.2.1"), "200");
+    }
+    assert_eq!(status("192.0.2.1"), "429");
+    assert_eq!(status("192.0.2.2"), "200");
 }

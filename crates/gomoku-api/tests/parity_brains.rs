@@ -25,7 +25,7 @@ fn fixture() -> Value {
 
 async fn get(config: &str, path: &str) -> (u64, String) {
     let settings = Settings::from_toml_str(config).unwrap();
-    let app = gomoku_api::router(settings, NonZeroUsize::MIN);
+    let app = gomoku_api::router(settings, NonZeroUsize::MIN).unwrap();
     let request = Request::get(path).body(Body::empty()).unwrap();
     let response = app.oneshot(request).await.unwrap();
     let status = response.status().as_u16().into();

@@ -450,3 +450,19 @@ top_candidates = 10
 # alphabeta and threat; minimax and negamax have no time limit.
 # Default: 10 | Valid range: 0–600 | 0 = no upper limit
 max_time_limit_s = 10
+
+# Requests one client address may send to one endpoint; more get status 429.
+# Format: "<count>/<unit>" or "<count> per <n> <unit>s" with second, minute,
+# hour, day, month (30 days) or year (360 days); several joined by ";".
+# Default: "120/minute" | "" = no limit
+rate_limit_default = "120/minute"
+
+# Moves one client address may ask for (POST /v1/move), counted besides
+# rate_limit_default.
+# Default: "30/minute" | "" = no limit of its own
+rate_limit_compute = "30/minute"
+
+# Origins whose web pages may call the API from a browser, with cookies,
+# e.g. ["http://localhost:5173"].  ["*"] allows every page.
+# Default: [] = none
+cors_origins = []

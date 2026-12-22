@@ -95,7 +95,7 @@ fn expected(case: &Value) -> (u64, Value) {
 async fn replies_match_python() {
     let fixture = fixture();
     let settings = Settings::from_toml_str(fixture["config"].as_str().unwrap()).unwrap();
-    let app = gomoku_api::router(settings, NonZeroUsize::new(2).unwrap());
+    let app = gomoku_api::router(settings, NonZeroUsize::new(2).unwrap()).unwrap();
     let cases = fixture["cases"].as_array().unwrap();
     assert!(cases.len() > 300, "{} cases", cases.len());
     let mut failures = Vec::new();

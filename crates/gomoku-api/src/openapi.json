@@ -1,0 +1,727 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Gomoku API (v1)",
+    "description": "REST API of the Gomoku engine. `GET /versions` lists the API versions; the header `API-Version` names the one that answered.",
+    "version": "1"
+  },
+  "paths": {
+    "/v1": {
+      "get": {
+        "summary": "This API version",
+        "operationId": "version_home_v1_get",
+        "tags": [
+          "meta"
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionInfo"
+                }
+              }
+            },
+            "description": "The reply."
+          }
+        }
+      }
+    },
+    "/v1/brains": {
+      "get": {
+        "summary": "The brains and the JSON Schemas of their settings",
+        "operationId": "list_brains_v1_brains_get",
+        "tags": [
+          "brains"
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainsResponse"
+                }
+              }
+            },
+            "description": "The reply."
+          }
+        }
+      }
+    },
+    "/v1/brains/{name}/settings": {
+      "get": {
+        "summary": "The settings a brain plays with on this server",
+        "operationId": "get_brain_settings_v1_brains__name__settings_get",
+        "tags": [
+          "brains"
+        ],
+        "parameters": [
+          {
+            "description": "A brain type or an alias.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainSettingsResponse"
+                }
+              }
+            },
+            "description": "The reply."
+          },
+          "404": {
+            "description": "No brain has this name."
+          },
+          "422": {
+            "description": "The alias in the server's `gomoku.toml` is invalid."
+          }
+        }
+      }
+    },
+    "/v1/move": {
+      "post": {
+        "summary": "The move of a brain in a position",
+        "description": "The server keeps no games: every request carries the whole board. The search time is limited by the server; a request may wait for a free processor.",
+        "operationId": "post_move_v1_move_post",
+        "tags": [
+          "moves"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveResponse"
+                }
+              }
+            },
+            "description": "The reply."
+          },
+          "404": {
+            "description": "No brain has this name."
+          },
+          "422": {
+            "description": "The body is not a valid request."
+          },
+          "429": {
+            "description": "The client has sent more requests than the server allows."
+          }
+        }
+      }
+    },
+    "/v1/evaluate": {
+      "post": {
+        "summary": "The static score of a position",
+        "description": "No brain and no search.",
+        "operationId": "post_evaluate_v1_evaluate_post",
+        "tags": [
+          "evaluate"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluateResponse"
+                }
+              }
+            },
+            "description": "The reply."
+          },
+          "422": {
+            "description": "The body is not a valid request."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Board": {
+        "description": "A square board. Without a grid it is empty.",
+        "properties": {
+          "grid": {
+            "description": "One list per row, from row 1 down: 0 empty, 1 black, 2 white. Empty, or `size` rows of `size` cells.",
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/Stone"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "occupied": {
+            "description": "Not used; accepted because Python's clients send it.",
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "size": {
+            "default": 15,
+            "maximum": 25.0,
+            "minimum": 5.0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "BrainInfo": {
+        "description": "A brain.",
+        "properties": {
+          "name": {
+            "description": "Its type, the value of `brain` in a move request.",
+            "type": "string"
+          },
+          "settings_schema": {
+            "description": "JSON Schema of the settings that `brain_overrides` may change.",
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "settings_schema"
+        ],
+        "type": "object"
+      },
+      "BrainSettingsResponse": {
+        "description": "The settings of a brain on this server.",
+        "properties": {
+          "name": {
+            "description": "The brain type or alias that was asked for.",
+            "type": "string"
+          },
+          "settings": {
+            "description": "The settings of a move without `brain_overrides`: the alias of the server's `gomoku.toml`, defaults for the rest, and the server's time limit.",
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": {
+            "description": "The brain type, also when `name` is an alias.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "settings"
+        ],
+        "type": "object"
+      },
+      "BrainsResponse": {
+        "description": "The brains of this server.",
+        "properties": {
+          "brains": {
+            "items": {
+              "$ref": "#/components/schemas/BrainInfo"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "brains"
+        ],
+        "type": "object"
+      },
+      "CandidateInfo": {
+        "description": "A move with its score.",
+        "properties": {
+          "move": {
+            "$ref": "#/components/schemas/Move-Output"
+          },
+          "score": {
+            "type": "number"
+          },
+          "score_type": {
+            "default": "eval",
+            "type": "string"
+          }
+        },
+        "required": [
+          "move",
+          "score"
+        ],
+        "type": "object"
+      },
+      "EvaluateRequest": {
+        "description": "A position to score.",
+        "additionalProperties": false,
+        "properties": {
+          "board": {
+            "description": "The position.",
+            "$ref": "#/components/schemas/Board"
+          },
+          "side_to_move": {
+            "description": "The side the score is for: 1 black, 2 white.",
+            "$ref": "#/components/schemas/Stone"
+          }
+        },
+        "required": [
+          "board",
+          "side_to_move"
+        ],
+        "type": "object"
+      },
+      "EvaluateResponse": {
+        "description": "The score of a position.",
+        "properties": {
+          "score": {
+            "description": "Higher is better for `side_to_move`; between -99000 and 99000.",
+            "type": "number"
+          }
+        },
+        "required": [
+          "score"
+        ],
+        "type": "object"
+      },
+      "Move-Output": {
+        "description": "A cell; `row` and `col` count from 0.",
+        "properties": {
+          "col": {
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "position": {
+            "description": "The cell as players write it, e.g. `H8`.",
+            "readOnly": true,
+            "type": "string"
+          },
+          "row": {
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "row",
+          "col",
+          "position"
+        ],
+        "type": "object"
+      },
+      "MoveDiagnostics": {
+        "description": "How a move was chosen. This server does not send it yet.",
+        "properties": {
+          "alternative_best": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CandidateInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "board_stones": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "chosen_move": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Move-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision_path": {
+            "default": "",
+            "type": "string"
+          },
+          "eval_after": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "eval_before": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "move_number": {
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "opp_threats": {
+            "$ref": "#/components/schemas/ThreatInfo",
+            "default": {
+              "four_threats": 0,
+              "three_threats": 0
+            }
+          },
+          "our_threats": {
+            "$ref": "#/components/schemas/ThreatInfo",
+            "default": {
+              "four_threats": 0,
+              "three_threats": 0
+            }
+          },
+          "search_stats": {
+            "$ref": "#/components/schemas/SearchStats",
+            "default": {}
+          },
+          "stone": {
+            "$ref": "#/components/schemas/Stone"
+          },
+          "think_time_ms": {
+            "default": 0,
+            "type": "integer"
+          },
+          "top_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateInfo"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "move_number",
+          "stone"
+        ],
+        "type": "object"
+      },
+      "MoveRequest": {
+        "description": "A position and the brain that is to play.",
+        "additionalProperties": false,
+        "properties": {
+          "board": {
+            "description": "The position, with at least one empty cell.",
+            "$ref": "#/components/schemas/Board"
+          },
+          "brain": {
+            "description": "A brain type, or an alias of the server's `gomoku.toml`.",
+            "type": "string"
+          },
+          "brain_overrides": {
+            "description": "Settings for this move only; `GET /v1/brains` lists them.",
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagnostics": {
+            "description": "Accepted, without effect: this server does not send diagnostics yet.",
+            "default": false,
+            "type": "boolean"
+          },
+          "side_to_move": {
+            "description": "The side to play: 1 black, 2 white.",
+            "$ref": "#/components/schemas/Stone"
+          }
+        },
+        "required": [
+          "board",
+          "side_to_move",
+          "brain"
+        ],
+        "type": "object"
+      },
+      "MoveResponse": {
+        "description": "The chosen move.",
+        "properties": {
+          "brain": {
+            "description": "The brain type, also when the request named an alias.",
+            "type": "string"
+          },
+          "diagnostics": {
+            "description": "Always null.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MoveDiagnostics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "move": {
+            "description": "The move.",
+            "$ref": "#/components/schemas/Move-Output"
+          }
+        },
+        "required": [
+          "move",
+          "brain"
+        ],
+        "type": "object"
+      },
+      "SearchStats": {
+        "description": "Counters of a search.",
+        "properties": {
+          "aspiration_resets": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "depth_reached": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "iterations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nodes_searched": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "qs_nodes_searched": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "time_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tt_hits": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tt_probes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tt_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "Stone": {
+        "description": "0 empty, 1 black, 2 white.",
+        "enum": [
+          0,
+          1,
+          2
+        ],
+        "type": "integer"
+      },
+      "ThreatInfo": {
+        "description": "The threats of one side.",
+        "properties": {
+          "four_threats": {
+            "default": 0,
+            "type": "integer"
+          },
+          "three_threats": {
+            "default": 0,
+            "type": "integer"
+          },
+          "vcf_result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vct_result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "VersionInfo": {
+        "description": "An API version.",
+        "properties": {
+          "deprecated": {
+            "description": "Since when the version is deprecated.",
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "openapi": {
+            "description": "The OpenAPI document of the version.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The start of every path of the version.",
+            "type": "string"
+          },
+          "released": {
+            "description": "The date of the first release.",
+            "format": "date",
+            "type": "string"
+          },
+          "status": {
+            "description": "A deprecated version still works, until its `sunset`.",
+            "enum": [
+              "stable",
+              "deprecated"
+            ],
+            "type": "string"
+          },
+          "successor": {
+            "description": "The version that replaces this one.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sunset": {
+            "description": "After this date the version may be removed.",
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "description": "The name of the version.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "path",
+          "openapi",
+          "status",
+          "released"
+        ],
+        "type": "object"
+      }
+    }
+  }
+}

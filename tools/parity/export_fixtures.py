@@ -32,7 +32,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 19
+GENERATOR_VERSION = 20
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -3775,6 +3775,159 @@ def api_brains_fixture() -> list[dict[str, Any]]:
     return rows
 
 
+API_LIMIT_TEXTS = (
+    *("5/minute", "5 / minute", "10 per minute", "10 PER Minute", "1/second", "7/hour", "7/day", "2/month", "1/year"),
+    *("10/2 minutes", "10/2minute", "10 per 2 hours", "5/minutes", "5/minute; 100/hour", "5/minute,100/hour"),
+    *("5/minute|100/hour", "5/minute;", ";5/minute", "05/minute", "0/minute", "5/0 minutes", " 5/minute ", "5/minute 7/hour"),
+    *("abc", " ", "minute", "/minute", "5", "5/", "5/fortnight", "-5/minute", "1.5/minute", "5/min", "5 minute"),
+)
+"""Rate limits as ``[api]`` may write them; the empty text turns a limit off."""
+
+
+def api_service_scenarios(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``{name, api, requests}``: requests sent in order to a new server with the ``[api]`` table ``api``."""
+    off = {"rate_limit_default": "", "rate_limit_compute": ""}
+    empty_board = {"board": {"size": 5}, "side_to_move": 1}
+    move = {**empty_board, "brain": "negamax", "brain_overrides": {"depth": 1}}
+
+    def get(path: str, **headers: str) -> dict[str, Any]:
+        return {"method": "GET", "path": path, "headers": {k.replace("_", "-"): v for k, v in headers.items()}}
+
+    def post(path: str, body: Any, **headers: str) -> dict[str, Any]:
+        return {**get(path, **headers), "method": "POST", "body": body}
+
+    scenarios: list[dict[str, Any]] = []
+
+    def add(name: str, api: dict[str, Any], *requests: dict[str, Any]) -> None:
+        scenarios.append({"name": name, "api": api, "requests": list(requests)})
+
+    limited = {"rate_limit_default": "3/minute", "rate_limit_compute": "2/minute"}
+    paths = ("/healthz", "/versions", "/v1", "/v1/brains", "/v1/openapi.json", "/v1/brains/negamax/settings")
+    for path in paths:
+        # One path at its limit leaves the others alone.
+        other = "/versions" if path == "/healthz" else "/healthz"
+        add(f"default limit of {path}", {"rate_limit_default": "1/minute"}, *[get(path)] * 2, get(other))
+    add("no limit on unknown paths", limited, *[get("/v1/nope")] * 5, *[get("/nope")] * 5, *[get("/v9")] * 5)
+    add("no limit on wrong methods", limited, *[get("/v1/move")] * 5, *[get("/v1/evaluate")] * 5)
+    add("default limit of /v1/evaluate", limited, *[post("/v1/evaluate", empty_board)] * 4)
+    add("invalid requests count", limited, *[post("/v1/evaluate", {})] * 4, *[post("/v1/move", {})] * 4)
+    add("move limit", limited, *[post("/v1/move", move)] * 4, get("/healthz"))
+    roomy = {**limited, "rate_limit_default": "9/minute"}
+    add("invalid moves skip the move limit", roomy, *[post("/v1/move", {})] * 3, *[post("/v1/move", move)] * 3)
+    unknown = {**move, "brain": "no_such_brain"}
+    add("unknown brains count as moves", roomy, *[post("/v1/move", unknown)] * 3, post("/v1/move", {}))
+    empty_side = {**move, "side_to_move": 0}
+    add("side 0 counts as a move", roomy, *[post("/v1/move", empty_side)] * 3)
+    add("limits off", off, *[get("/healthz")] * 5, *[post("/v1/move", move)] * 5)
+    add("only the move limit", {**limited, "rate_limit_default": ""}, *[post("/v1/move", move)] * 3)
+    add("only the default limit", {**limited, "rate_limit_compute": ""}, *[post("/v1/move", move)] * 4)
+    add("the second limit is lower", {"rate_limit_default": "4/minute; 2/hour"}, *[get("/healthz")] * 3)
+    add("the first limit is lower", {"rate_limit_default": "2/minute; 4/hour"}, *[get("/healthz")] * 6)
+    add("a limit of 0", {"rate_limit_default": "0/minute"}, get("/healthz"))
+
+    versions = ("/versions", "/v1", "/v1/", "/v1/nope", "/nope", "/v0", "/v01", "/v10/brains", "/v1x", "/v9", "/v9/", "/V9")
+    add("versions", off, *map(get, versions), post("/v9/move", move), post("/v1/move", {}), get("/v1/openapi.json"))
+
+    listed, foreign = "http://localhost:5173", "http://elsewhere.test"
+    preflight = {
+        "access_control_request_method": "POST",
+        "access_control_request_headers": "content-type,x-request-id",
+    }
+
+    def options(path: str, **headers: str) -> dict[str, Any]:
+        return {**get(path, **headers), "method": "OPTIONS"}
+
+    for name, origins in (("off", []), ("listed", [listed, "https://gomoku.test"]), ("any", ["*"])):
+        add(
+            f"CORS {name}",
+            {"cors_origins": origins, "rate_limit_default": "3/minute"},
+            get("/v1/brains/random/settings"),
+            get("/v1/brains/random/settings", origin=listed),
+            get("/v1/brains/random/settings", origin=foreign),
+            get("/v1/brains/random/settings", origin=listed),
+            get("/healthz", origin=listed, cookie="a=b"),
+            get("/v9", origin=listed),
+            post("/v1/move", {}, origin=listed),
+            *[options("/v1/evaluate", origin=listed, **preflight)] * 5,
+            options("/v1/evaluate", origin=foreign, **preflight),
+            post("/v1/evaluate", empty_board, origin=listed),
+        )
+
+    evaluations: list[dict[str, Any]] = []
+    for position in positions[::4]:
+        size = position["board_size"]
+        rows = [[0] * size for _ in range(size)]
+        for stone, row, col in position["moves"]:
+            rows[row][col] = stone
+        for side in (1, 2):
+            evaluations.append(post("/v1/evaluate", {"board": {"size": size, "grid": rows}, "side_to_move": side}))
+    add("evaluations", off, *evaluations)
+    board = {"size": 5}
+    full = {"size": 5, "grid": [[1, 2, 1, 2, 1]] * 5}
+    invalid = (
+        *({}, [], None, {"board": board}, {"side_to_move": 1}, {**empty_board, "side_to_move": 0}),
+        *({**empty_board, "side_to_move": 3}, {**empty_board, "side_to_move": "2"}, {**empty_board, "side_to_move": True}),
+        *({**empty_board, "brain": "negamax"}, {**empty_board, "zeta": 1}, {"board": 1, "side_to_move": None}),
+        *({"board": {}, "side_to_move": 1}, {"board": {"size": 4}, "side_to_move": 7}, {"board": full, "side_to_move": 1}),
+        *({"board": full, "side_to_move": 0}, {"board": {"size": 5, "grid": [[9]]}, "side_to_move": 1}),
+    )
+    add("invalid evaluations", off, *(post("/v1/evaluate", body) for body in invalid))
+    return scenarios
+
+
+def api_service_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Replies of Python's REST API to :func:`api_service_scenarios`, with the headers that clients read."""
+    import logging
+
+    from fastapi.testclient import TestClient
+    from gomoku_fastapi import deps, limits
+    from gomoku_fastapi.main import create_app
+
+    logging.disable(logging.CRITICAL)
+    kept = ("api-version", "retry-after", "deprecation", "sunset", "link", "vary")
+    scenarios = api_service_scenarios(positions)
+    with built_in_settings():
+        for scenario in scenarios:
+            # JSON strings, lists and numbers are TOML too.
+            api = "".join(f"{key} = {json.dumps(value)}\n" for key, value in scenario["api"].items())
+            Path(os.environ["GOMOKU_CONFIG"]).write_text(f"[api]\nlogfire_console = false\n{api}", encoding="utf-8")
+            deps.reset_settings_cache()
+            limits.limiter.reset()
+            client = TestClient(create_app(), raise_server_exceptions=False)
+            rows = []
+            for request in scenario["requests"]:
+                headers = dict(request["headers"])
+                content = None
+                if "body" in request:
+                    headers["content-type"] = "application/json"
+                    content = json.dumps(request["body"]).encode()
+                response = client.request(request["method"], request["path"], headers=headers, content=content)
+                reply_headers = {
+                    k: v for k, v in response.headers.items() if k in kept or k.startswith("access-control-")
+                }
+                reply = api_reply(response.status_code, response.headers.get("content-type", ""), response.text)
+                row = {**request, "status": response.status_code, "reply_headers": reply_headers, "reply": reply}
+                rows.append(row)
+            scenario["requests"] = rows
+        deps.reset_settings_cache()
+        limits.limiter.reset()
+    logging.disable(logging.NOTSET)
+    return scenarios
+
+
+def api_limit_texts() -> list[dict[str, Any]]:
+    """Each of ``API_LIMIT_TEXTS`` with the limits Python reads in it, ``None`` where it fails."""
+    import limits
+
+    def read(text: str) -> list[str] | None:
+        try:
+            return [str(limit) for limit in limits.parse_many(text)]
+        except ValueError:
+            return None
+
+    return [{"text": text, "limits": read(text)} for text in API_LIMIT_TEXTS]
+
+
 def export_engine_fixtures(out: Path) -> None:
     """Write every fixture except the REST API's."""
     write_json_rows(out / "rules.json", "cases", rules_fixture()["cases"])
@@ -3879,9 +4032,12 @@ def main() -> int:
 
     if not args.only_api:
         export_engine_fixtures(out)
-    api_rows = api_move_fixture(brain_positions())
+    positions = brain_positions()
+    api_rows = api_move_fixture(positions)
     write_json_rows(out / "api_move.json", "cases", api_rows, {"config": API_CONFIG})
     write_json_rows(out / "api_brains.json", "cases", api_brains_fixture(), {"config": API_BRAINS_CONFIG})
+    service_rows = api_service_fixture(positions)
+    write_json_rows(out / "api_service.json", "scenarios", service_rows, {"limit_texts": api_limit_texts()})
     write_json(
         manifest_path,
         {

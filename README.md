@@ -254,6 +254,9 @@ curl -s http://127.0.0.1:8000/v1/move -H 'Content-Type: application/json' -d '{
 | `POST /v1/move` | `board` (`size` 5-25, default 15; `grid` of rows with 0 empty, 1 black, 2 white; no grid is an empty board), `side_to_move` (1 or 2), `brain` (a brain type or an alias), optional `brain_overrides` and `diagnostics` | 200 with `move`, `brain` (its type) and `diagnostics` (always `null`); 404 for an unknown brain; 422 for an invalid request |
 | `GET /v1/brains` | | 200 with `brains`: the brain types, each with `name` and `settings_schema`, the JSON Schema of its settings (limits, defaults, descriptions), from which a client can build a form |
 | `GET /v1/brains/{name}/settings` | `name`: a brain type or an alias | 200 with `name`, `type` and `settings`: what a move without `brain_overrides` plays with, `gomoku.toml` and the time cap included; 404 for an unknown brain; 422 for an invalid alias |
+| `POST /v1/evaluate` | `board` and `side_to_move` as for a move | 200 with `score`, the static score of the position for that side (no search); 422 for an invalid request |
+| `GET /v1` and `GET /versions` | | The API version with its path, status and release date; the list of versions |
+| `GET /v1/openapi.json` | | The OpenAPI document of these `/v1` endpoints |
 | `GET /healthz` | | `{"status": "ok"}` |
 
 A search takes at most `[api] max_time_limit_s` seconds (default 10; `minimax`
@@ -261,11 +264,19 @@ and `negamax` have no time limit, so keep their depth low). One search runs
 per CPU core and further requests wait for a free core. `threat` of the
 repository's `gomoku.toml` may use 4 threads in each search: with several
 players at once set its `probe_threads` to 1. Every reply carries
-`X-Request-ID`, the client's value or a new one. The settings
+`X-Request-ID`, the client's value or a new one, and every reply under `/v1`
+`API-Version: v1`. The settings
 `defence_policy`, `top_candidates` and `opening_book` belong to the server's
-`gomoku.toml`: no reply shows their values and no request can change them. The server
-has no authentication and no rate limits yet: keep it on the local machine. The
-differences from Python's API are listed in [docs/PARITY.md](docs/PARITY.md).
+`gomoku.toml`: no reply shows their values and no request can change them.
+
+One client address may send 120 requests per minute to each endpoint
+(`[api] rate_limit_default`) and ask for 30 moves per minute
+(`rate_limit_compute`); beyond that the reply is 429 with the limit and
+`Retry-After`. Clients behind a proxy share one address, unless the proxy
+runs on the same machine as the server and sends `X-Forwarded-For`. Web pages
+of other origins cannot call the API until `cors_origins` lists them. The
+server has no authentication: keep it on the local machine. The differences
+from Python's API are listed in [docs/PARITY.md](docs/PARITY.md).
 
 ## Build and test
 

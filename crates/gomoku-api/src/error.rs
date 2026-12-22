@@ -1,7 +1,7 @@
 //! Failed requests as HTTP responses.
 
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ pub struct Issue {
     pub msg: String,
 }
 
-/// Why a request got no move.
+/// Why a request failed.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ApiError {
     /// The body does not describe a request.
@@ -52,6 +52,9 @@ pub enum ApiError {
     /// paths).
     #[error("server-only settings cannot be overridden: {}", .0.join(", "))]
     ServerOnly(Vec<String>),
+    /// The client has sent more requests than this limit allows.
+    #[error("more than {0}")]
+    RateLimited(String),
     /// The search failed; the cause is in the server's log.
     #[error("Internal Server Error")]
     Internal,
@@ -62,6 +65,7 @@ impl ApiError {
         match self {
             Self::UnknownBrain { .. } => StatusCode::NOT_FOUND,
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::UNPROCESSABLE_ENTITY,
         }
@@ -84,12 +88,19 @@ impl ApiError {
                 detail["server_only"] = json!(settings);
                 detail
             }
+            Self::RateLimited(limit) => json!({"error": "rate_limit_exceeded", "limit": limit}),
         }
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.status(), Json(json!({"detail": self.detail()}))).into_response()
+        let mut response = (self.status(), Json(json!({"detail": self.detail()}))).into_response();
+        if matches!(self, Self::RateLimited(_)) {
+            // Seconds; as in Python the same for every limit.
+            let wait = HeaderValue::from_static("60");
+            response.headers_mut().insert(header::RETRY_AFTER, wait);
+        }
+        response
     }
 }

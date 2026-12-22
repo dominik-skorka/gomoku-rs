@@ -18,6 +18,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
 toml.workspace = true
+tower-http = { version = "0.7.1", default-features = false, features = ["cors"] }
 
 [dev-dependencies]
 http-body-util = "0.1"
