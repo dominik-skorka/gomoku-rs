@@ -137,11 +137,21 @@ fn an_invalid_config_is_an_error() {
         let file = format!("gomoku-api-{}-bad{index}.toml", std::process::id());
         let config = std::env::temp_dir().join(file);
         std::fs::write(&config, format!("[api]\n{field} = {value}\n")).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_gomoku-api"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gomoku-api"))
             .args(["--port", "0"])
             .env("GOMOKU_CONFIG", &config)
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .unwrap();
+        // A server that started would never end by itself.
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(20) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        // Fails only when it has ended.
+        let _ = child.kill();
+        let output = child.wait_with_output().unwrap();
         std::fs::remove_file(&config).unwrap();
         assert_eq!(output.status.code(), Some(1), "{field}");
         assert!(output.stdout.is_empty(), "{field}: the server started");

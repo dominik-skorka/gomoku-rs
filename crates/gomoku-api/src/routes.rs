@@ -129,7 +129,6 @@ pub fn router(
         )
         .route("/versions", limited(get(versions::list)))
         .route("/v1", limited(get(versions::home)))
-        .route("/v1/", limited(get(versions::home)))
         .route("/v1/openapi.json", limited(get(versions::openapi)))
         .route("/v1/move", limited(post(choose_move)))
         .route("/v1/evaluate", limited(post(evaluate_board)))

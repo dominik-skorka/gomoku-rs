@@ -3901,7 +3901,9 @@ def api_service_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]
                 if "body" in request:
                     headers["content-type"] = "application/json"
                     content = json.dumps(request["body"]).encode()
-                response = client.request(request["method"], request["path"], headers=headers, content=content)
+                response = client.request(
+                    request["method"], request["path"], headers=headers, content=content, follow_redirects=False
+                )
                 reply_headers = {
                     k: v for k, v in response.headers.items() if k in kept or k.startswith("access-control-")
                 }

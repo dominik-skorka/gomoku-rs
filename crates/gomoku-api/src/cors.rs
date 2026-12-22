@@ -44,18 +44,58 @@ pub fn layer(origins: &[String]) -> Result<Option<CorsLayer>, SettingsError> {
     Ok(Some(layer))
 }
 
-/// `*` or `scheme://host[:port]`, the only form a browser sends. A path or a
-/// final `/` would never match.
+/// `*` or an origin as a browser sends it: `scheme://host[:port]`. Refuses
+/// what would never match, such as a final `/` or `http://*.example.com`, and
+/// `null`, which stands for any sandboxed page or local file.
 fn parse(origin: &str) -> Result<HeaderValue, SettingsError> {
-    let host = origin.split_once("://").map(|(_, host)| host);
-    let valid = origin == "*" || host.is_some_and(|host| !host.is_empty() && !host.contains('/'));
+    let usable = |c: char| c.is_ascii_graphic() && !c.is_ascii_uppercase();
+    let is_origin = origin.split_once("://").is_some_and(|(scheme, host)| {
+        !scheme.is_empty()
+            && !host.is_empty()
+            && origin.chars().all(usable)
+            && !host.contains(['/', '?', '#', '*', '@'])
+    });
     HeaderValue::from_str(origin)
         .ok()
-        .filter(|_| valid)
+        .filter(|_| origin == "*" || is_origin)
         .ok_or_else(|| SettingsError::Invalid {
             field: "api.cors_origins".to_owned(),
             reason: format!(
                 "{origin:?} is not an origin such as \"http://localhost:5173\", nor \"*\""
             ),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origins_that_never_match_are_refused() {
+        for good in [
+            "*",
+            "http://localhost:5173",
+            "https://a.b",
+            "http://[::1]:80",
+        ] {
+            assert!(parse(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "null",
+            "localhost:5173",
+            "://a",
+            "http://",
+            "http://a/",
+            "http://a?q",
+            "http://a#f",
+            "http://u@a",
+            "http://*.example.com",
+            "http://a b",
+            "http://LocalHost",
+            "http://żółw.pl",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
 }

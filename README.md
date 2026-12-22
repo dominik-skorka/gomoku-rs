@@ -265,7 +265,7 @@ per CPU core and further requests wait for a free core. `threat` of the
 repository's `gomoku.toml` may use 4 threads in each search: with several
 players at once set its `probe_threads` to 1. Every reply carries
 `X-Request-ID`, the client's value or a new one, and every reply under `/v1`
-`API-Version: v1`. The settings
+`API-Version: v1`, except answers to CORS preflights. The settings
 `defence_policy`, `top_candidates` and `opening_book` belong to the server's
 `gomoku.toml`: no reply shows their values and no request can change them.
 
