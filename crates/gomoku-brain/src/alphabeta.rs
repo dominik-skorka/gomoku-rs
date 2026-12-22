@@ -1586,6 +1586,27 @@ mod tests {
     }
 
     #[test]
+    fn a_split_four_extends_beside_an_urgent_block() {
+        // Black's open four wins next move whatever White plays. With a
+        // block to search first, the fours are not listed at the
+        // prior-ordered node (depth 2 < 3) and G4 must be read from the
+        // board: extended, it loses at depth 2 like the block, else at 1.
+        let mut stones: Vec<_> = ["G6", "G7", "G8"]
+            .map(|cell| (at(cell).row, at(cell).col, O))
+            .into();
+        stones.extend(["C12", "D12", "E12", "F12"].map(|cell| (at(cell).row, at(cell).col, X)));
+        let brain = AlphaBetaBrain::new(settings(2));
+        assert_eq!(brain.settings.eval_ordering_depth, 3);
+        let mut s = search_on(&brain, &board(&stones), O);
+        s.root_moves = Some(vec![at("B12"), at("G4")]);
+        s.at_root = true;
+        let (score, _) = s
+            .alphabeta(2, -INFINITY, INFINITY, O, 2, true)
+            .expect("no time limit");
+        assert_eq!(score, -(WIN + 2));
+    }
+
+    #[test]
     fn an_extended_split_four_is_still_reduced() {
         // Late move reduction spares four-threat moves, not split fours: at
         // depth 3 both keep the depth, and only the split four loses a ply.

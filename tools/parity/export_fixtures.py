@@ -3822,7 +3822,9 @@ def main() -> int:
     manifest_path = out / "manifest.json"
     # The pins come from the target directory, else from the committed fixtures.
     pin_source = manifest_path if manifest_path.exists() else DEFAULT_OUT / "manifest.json"
-    manifest = json.loads(pin_source.read_text(encoding="utf-8"))
+    # A manifest from before #81 has no pin for review.json; the committed one has.
+    committed = json.loads((DEFAULT_OUT / "manifest.json").read_text(encoding="utf-8"))
+    manifest = committed | json.loads(pin_source.read_text(encoding="utf-8"))
     pins = {key: manifest[key] for key in ("reference_commit", "review_reference_commit")}
     pin = "review_reference_commit" if args.only_review else "reference_commit"
     if not args.update_reference:
