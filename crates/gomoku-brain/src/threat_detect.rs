@@ -28,7 +28,7 @@ fn cell(mv: Move) -> Cell {
 }
 
 /// Board coordinates fit in `u8` (boards are at most 25 cells wide).
-fn to_move((row, col): Cell) -> Move {
+pub(crate) fn to_move((row, col): Cell) -> Move {
     let coord = |v: usize| u8::try_from(v).unwrap_or(u8::MAX);
     Move::new(coord(row), coord(col))
 }
@@ -145,19 +145,46 @@ pub fn find_four_threats(
     stone: Stone,
     split: bool,
 ) -> Vec<(Move, Option<Move>)> {
+    collect_fours(scan_cells(board), |mv, line| {
+        let (run, cells) = five_cells_through(board, cell(mv), DIRECTIONS[line], stone, split);
+        match cells[..] {
+            [] if run < 5 => LineFour::None,
+            [only] => LineFour::Blockable(to_move(only)),
+            _ => LineFour::Open,
+        }
+    })
+}
+
+/// What a move makes on one line, for [`collect_fours`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum LineFour {
+    None,
+    /// A four with one completion cell.
+    Blockable(Move),
+    /// Five or more, or a live four.
+    Open,
+}
+
+/// The result of [`find_four_threats`] from the moves `cells` (row-major)
+/// and what each makes on a line (an index into [`DIRECTIONS`]).
+pub(crate) fn collect_fours(
+    cells: impl Iterator<Item = Move>,
+    four: impl Fn(Move, usize) -> LineFour,
+) -> Vec<(Move, Option<Move>)> {
     let mut unblockable = Vec::new();
     let mut blockable = Vec::new();
-    for mv in scan_cells(board) {
+    for mv in cells {
         let mut open = false;
         let mut defences = 0;
         let mut defence = None;
-        for &dir in &DIRECTIONS {
-            let (run, cells) = five_cells_through(board, cell(mv), dir, stone, split);
-            if run >= 5 || cells.len() == 2 {
-                open = true;
-            } else if let [only] = cells[..] {
-                defences += 1;
-                defence = Some(to_move(only));
+        for line in 0..DIRECTIONS.len() {
+            match four(mv, line) {
+                LineFour::None => {}
+                LineFour::Blockable(only) => {
+                    defences += 1;
+                    defence = Some(only);
+                }
+                LineFour::Open => open = true,
             }
         }
         if open || defences >= 2 {
@@ -213,13 +240,25 @@ pub fn find_three_threats(
     stone: Stone,
     split: bool,
 ) -> Vec<(Move, Vec<Move>)> {
+    collect_threes(scan_cells(board), |mv, line| {
+        let cells = threes_at(board, cell(mv), DIRECTIONS[line], stone, split);
+        (!cells.is_empty()).then(|| cells.into_iter().map(to_move))
+    })
+}
+
+/// The result of [`find_three_threats`] from the moves `cells` (row-major)
+/// and the defences of the three each makes on a line (an index into
+/// [`DIRECTIONS`]), `None` if it makes no three.
+pub(crate) fn collect_threes<D: Iterator<Item = Move>>(
+    cells: impl Iterator<Item = Move>,
+    defences: impl Fn(Move, usize) -> Option<D>,
+) -> Vec<(Move, Vec<Move>)> {
     let mut threats: Vec<(Move, Vec<Move>, usize)> = Vec::new();
-    for mv in scan_cells(board) {
+    for mv in cells {
         let first = threats.len();
-        for &dir in &DIRECTIONS {
-            let cells = threes_at(board, cell(mv), dir, stone, split);
-            if !cells.is_empty() {
-                threats.push((mv, cells.into_iter().map(to_move).collect(), 0));
+        for line in 0..DIRECTIONS.len() {
+            if let Some(cells) = defences(mv, line) {
+                threats.push((mv, cells.collect(), 0));
             }
         }
         let degree = threats.len() - first;
