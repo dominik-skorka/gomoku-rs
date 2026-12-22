@@ -33,7 +33,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 19
+GENERATOR_VERSION = 20
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -3709,6 +3709,73 @@ def api_move_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+API_BRAINS_CONFIG = (
+    API_CONFIG
+    + """
+[brains.timed]
+type = "alphabeta"
+time_limit_s = 2.5
+opening_book = ""
+
+[brains.plain_threat]
+type = "threat"
+depth = 6
+time_limit_s = 3
+
+[brains.timed_threat]
+type = "threat"
+pns_time_s = 30
+threat_search = "vct"
+
+[brains.timed_threat.threats.defence]
+counter_threes = false
+
+[brains.timed_threat.threats.forks]
+split = true
+
+[brains.timed_threat.fallback]
+depth = 3
+time_limit_s = 60
+
+[brains.anything]
+type = "random"
+"""
+)
+"""``gomoku.toml`` of the ``api_brains.json`` server; each case replaces the time cap of 600 s."""
+
+
+def api_brains_fixture() -> list[dict[str, Any]]:
+    """Replies of Python's ``GET /v1/brains`` and ``GET /v1/brains/{name}/settings``.
+
+    ``text`` is the body as sent: its key order is the order of the fields
+    in the frontend's settings form, and the fixture file sorts keys.
+    """
+    import logging
+    import tomllib
+
+    from fastapi.testclient import TestClient
+    from gomoku_brain import BRAINS
+    from gomoku_fastapi import deps
+    from gomoku_fastapi.main import create_app
+
+    logging.disable(logging.CRITICAL)
+    aliases = tomllib.loads(API_BRAINS_CONFIG)["brains"]
+    names = sorted({*BRAINS, *aliases, "no_such_brain", "Threat"})
+    rows = []
+    with built_in_settings():
+        for cap in (0, 0.05, 10):
+            config = API_BRAINS_CONFIG.replace("max_time_limit_s = 600", f"max_time_limit_s = {cap}")
+            Path(os.environ["GOMOKU_CONFIG"]).write_text(config, encoding="utf-8")
+            deps.reset_settings_cache()
+            client = TestClient(create_app(), raise_server_exceptions=False)
+            for path in ("/v1/brains", *(f"/v1/brains/{name}/settings" for name in names)):
+                response = client.get(path)
+                rows.append({"cap": cap, "path": path, "status": response.status_code, "text": response.text})
+        deps.reset_settings_cache()
+    logging.disable(logging.NOTSET)
+    return rows
+
+
 def export_engine_fixtures(out: Path) -> None:
     """Write every fixture except the REST API's and ``review.json``."""
     write_json_rows(out / "rules.json", "cases", rules_fixture()["cases"])
@@ -3807,7 +3874,7 @@ def main() -> int:
     only.add_argument(
         "--only-api",
         action="store_true",
-        help="write only api_move.json and the manifest (seconds instead of most of an hour)",
+        help="write only the REST API's fixtures and the manifest (seconds instead of most of an hour)",
     )
     only.add_argument(
         "--only-review",
@@ -3852,6 +3919,7 @@ def main() -> int:
         export_engine_fixtures(out)
     api_rows = api_move_fixture(brain_positions())
     write_json_rows(out / "api_move.json", "cases", api_rows, {"config": API_CONFIG})
+    write_json_rows(out / "api_brains.json", "cases", api_brains_fixture(), {"config": API_BRAINS_CONFIG})
     write_manifest(manifest_path, pins)
     print(f"Fixtures written to {out} from {commit}")
     return 0

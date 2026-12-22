@@ -14,6 +14,9 @@ LOGFIRE_IGNORE_NO_CONFIG=1 uv run --no-sync --project ../gomoku \
 A full run takes about 50 minutes (see `docs/PARITY.md`) and writes every
 file except `review.json`. That one comes from an earlier Python commit
 (`review_reference_commit` in `manifest.json`): check it out and run with
-`--only-review`. `--only-api` writes only `api_move.json`. Before
-writing, the script checks that Python's JIT and pure-Python candidates and
+`--only-review`. `--only-api` writes only the REST API's
+`api_*.json`. Both modes also write `manifest.json`.
+
+Before
+writing the engine fixtures, a full run checks that Python's JIT and pure-Python candidates and
 evaluations agree on every brain position.
