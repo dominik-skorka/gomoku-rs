@@ -50,6 +50,8 @@ pub(crate) fn near_cells(board: &(impl BoardView + ?Sized), radius: usize) -> Ne
     }
     let radius = radius.min(size - 1);
     // Stones spread sideways, then over the rows above and below.
+    // A loop, not `stones.map`: that was not always inlined, which made the
+    // proof-number search 2% slower (#73).
     let mut wide = stones;
     for row in &mut wide[..size] {
         *row = (1..=radius).fold(*row, |near, d| near | *row << d | *row >> d);

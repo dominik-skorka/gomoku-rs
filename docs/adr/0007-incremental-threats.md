@@ -105,6 +105,10 @@ Option A. It replaces "owned by the PNS search" in the decision above.
   end. It lends it to the state while the root checks the defender's VCF.
   So no move updates two maps, and PNS still leaves out the moves it plays
   only to link a child.
+- The 9.6% that ruled out option B of #67 no longer counts against it: only
+  searches that use the map build it, and `quiesce` now reads it. The
+  `alphabeta` part of `bench_depth3` executes 11% fewer instructions than on
+  `main` (0.225 G against 0.254 G).
 - `vct_defence_moves` looks for counter-fours with `FoursBefore` as before.
 
 ### Consequences

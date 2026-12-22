@@ -193,10 +193,11 @@ impl<'b> ThreatSearch<'b> {
     /// (Python's `_vcf`).
     ///
     /// The attacker plays only fours (as `space` allows), in
-    /// [`find_four_threats`](crate::threat_detect::find_four_threats) order, unblockable first; the defender must
-    /// block, with its one cell. An attack fails when the defender can then
-    /// make five; it wins when it makes five, cannot be blocked, or
-    /// `space.block_fours` is off. Each attack and block costs 2 plies.
+    /// [`find_four_threats`](crate::threat_detect::find_four_threats)
+    /// order, unblockable first; the defender must block, with its one cell.
+    /// An attack fails when the defender can then make five; it wins when it
+    /// makes five, cannot be blocked, or `space.block_fours` is off. Each
+    /// attack and block costs 2 plies.
     /// A `depth` of 0 returns `None` without searching.
     ///
     /// # Errors

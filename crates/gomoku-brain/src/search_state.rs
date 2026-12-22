@@ -23,6 +23,9 @@ use crate::zobrist::{self, SIDE_KEY};
 /// [`make`](SearchBoard::make) and [`unmake`](SearchBoard::unmake) flips
 /// [`SIDE_KEY`], as in Python.
 ///
+/// Two states are equal when they hold the same position, hash and moves
+/// made. Whether a search left a threat map in one of them does not count.
+///
 /// # Examples
 ///
 /// ```
@@ -39,9 +42,6 @@ use crate::zobrist::{self, SIDE_KEY};
 /// assert_eq!(state.zobrist(), hash_board(&board, Stone::Black));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-///
-/// Two states are equal when they hold the same position, hash and moves
-/// made. Whether a search left a threat map in one of them does not count.
 #[derive(Debug, Clone)]
 pub struct SearchState {
     size: usize,
@@ -200,9 +200,16 @@ impl SearchState {
         );
     }
 
+    /// The map, if it answers for `stone`: it knows only the two players.
+    /// [`Stone::Empty`] is left to the scans, so that its (meaningless)
+    /// answer does not depend on whether a search left a map.
+    fn map_for(&self, stone: Stone) -> Option<&PatternMap> {
+        self.map.as_ref().filter(|_| stone != Stone::Empty)
+    }
+
     /// [`find_winning_move`].
     pub(crate) fn winning_move(&self, stone: Stone) -> Option<Move> {
-        match &self.map {
+        match self.map_for(stone) {
             Some(map) => map.winning_move(self, stone),
             None => find_winning_move(self, stone),
         }
@@ -210,7 +217,7 @@ impl SearchState {
 
     /// [`find_four_threats`].
     pub(crate) fn four_threats(&self, stone: Stone, split: bool) -> Vec<(Move, Option<Move>)> {
-        match &self.map {
+        match self.map_for(stone) {
             Some(map) => map.four_threats(self, stone, split),
             None => find_four_threats(self, stone, split),
         }
@@ -218,7 +225,7 @@ impl SearchState {
 
     /// [`has_any_four_threat`].
     pub(crate) fn has_any_four_threat(&self, stone: Stone, split: bool) -> bool {
-        match &self.map {
+        match self.map_for(stone) {
             Some(map) => map.has_any_four_threat(self, stone, split),
             None => has_any_four_threat(self, stone, split),
         }
@@ -226,7 +233,7 @@ impl SearchState {
 
     /// [`find_three_threats`].
     pub(crate) fn three_threats(&self, stone: Stone, split: bool) -> Vec<(Move, Vec<Move>)> {
-        match &self.map {
+        match self.map_for(stone) {
             Some(map) => map.three_threats(self, stone, split),
             None => find_three_threats(self, stone, split),
         }
@@ -446,5 +453,25 @@ mod tests {
         assert!(!s.tracks_threats());
         s.return_map(map);
         assert!(s.tracks_threats());
+    }
+
+    #[test]
+    fn answers_for_no_player_do_not_depend_on_the_map() {
+        let mut s = state(9);
+        // A three to make a four from, and a two to make a three from.
+        for (row, col) in [(4, 3), (4, 4), (4, 5), (7, 3), (7, 4)] {
+            s.make(Move::new(row, col), Stone::Black).unwrap();
+        }
+        let answers = |s: &SearchState| {
+            (
+                s.winning_move(Stone::Empty),
+                s.four_threats(Stone::Empty, true),
+                s.has_any_four_threat(Stone::Empty, true),
+                s.three_threats(Stone::Empty, true),
+            )
+        };
+        let scanned = answers(&s);
+        s.track_threats();
+        assert_eq!(answers(&s), scanned);
     }
 }
