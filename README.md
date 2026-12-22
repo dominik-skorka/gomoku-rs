@@ -16,8 +16,10 @@ Two goals:
 The port proceeds in phases. Phase 1 (MVP, issue
 [#1](https://github.com/dominik-skorka/gomoku-rs/issues/1)) covers the core
 rules, the simple brains (`random`, `minimax`, `negamax`), a CLI,
-documentation and CI. Stronger brains (`alphabeta`, `threat`, `mcts`) and a
-REST API compatible with the existing web frontend come in later phases.
+documentation and CI. The brains `alphabeta` and `threat` followed; a REST
+API compatible with the existing web frontend is in progress (issue
+[#75](https://github.com/dominik-skorka/gomoku-rs/issues/75)); `mcts` comes
+later.
 
 **Status:** `gomoku-core` has the board, rules, game loop, settings and
 recordings; `gomoku-brain` has the `random`, `minimax` and `negamax` brains
@@ -46,6 +48,7 @@ crates and types onto the Python packages.
 | `crates/gomoku-core` | Board, rules, settings, game recordings | `packages/gomoku` |
 | `crates/gomoku-brain` | Brains, evaluation, move generation | `packages/gomoku-brain` |
 | `crates/gomoku-cli` | Binary `gomoku` | `packages/gomoku-cli` |
+| `crates/gomoku-api` | Binary `gomoku-api`: REST API | `packages/gomoku-fastapi` |
 
 See [ADR 0001](docs/adr/0001-workspace-layout.md) for why the workspace is
 split this way.
@@ -215,6 +218,41 @@ printf 'n\nn\nq\n' | gomoku playback recordings/gomoku_20261216_120000.json
 
 Python recordings play back as well; recordings written by this binary load
 in Python ([docs/PARITY.md](docs/PARITY.md)).
+
+### REST API
+
+`gomoku-api` answers move requests over HTTP like Python's `gomoku-api`, on
+<http://127.0.0.1:8000> (`--host` and `--port` change it). It reads the same
+`gomoku.toml` as `gomoku`, found the same way.
+
+```bash
+cargo run --release -p gomoku-api
+
+# In another terminal: White's answer to a stone in the middle of a 5x5 board.
+curl -s http://127.0.0.1:8000/v1/move -H 'Content-Type: application/json' -d '{
+  "board": {"size": 5, "grid": [
+    [0,0,0,0,0],
+    [0,0,0,0,0],
+    [0,0,1,0,0],
+    [0,0,0,0,0],
+    [0,0,0,0,0]]},
+  "side_to_move": 2,
+  "brain": "alphabeta",
+  "brain_overrides": {"depth": 4}}'
+# {"move":{"row":1,"col":2,"position":"C2"},"brain":"alphabeta","diagnostics":null}
+```
+
+| Endpoint | Request | Reply |
+|---|---|---|
+| `POST /v1/move` | `board` (`size` 5-25, default 15; `grid` of rows with 0 empty, 1 black, 2 white; no grid is an empty board), `side_to_move` (1 or 2), `brain` (a brain type or an alias), optional `brain_overrides` and `diagnostics` | 200 with `move`, `brain` (its type) and `diagnostics` (always `null`); 404 for an unknown brain; 422 for an invalid request |
+| `GET /healthz` | | `{"status": "ok"}` |
+
+A search takes at most `[api] max_time_limit_s` seconds (default 10; `minimax`
+and `negamax` have no time limit, so keep their depth low). One search runs
+per CPU core and further requests wait for a free core. Every reply carries
+`X-Request-ID`, the client's value or a new one. The server has no
+authentication and no rate limits yet: keep it on the local machine. The
+differences from Python's API are listed in [docs/PARITY.md](docs/PARITY.md).
 
 ## Build and test
 

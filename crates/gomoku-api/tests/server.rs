@@ -1,0 +1,164 @@
+//! Behaviour of the server around the moves: health, headers, waiting
+//! searches, body limit.
+
+use std::num::NonZeroUsize;
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use axum::response::Response;
+use gomoku_core::settings::Settings;
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+/// Longer than any reply that needs no search takes.
+const SEARCH_TIME: Duration = Duration::from_millis(1500);
+
+/// A server where every `alphabeta` search takes [`SEARCH_TIME`].
+fn app(parallel_searches: usize) -> Router {
+    let settings = format!("[api]\nmax_time_limit_s = {}\n", SEARCH_TIME.as_secs_f64());
+    gomoku_api::router(
+        Settings::from_toml_str(&settings).unwrap(),
+        NonZeroUsize::new(parallel_searches).unwrap(),
+    )
+}
+
+/// A search far deeper than the time limit allows.
+fn long_search() -> Request<Body> {
+    let mut grid = vec![vec![0; 15]; 15];
+    for (row, col, stone) in [(7, 7, 1), (7, 8, 2), (8, 6, 1), (6, 8, 2), (9, 9, 1)] {
+        grid[row][col] = stone;
+    }
+    let body = json!({
+        "board": {"size": 15, "grid": grid},
+        "side_to_move": 2,
+        "brain": "alphabeta",
+        "brain_overrides": {"depth": 10, "max_candidates": 60},
+    });
+    post_move(body.to_string())
+}
+
+fn post_move(body: String) -> Request<Body> {
+    Request::post("/v1/move")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+async fn send(app: &Router, request: Request<Body>) -> Response {
+    app.clone().oneshot(request).await.unwrap()
+}
+
+async fn json_of(response: Response) -> Value {
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&body).unwrap()
+}
+
+fn get(path: &str) -> Request<Body> {
+    Request::get(path).body(Body::empty()).unwrap()
+}
+
+// One thread runs the server, so a search on it would block `/healthz`.
+#[tokio::test]
+async fn health_answers_during_a_search() {
+    let app = app(1);
+    let search = tokio::spawn({
+        let app = app.clone();
+        async move { send(&app, long_search()).await.status() }
+    });
+    tokio::time::sleep(SEARCH_TIME / 5).await;
+    let response = send(&app, get("/healthz")).await;
+    assert!(!search.is_finished(), "the search ended too early");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_of(response).await, json!({"status": "ok"}));
+    assert_eq!(search.await.unwrap(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn searches_wait_for_a_free_slot_and_keep_their_time() {
+    let app = app(1);
+    let start = Instant::now();
+    let (first, second) = tokio::join!(send(&app, long_search()), send(&app, long_search()));
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(second.status(), StatusCode::OK);
+    // One after the other, each with its whole time limit.
+    assert!(start.elapsed() >= SEARCH_TIME * 2, "{:?}", start.elapsed());
+}
+
+#[tokio::test]
+async fn an_abandoned_request_frees_its_slot_when_the_search_ends() {
+    let app = app(1);
+    let abandoned = tokio::time::timeout(SEARCH_TIME / 5, send(&app, long_search())).await;
+    assert!(abandoned.is_err(), "the search ended too early");
+    let quick = json!({"board": {}, "side_to_move": 1, "brain": "random"}).to_string();
+    let start = Instant::now();
+    assert_eq!(send(&app, post_move(quick)).await.status(), StatusCode::OK);
+    assert!(start.elapsed() >= SEARCH_TIME / 2, "{:?}", start.elapsed());
+}
+
+#[tokio::test]
+async fn unknown_paths_and_methods() {
+    let app = app(1);
+    let response = send(&app, get("/v1/nothing")).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_of(response).await, json!({"detail": "Not Found"}));
+    let mut wrong_method = post_move(String::new());
+    *wrong_method.method_mut() = Method::PUT;
+    let response = send(&app, wrong_method).await;
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(response.headers()[header::ALLOW], "POST");
+    let detail = json!({"detail": "Method Not Allowed"});
+    assert_eq!(json_of(response).await, detail);
+}
+
+#[tokio::test]
+async fn a_huge_body_is_refused() {
+    let response = send(&app(1), post_move(" ".repeat(3 << 20))).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let detail = json!({"detail": "request body too large"});
+    assert_eq!(json_of(response).await, detail);
+}
+
+#[tokio::test]
+async fn every_reply_has_a_request_id() {
+    let app = app(1);
+    let id_of = async |path: &str, id: Option<&str>| {
+        let mut request = get(path);
+        if let Some(id) = id {
+            request
+                .headers_mut()
+                .insert("x-request-id", id.parse().unwrap());
+        }
+        let response = send(&app, request).await;
+        response.headers()["x-request-id"]
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(id_of("/healthz", Some("  game 7 ")).await, "game 7");
+    assert_eq!(id_of("/nothing", Some("game 7")).await, "game 7");
+    let long = "0123456789".repeat(7);
+    assert_eq!(id_of("/healthz", Some(&long)).await, long[..64]);
+
+    let mut created = Vec::new();
+    for id in [None, None, Some("  "), Some("\u{7f}é")] {
+        let Some(id) = id.filter(|id| !id.is_ascii()) else {
+            created.push(id_of("/healthz", id).await);
+            continue;
+        };
+        let mut request = get("/healthz");
+        let value = axum::http::HeaderValue::from_bytes(&id.as_bytes()[1..]).unwrap();
+        request.headers_mut().insert("x-request-id", value);
+        let response = send(&app, request).await;
+        created.push(response.headers()["x-request-id"].to_str().unwrap().into());
+    }
+    for id in &created {
+        assert_eq!(id.len(), 32, "{id}");
+        assert!(id.chars().all(|c| c.is_ascii_hexdigit()), "{id}");
+    }
+    created.sort_unstable();
+    created.dedup();
+    assert_eq!(created.len(), 4, "ids differ");
+}

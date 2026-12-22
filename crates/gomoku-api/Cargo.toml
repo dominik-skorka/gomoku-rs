@@ -1,0 +1,28 @@
+[package]
+name = "gomoku-api"
+description = "REST API of the Gomoku engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+clap = { version = "4.6.10", features = ["derive"] }
+gomoku-brain = { path = "../gomoku-brain" }
+gomoku-core = { path = "../gomoku-core" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+toml.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+tokio = { version = "1.55.0", features = ["time"] }
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

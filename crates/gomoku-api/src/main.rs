@@ -1,0 +1,91 @@
+//! Binary `gomoku-api`: serves the REST API until Ctrl-C or SIGTERM.
+
+use std::error::Error;
+use std::net::IpAddr;
+use std::num::NonZeroUsize;
+use std::thread;
+
+use clap::Parser;
+use gomoku_core::settings::Settings;
+use tokio::net::TcpListener;
+use tokio::runtime::Runtime;
+use tokio::sync::watch;
+
+/// REST API of the Gomoku engine.
+///
+/// Settings come from gomoku.toml, found like the gomoku command finds it:
+/// the file named by `GOMOKU_CONFIG`, or the first one in the current
+/// directory or a parent.
+#[derive(Debug, Parser)]
+#[command(name = "gomoku-api", version)]
+struct Args {
+    /// Address to listen on
+    #[arg(long, default_value = "127.0.0.1")]
+    host: IpAddr,
+    /// Port to listen on (0: any free port)
+    #[arg(long, default_value_t = 8000)]
+    port: u16,
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let args = Args::parse();
+    let settings = Settings::load()?;
+    let runtime = Runtime::new()?;
+    let served = runtime.block_on(serve(&args, settings));
+    // Searches whose client went away are not worth waiting for.
+    runtime.shutdown_background();
+    Ok(served?)
+}
+
+async fn serve(args: &Args, settings: Settings) -> std::io::Result<()> {
+    let cores = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+    // Before the address is printed, so that a signal sent after it is seen.
+    let mut signals = stop_signals()?;
+    let listener = TcpListener::bind((args.host, args.port)).await?;
+    println!("Listening on http://{}", listener.local_addr()?);
+
+    let mut first = signals.clone();
+    let server = axum::serve(listener, gomoku_api::router(settings, cores))
+        .with_graceful_shutdown(async move { stopped(&mut first, 1).await });
+    tokio::select! {
+        result = server => result,
+        // A second signal does not wait for running requests.
+        () = stopped(&mut signals, 2) => Ok(()),
+    }
+}
+
+/// Waits for the `count`-th stop signal.
+async fn stopped(signals: &mut watch::Receiver<u32>, count: u32) {
+    if signals.wait_for(|&seen| seen >= count).await.is_err() {
+        // No more signals can come.
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Counts Ctrl-C and SIGTERM (elsewhere than on Unix only Ctrl-C).
+fn stop_signals() -> std::io::Result<watch::Receiver<u32>> {
+    let (count, signals) = watch::channel(0);
+    #[cfg(unix)]
+    let (mut interrupt, mut terminate) = {
+        use tokio::signal::unix::{SignalKind, signal};
+        (
+            signal(SignalKind::interrupt())?,
+            signal(SignalKind::terminate())?,
+        )
+    };
+    tokio::spawn(async move {
+        loop {
+            #[cfg(unix)]
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {}
+            }
+            #[cfg(not(unix))]
+            if tokio::signal::ctrl_c().await.is_err() {
+                return;
+            }
+            count.send_modify(|seen| *seen += 1);
+        }
+    });
+    Ok(signals)
+}

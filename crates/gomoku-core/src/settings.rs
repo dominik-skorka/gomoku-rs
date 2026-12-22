@@ -8,8 +8,9 @@
 //! keys are errors, as in Python. The `[brains]` table is kept as raw TOML
 //! for `gomoku-brain`, which resolves brain aliases from it. Of
 //! `[diagnostics]` only `top_candidates` is read (the CLI gives it to
-//! `alphabeta` brains). The other tables Python knows (`evaluation`,
-//! `bitboard`, `api`) are accepted and not interpreted.
+//! `alphabeta` brains), and of `[api]` only `max_time_limit_s`. The other
+//! tables Python knows (`evaluation`, `bitboard`) are accepted and not
+//! interpreted.
 
 use std::env;
 use std::fs;
@@ -30,7 +31,7 @@ pub const CONFIG_ENV: &str = "GOMOKU_CONFIG";
 const PROJECT_ROOT_MARKERS: [&str; 2] = ["pyproject.toml", ".git"];
 
 /// Top-level tables Python defines that this crate does not interpret (yet).
-const OTHER_PYTHON_TABLES: [&str; 3] = ["evaluation", "bitboard", "api"];
+const OTHER_PYTHON_TABLES: [&str; 2] = ["evaluation", "bitboard"];
 
 /// `[game]`: board geometry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +81,23 @@ impl Default for RecordingSettings {
     }
 }
 
-/// Settings used by phase 1.
+/// `[api]`: the REST server (`gomoku-api`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApiSettings {
+    /// Upper limit of a request's search time in seconds (0-600), default
+    /// 10; 0 turns the limit off.
+    pub max_time_limit_s: f64,
+}
+
+impl Default for ApiSettings {
+    fn default() -> Self {
+        Self {
+            max_time_limit_s: 10.0,
+        }
+    }
+}
+
+/// The settings of `gomoku.toml` that the Rust port reads.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Settings {
     /// `[game]`.
@@ -90,6 +107,8 @@ pub struct Settings {
     /// `[diagnostics] top_candidates`; the rest of `[diagnostics]` is not
     /// interpreted.
     pub diagnostics: DiagnosticsSettings,
+    /// `[api] max_time_limit_s`; the rest of `[api]` is not interpreted.
+    pub api: ApiSettings,
     /// `[brains]` as written: one `[brains.<alias>]` table per alias, not
     /// validated here (Python validates an alias only when it is used).
     pub brains: Table,
@@ -298,6 +317,7 @@ impl Settings {
                 "diagnostics" => {
                     settings.diagnostics = parse_diagnostics(sub_table(value, "diagnostics")?)?;
                 }
+                "api" => settings.api = parse_api(sub_table(value, "api")?)?,
                 other if OTHER_PYTHON_TABLES.contains(&other) => {}
                 other => return Err(invalid(other, "unknown setting")),
             }
@@ -352,6 +372,19 @@ fn parse_recording(table: &Table) -> Result<RecordingSettings, SettingsError> {
         recording.directory = PathBuf::from(text);
     }
     Ok(recording)
+}
+
+fn parse_api(table: &Table) -> Result<ApiSettings, SettingsError> {
+    const FIELD: &str = "api.max_time_limit_s";
+    let mut api = ApiSettings::default();
+    if let Some(value) = table.get("max_time_limit_s") {
+        let seconds = lax_f64(value).ok_or_else(|| invalid(FIELD, "expected a number"))?;
+        if !(0.0..=600.0).contains(&seconds) {
+            return Err(invalid(FIELD, "must be 0-600"));
+        }
+        api.max_time_limit_s = seconds;
+    }
+    Ok(api)
 }
 
 /// A non-negative integer written as an integer, an integral float, or a
@@ -665,6 +698,20 @@ mod tests {
             let err = Settings::from_toml_str(&format!("[diagnostics]\ntop_candidates = {bad}\n"))
                 .unwrap_err();
             assert_eq!(err.field(), Some("diagnostics.top_candidates"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn api_max_time_limit() {
+        let read = |text: &str| Settings::from_toml_str(text).map(|s| s.api.max_time_limit_s);
+        assert_eq!(read("").unwrap().to_bits(), 10.0_f64.to_bits());
+        for (value, want) in [("0", 0.0_f64), ("2.5", 2.5), ("\"600\"", 600.0)] {
+            let text = format!("[api]\nrate_limit_default = \"\"\nmax_time_limit_s = {value}\n");
+            assert_eq!(read(&text).unwrap().to_bits(), want.to_bits(), "{value}");
+        }
+        for bad in ["-1", "600.5", "nan", "\"x\"", "[]"] {
+            let err = read(&format!("[api]\nmax_time_limit_s = {bad}\n")).unwrap_err();
+            assert_eq!(err.field(), Some("api.max_time_limit_s"), "{bad}");
         }
     }
 
