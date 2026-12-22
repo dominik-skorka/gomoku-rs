@@ -1,8 +1,7 @@
 # Config for the review and match workflows (#59): no [brains] aliases, so
 # `brain=threat` is the threat brain with its built-in defaults, the setup
 # the workflows' game counts and timeouts were sized for (#48). The
-# repository's gomoku.toml carries Python's tuned aliases, about 10 times
-# slower per move.
+# repository's gomoku.toml carries tuned aliases, much slower per move.
 [game]
 board_size = 15
 win_length = 5

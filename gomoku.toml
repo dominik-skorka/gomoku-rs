@@ -309,7 +309,8 @@ pns_nodes = 480_000
 # Each stage gets at most the time left in the move.
 # The loop deadline covers VCF and PNS/VCT.
 # Rust, at pns_nodes = 480_000: 10.0 vs 5.0 is +1 Elo (95% interval -8 to
-# +10, 300 games, #69), so 5.0 stays; 1.2% of the moves took 5 s or more.
+# +10, 300 games, #69), so 5.0 stays; 1.2% of its moves took 5 s or
+# more in the 1,000 games above.
 # Default: 5.0 | Valid range: 0.1–60.0
 pns_time_s = 5.0
 
@@ -318,8 +319,8 @@ pns_time_s = 5.0
 # with 1 thread unless a time limit is reached (pns_time_s counts too).
 # Use at most the number of cores.  In matches with several --jobs, which
 # already use them, set 1: `--a threat,probe_threads=1`.
-# 4 threads cut 16 of the slowest moves from 3.2 to 1.5 s on average, and
-# 300 ordinary ones from 267 to 197 ms (Rust, 4 cores, #69).
+# 4 threads cut 16 moves that took over 2 s in a match from 3.2 to 1.5 s on
+# average, and 300 random ones from 267 to 197 ms (Rust, 4 cores, #69).
 # Default: 1 | Valid range: 1–64
 probe_threads = 4
 

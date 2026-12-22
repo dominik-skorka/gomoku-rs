@@ -55,8 +55,9 @@ fn white_status(cells: &str, plies: usize, max_nodes: usize) -> PnsStatus {
 fn white_has_no_forced_win_before_the_exchange() {
     for tail in TAILS {
         let cells = format!("{PREFIX} {tail}");
-        // 120,000 is the limit of the repository's gomoku.toml.
-        for max_nodes in [120_000, 200_000] {
+        // 120,000 was the limit of the repository's gomoku.toml when the
+        // bug was found, 480,000 is the limit since #69.
+        for max_nodes in [120_000, 200_000, 480_000] {
             assert_eq!(
                 white_status(&cells, 19, max_nodes),
                 PnsStatus::Disproved,
