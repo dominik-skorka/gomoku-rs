@@ -162,3 +162,20 @@ async fn every_reply_has_a_request_id() {
     created.dedup();
     assert_eq!(created.len(), 4, "ids differ");
 }
+
+#[tokio::test]
+async fn brain_names_in_a_path_are_decoded() {
+    let settings = "[brains.\"zażółć 1\"]\ntype = \"negamax\"\n";
+    let app = gomoku_api::router(
+        Settings::from_toml_str(settings).unwrap(),
+        NonZeroUsize::MIN,
+    );
+    let path = "/v1/brains/za%C5%BC%C3%B3%C5%82%C4%87%201/settings";
+    let response = send(&app, get(path)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_of(response).await["name"], "zażółć 1");
+
+    let response = send(&app, get("/v1/brains/%FF/settings")).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(json_of(response).await, json!({"detail": "Not Found"}));
+}

@@ -25,7 +25,7 @@ flowchart TD
 | `crates/gomoku-core` | `Board`, rules and win detection, `Game` loop, `Settings` from `gomoku.toml`, `GameRecorder` and recordings | `packages/gomoku` |
 | `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only), `alphabeta` (search core, #18), `threat` (#32); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
 | `crates/gomoku-cli` | `gomoku play`, `gomoku playback`, `gomoku match` (#45), `gomoku review` (#47); the engine worker for `match` and `review` (`gomoku engine`, #44) | `packages/gomoku-cli` |
-| `crates/gomoku-api` | `POST /v1/move`, `GET /healthz` (#76) | `packages/gomoku-fastapi` |
+| `crates/gomoku-api` | `POST /v1/move`, `GET /healthz` (#76); `GET /v1/brains`, `GET /v1/brains/{name}/settings` (#77) | `packages/gomoku-fastapi` |
 
 Benchmarks are examples of `gomoku-brain`, not CI gates (no `cargo bench`):
 `bench_depth3` (the depth-3 searches), `pns_bench` (proof-number search
@@ -216,6 +216,23 @@ steps stop 10% of `time_limit_s` early, `SearchBudget::shortened`). The
 board itself is never changed; probes make and take back their moves on
 the decision's own `SearchState`, or on copies of it in the parallel
 probes.
+
+### Brain settings
+
+Every setting is listed once, in `gomoku-brain/src/settings.rs`: name,
+limits, description, the field that stores it, and whether only the server
+may choose it. `settings_table.rs` works through these lists:
+
+```mermaid
+flowchart LR
+    list["settings.rs<br/>one list per settings struct"] --> parse["resolve_spec<br/>gomoku.toml, overrides"]
+    list --> json["BrainSpec::settings_json<br/>recordings, engine replies, REST API"]
+    list --> schema["settings_schema<br/>REST API"]
+    list --> names["setting_names<br/>CLI override check"]
+    list --> server["server_only_settings<br/>REST API"]
+```
+
+A new setting is a field of its struct, its default and one line in the list.
 
 ## Main types
 
@@ -486,10 +503,15 @@ sequenceDiagram
   problem with pydantic's error type and location, in Python's order.
 - `brains.rs` hides `alphabeta_basic` and `mcts`, writes the overrides over
   the alias's table (a nested table is replaced whole) and lets
-  `resolve_spec` validate the result. `defence_policy`, `top_candidates` and
-  `opening_book` belong to the server: a request that changes one is
-  refused, and a replaced `fallback` keeps the server's values. Then it caps the search time with
-  `[api] max_time_limit_s`.
+  `resolve_spec` validate the result. The settings of
+  `server_only_settings` belong to the server: a request that changes one is
+  refused, and a replaced `fallback` keeps the server's values. Then it caps
+  the search time with `[api] max_time_limit_s`.
+- The two `GET /v1/brains` endpoints publish `settings_schema` and, after
+  the same lookup and time cap as a move, `BrainSpec::settings_json`, both
+  without the server-only settings. A `threat` brain without a `fallback`
+  table shows only that table's time limit, because the rest follows the
+  brain's own `depth`.
 - `routes.rs` holds a semaphore with one permit per CPU core. A search runs
   through `spawn_blocking`, so other requests are answered meanwhile. The
   search owns its permit: a client that disconnects does not stop the

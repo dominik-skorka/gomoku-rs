@@ -1,6 +1,9 @@
 //! Which brain a request plays with, and its settings.
 
-use gomoku_brain::{AVAILABLE_TYPES, AlphaBetaSettings, BrainSpec, resolve_spec};
+use gomoku_brain::{
+    AVAILABLE_TYPES, BrainError, BrainSpec, NOT_PORTED, resolve_spec, server_only_settings,
+    settings_schema,
+};
 use serde_json::{Map, Value};
 use toml::Table;
 
@@ -20,6 +23,52 @@ pub fn select(
     brains: &Table,
     max_time_limit_s: f64,
 ) -> Result<BrainSpec, ApiError> {
+    let mut spec = configured(name, brains)?;
+    if !overrides.is_empty() {
+        spec = apply_overrides(name, spec.brain_type(), overrides, brains)?;
+    }
+    Ok(cap_time(spec, max_time_limit_s))
+}
+
+/// The brain types the API offers, sorted, each with the JSON Schema of its
+/// settings.
+pub fn schemas() -> impl Iterator<Item = (&'static str, Value)> {
+    AVAILABLE_TYPES
+        .into_iter()
+        .filter(|name| !HIDDEN_TYPES.contains(name))
+        .filter_map(|name| Some((name, settings_schema(name)?)))
+}
+
+/// The brain type of `name` and the settings that a move without overrides
+/// uses, without those only the server may choose.
+pub fn effective_settings(
+    name: &str,
+    brains: &Table,
+    max_time_limit_s: f64,
+) -> Result<(&'static str, Map<String, Value>), ApiError> {
+    let configured = configured(name, brains)?;
+    let brain_type = configured.brain_type();
+    let mut settings = cap_time(configured, max_time_limit_s).settings_json();
+    for path in server_only_settings(brain_type) {
+        if let Some((key, tables)) = path.split_last()
+            && let Some(table) = object_at(&mut settings, tables)
+        {
+            table.shift_remove(*key);
+        }
+    }
+    // As in Python: such a fallback follows the brain's own depth, also when
+    // the player changes it, so only its time limit is a fixed setting.
+    if let BrainSpec::Threat(threat) = configured
+        && threat.fallback.is_none()
+        && let Some(fallback) = object_at(&mut settings, &["fallback"])
+    {
+        fallback.retain(|key, _| key == "time_limit_s");
+    }
+    Ok((brain_type, settings))
+}
+
+/// The brain called `name` as `gomoku.toml` describes it.
+fn configured(name: &str, brains: &Table) -> Result<BrainSpec, ApiError> {
     let available = available(brains);
     if available
         .binary_search_by(|known| known.as_str().cmp(name))
@@ -30,12 +79,7 @@ pub fn select(
             available,
         });
     }
-    let mut spec =
-        resolve_spec(name, brains).map_err(|error| ApiError::BrainResolution(error.to_string()))?;
-    if !overrides.is_empty() {
-        spec = apply_overrides(name, &spec, overrides, brains)?;
-    }
-    Ok(cap_time(spec, max_time_limit_s))
+    resolve_spec(name, brains).map_err(|error| ApiError::BrainResolution(error.to_string()))
 }
 
 /// Names a request may use, sorted: the brain types and the aliases, without
@@ -59,45 +103,49 @@ fn available(brains: &Table) -> Vec<String> {
 
 /// The brain with `overrides` written over its alias, except for the
 /// settings only the server may choose: changing one is an error, and one
-/// that is left out keeps the value of `server` (the brain without
-/// overrides), also where its nested table is replaced.
+/// that is left out keeps the server's value, also where its nested table is
+/// replaced.
 fn apply_overrides(
     name: &str,
-    server: &BrainSpec,
+    brain_type: &'static str,
     overrides: &Map<String, Value>,
     brains: &Table,
 ) -> Result<BrainSpec, ApiError> {
-    // The registry refuses every opening book, so its change is noted first.
-    let mut overrides = overrides.clone();
-    let changes_book = match server {
-        BrainSpec::AlphaBeta(_) => take_book_change(&mut overrides),
-        BrainSpec::Threat(_) => overrides
-            .get_mut("fallback")
-            .and_then(Value::as_object_mut)
-            .is_some_and(take_book_change),
-        _ => false,
-    };
-    let mut spec = merge(name, server, &overrides, brains)?;
-
-    let mut changed = Vec::new();
-    match (&mut spec, server) {
-        (BrainSpec::AlphaBeta(requested), BrainSpec::AlphaBeta(server)) => {
-            changed = pin_server_only(requested, server, &overrides, changes_book);
-        }
-        (BrainSpec::Threat(requested), BrainSpec::Threat(server)) => {
-            if requested.defence_policy != server.defence_policy {
-                requested.defence_policy = server.defence_policy;
-                changed.push("defence_policy".to_owned());
-            }
-            let sent = overrides.get("fallback").and_then(Value::as_object);
-            if let (Some(fallback), Some(sent)) = (&mut requested.fallback, sent) {
-                let server = server.fallback.unwrap_or_default();
-                let nested = pin_server_only(fallback, &server, sent, changes_book);
-                changed.extend(nested.into_iter().map(|key| format!("fallback.{key}")));
-            }
-        }
-        _ => {}
+    let alias = brains.get(name).and_then(toml::Value::as_table);
+    let mut table = merge(brain_type, alias, overrides)?;
+    let mut changed_book = None;
+    let mut requested = resolve_table(name, &table);
+    if let Err(BrainError::InvalidSetting { field, reason }) = &requested
+        && reason == NOT_PORTED
+        && let Some(path) = field.strip_prefix(&format!("brains.{name}."))
+    {
+        // An opening book. The server has none, so it is a change; whether
+        // there are others shows without it.
+        let path: Vec<&str> = path.split('.').collect();
+        set(&mut table, &path, None);
+        changed_book = Some(path.join("."));
+        requested = resolve_table(name, &table);
     }
+    let invalid = |error: BrainError| ApiError::InvalidOverrides(error.to_string());
+    let requested = requested.map_err(invalid)?;
+
+    let server_only = server_only_settings(brain_type);
+    for path in &server_only {
+        let value = alias.and_then(|alias| toml_at(alias, path)).cloned();
+        set(&mut table, path, value);
+    }
+    let spec = resolve_table(name, &table).map_err(invalid)?;
+    let (requested, allowed) = (requested.settings_json(), spec.settings_json());
+    let differs = |path: &[&str]| {
+        value_in(overrides, path).is_some()
+            && value_in(&requested, path) != value_in(&allowed, path)
+    };
+    let changed: Vec<String> = server_only
+        .iter()
+        .map(|path| (path.join("."), differs(path)))
+        .filter(|(path, differs)| *differs || changed_book.as_ref() == Some(path))
+        .map(|(path, _)| path)
+        .collect();
     if changed.is_empty() {
         Ok(spec)
     } else {
@@ -105,60 +153,15 @@ fn apply_overrides(
     }
 }
 
-/// Removes a valid `opening_book` from `overrides`; `true` if it names a
-/// file. The server never has a book (not ported), so that is a change.
-fn take_book_change(overrides: &mut Map<String, Value>) -> bool {
-    let changes = match overrides.get("opening_book") {
-        Some(Value::String(path)) => !path.is_empty(),
-        _ => return false,
-    };
-    overrides.remove("opening_book");
-    changes
-}
-
-/// Gives `requested` the values of `server` for the settings only the server
-/// may choose. Returns those that `sent` changed, in Python's field order.
-fn pin_server_only(
-    requested: &mut AlphaBetaSettings,
-    server: &AlphaBetaSettings,
-    sent: &Map<String, Value>,
-    changes_book: bool,
-) -> Vec<String> {
-    let changes = [
-        (
-            "defence_policy",
-            requested.defence_policy != server.defence_policy,
-        ),
-        (
-            "top_candidates",
-            requested.top_candidates != server.top_candidates,
-        ),
-    ];
-    requested.defence_policy = server.defence_policy;
-    requested.top_candidates = server.top_candidates;
-    changes
-        .into_iter()
-        .filter(|(key, differs)| *differs && sent.contains_key(*key))
-        .map(|(key, _)| key)
-        .chain(changes_book.then_some("opening_book"))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// The alias's table with `overrides` written over it, validated. As in
-/// Python, a nested table (`threats`, `fallback`) is replaced whole.
+/// The alias's table with `overrides` written over it. As in Python, a
+/// nested table (`threats`, `fallback`) is replaced whole.
 fn merge(
-    name: &str,
-    server: &BrainSpec,
+    brain_type: &str,
+    alias: Option<&Table>,
     overrides: &Map<String, Value>,
-    brains: &Table,
-) -> Result<BrainSpec, ApiError> {
-    let mut table = brains
-        .get(name)
-        .and_then(toml::Value::as_table)
-        .cloned()
-        .unwrap_or_default();
-    table.insert("type".to_owned(), server.brain_type().into());
+) -> Result<Table, ApiError> {
+    let mut table = alias.cloned().unwrap_or_default();
+    table.insert("type".to_owned(), brain_type.into());
     for (key, value) in overrides {
         match (key.as_str(), value) {
             // Otherwise it would switch the brain.
@@ -166,7 +169,7 @@ fn merge(
                 return Err(ApiError::InvalidOverrides("type: unknown setting".into()));
             }
             // Python's only setting that takes null: no fallback of its own.
-            ("fallback", Value::Null) if matches!(server, BrainSpec::Threat(_)) => {
+            ("fallback", Value::Null) if brain_type == "threat" => {
                 table.remove(key);
             }
             _ => {
@@ -177,8 +180,54 @@ fn merge(
             }
         }
     }
-    let changed = Table::from_iter([(name.to_owned(), toml::Value::Table(table))]);
-    resolve_spec(name, &changed).map_err(|error| ApiError::InvalidOverrides(error.to_string()))
+    Ok(table)
+}
+
+/// The brain that `table` describes as the alias `name`.
+fn resolve_table(name: &str, table: &Table) -> Result<BrainSpec, BrainError> {
+    let brains = Table::from_iter([(name.to_owned(), toml::Value::Table(table.clone()))]);
+    resolve_spec(name, &brains)
+}
+
+fn value_in<'v>(settings: &'v Map<String, Value>, path: &[&str]) -> Option<&'v Value> {
+    let (first, rest) = path.split_first()?;
+    let value = settings.get(*first)?;
+    rest.iter().try_fold(value, |value, key| value.get(key))
+}
+
+/// The object at `path`; the settings themselves for an empty path.
+fn object_at<'v>(
+    settings: &'v mut Map<String, Value>,
+    path: &[&str],
+) -> Option<&'v mut Map<String, Value>> {
+    path.iter()
+        .try_fold(settings, |table, key| table.get_mut(*key)?.as_object_mut())
+}
+
+fn toml_at<'v>(table: &'v Table, path: &[&str]) -> Option<&'v toml::Value> {
+    let (first, rest) = path.split_first()?;
+    let value = table.get(*first)?;
+    rest.iter().try_fold(value, |value, key| value.get(key))
+}
+
+/// Writes `value` at `path`, or removes what is there; nothing if the table
+/// it belongs to is missing.
+fn set(table: &mut Table, path: &[&str], value: Option<toml::Value>) {
+    let Some((key, tables)) = path.split_last() else {
+        return;
+    };
+    let table = tables
+        .iter()
+        .try_fold(table, |table, name| table.get_mut(*name)?.as_table_mut());
+    match (table, value) {
+        (Some(table), Some(value)) => {
+            table.insert((*key).to_owned(), value);
+        }
+        (Some(table), None) => {
+            table.remove(*key);
+        }
+        (None, _) => {}
+    }
 }
 
 /// The same value in TOML, which has no null: `None` if there is one inside.
@@ -232,7 +281,7 @@ fn cap_time(mut spec: BrainSpec, cap: f64) -> BrainSpec {
 
 #[cfg(test)]
 mod tests {
-    use gomoku_brain::{DefencePolicy, ThreatSettings};
+    use gomoku_brain::{AlphaBetaSettings, DefencePolicy, ThreatSettings};
     use serde_json::json;
 
     use super::*;
@@ -348,6 +397,28 @@ mod tests {
         assert_eq!(fallback.depth, 2);
         assert_eq!(fallback.defence_policy, DefencePolicy::Adaptive);
         assert_eq!(fallback.top_candidates, 7);
+    }
+
+    #[test]
+    fn the_effective_settings_are_those_of_a_move() {
+        let toml = "[own]\ntype = \"threat\"\ndepth = 6\npns_time_s = 30\n[own.fallback]\ndepth = 2\n\
+                    defence_policy = \"fixed\"\n[fast]\ntype = \"alphabeta\"\ntime_limit_s = 0.5\n\
+                    top_candidates = 3\n[deep]\ntype = \"threat\"\ndepth = 6\n";
+        let brains: Table = toml.parse().unwrap();
+        for name in available(&brains) {
+            for cap in [0.0, 0.05, 5.0] {
+                let (brain_type, mut settings) = effective_settings(&name, &brains, cap).unwrap();
+                let played = select(&name, &Map::new(), &brains, cap).unwrap();
+                assert_eq!(brain_type, played.brain_type());
+                if ["threat", "deep"].contains(&name.as_str()) && cap > 0.0 {
+                    let fallback = settings.remove("fallback");
+                    assert_eq!(fallback, Some(json!({"time_limit_s": cap})));
+                }
+                // Sent back as overrides, they change nothing.
+                let repeated = select(&name, &settings, &brains, cap);
+                assert_eq!(repeated, Ok(played), "{name}, cap {cap}");
+            }
+        }
     }
 
     #[test]

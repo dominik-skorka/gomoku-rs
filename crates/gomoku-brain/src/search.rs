@@ -27,7 +27,7 @@ pub const DEPTH_RANGE: std::ops::RangeInclusive<u8> = 1..=10;
 /// `MinimaxBrainSettings`, `NegamaxBrainSettings`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchSettings {
-    depth: u8,
+    pub(crate) depth: u8,
     /// Leaf evaluation, default `pattern`.
     pub evaluator: EvaluatorName,
     /// Candidate moves, default `radius`.

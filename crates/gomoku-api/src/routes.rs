@@ -4,15 +4,16 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::rejection::BytesRejection;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::rejection::{BytesRejection, PathRejection};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use gomoku_core::Move;
 use gomoku_core::settings::Settings;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 
 use crate::error::ApiError;
@@ -42,6 +43,29 @@ struct MoveReply {
     diagnostics: Option<Value>,
 }
 
+/// The reply to `GET /v1/brains`.
+#[derive(Debug, Serialize)]
+struct BrainsReply {
+    brains: Vec<BrainInfo>,
+}
+
+#[derive(Debug, Serialize)]
+struct BrainInfo {
+    name: &'static str,
+    /// JSON Schema, from which a client can build a form.
+    settings_schema: Value,
+}
+
+/// The reply to `GET /v1/brains/{name}/settings`.
+#[derive(Debug, Serialize)]
+struct BrainSettingsReply {
+    name: String,
+    /// The brain's type, also when `name` is an alias.
+    #[serde(rename = "type")]
+    brain_type: &'static str,
+    settings: Map<String, Value>,
+}
+
 /// The API with `settings` from `gomoku.toml`. At most `parallel_searches`
 /// moves are searched at the same time; further requests wait their turn,
 /// and a search's time limit starts when the search does.
@@ -64,6 +88,8 @@ pub fn router(settings: Settings, parallel_searches: NonZeroUsize) -> Router {
     Router::new()
         .route("/healthz", get(async || Json(json!({"status": "ok"}))))
         .route("/v1/move", post(choose_move))
+        .route("/v1/brains", get(list_brains))
+        .route("/v1/brains/{name}/settings", get(brain_settings))
         .fallback(async || detail(StatusCode::NOT_FOUND, "Not Found"))
         .method_not_allowed_fallback(async || {
             detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
@@ -78,6 +104,39 @@ pub fn router(settings: Settings, parallel_searches: NonZeroUsize) -> Router {
 
 fn detail(status: StatusCode, text: &str) -> (StatusCode, Json<Value>) {
     (status, Json(json!({"detail": text})))
+}
+
+async fn list_brains() -> Json<BrainsReply> {
+    let brains = brains::schemas()
+        .map(|(name, settings_schema)| BrainInfo {
+            name,
+            settings_schema,
+        })
+        .collect();
+    Json(BrainsReply { brains })
+}
+
+async fn brain_settings(
+    State(state): State<AppState>,
+    name: Result<Path<String>, PathRejection>,
+) -> Response {
+    // Not UTF-8, so no brain has that name.
+    let Ok(Path(name)) = name else {
+        return detail(StatusCode::NOT_FOUND, "Not Found").into_response();
+    };
+    brains::effective_settings(
+        &name,
+        &state.settings.brains,
+        state.settings.api.max_time_limit_s,
+    )
+    .map(|(brain_type, settings)| {
+        Json(BrainSettingsReply {
+            name,
+            brain_type,
+            settings,
+        })
+    })
+    .into_response()
 }
 
 async fn choose_move(
