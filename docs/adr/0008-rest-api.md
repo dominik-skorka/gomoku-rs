@@ -1,7 +1,7 @@
 # ADR 0008: REST API server
 
-- Status: Accepted (framework and endpoints: issue #75; parallel searches: issue #76, option A; OpenAPI document: issue #78, option A; accepted by Dominik on 2026-12-22)
-- Issues: [#75](https://github.com/dominik-skorka/gomoku-rs/issues/75), [#76](https://github.com/dominik-skorka/gomoku-rs/issues/76), [#78](https://github.com/dominik-skorka/gomoku-rs/issues/78)
+- Status: Accepted (framework and endpoints: issue #75; parallel searches: issue #76, option A; OpenAPI document: issue #78, option A; proxies, environment and image: issue #94; accepted by Dominik on 2026-12-22)
+- Issues: [#75](https://github.com/dominik-skorka/gomoku-rs/issues/75), [#76](https://github.com/dominik-skorka/gomoku-rs/issues/76), [#78](https://github.com/dominik-skorka/gomoku-rs/issues/78), [#94](https://github.com/dominik-skorka/gomoku-rs/issues/94)
 
 ## Context
 
@@ -73,15 +73,30 @@ A in all three.
   by hand, so their schemas would be written by hand anyway. Python's
   document cut down at the start would describe Python's internals and have
   no place for Rust's own endpoints.
+- Proxies on other machines are trusted only when `[api] trusted_proxies`
+  lists their address or network. Trusting everyone, as Python's image does,
+  is simpler, but then one published port lets any client choose its address
+  and so avoid the limits. The networks are parsed by hand (about 40 lines)
+  rather than with a new crate.
+- The `[api]` settings can come from environment variables with Python's
+  names, because containers are configured that way. They pass through the
+  parser of `gomoku.toml`. Only `gomoku-api` reads them, so they cannot
+  change or stop the `gomoku` command.
+- The container image is Debian slim with the binary and `gomoku.toml`. Its
+  health check uses `bash`, which the base image has; `curl` would be one more
+  package to update.
 
 ## Consequences
 
 - With more players than cores, requests queue without a limit on the
   queue's length; the limit of 30 moves per minute and client slows its
   growth.
-- `X-Forwarded-For` counts only from a peer on the same machine. Behind a
-  proxy on another machine all clients share one limit, because trusting the
-  header from anyone would let a client choose its address.
+- `X-Forwarded-For` counts only from a peer on the same machine or a listed
+  one. Behind any other proxy all clients share one limit. A client that can
+  connect from a listed network without passing the proxy can choose its
+  address.
+- The image pins the Rust version a second time; CI compares it with
+  `rust-toolchain.toml`.
 - A new endpoint or field must be added to `openapi.json` by hand. The test
   finds a missing endpoint only if Python has it too.
 - `minimax` and `negamax` have no time limit, and a client may ask for depth
@@ -110,4 +125,8 @@ A in all three.
   limit, clients behind a proxy.
 - `tests/binary.rs`: SIGTERM and SIGINT during a search, a second signal, an
   invalid `gomoku.toml`.
+- `crates/gomoku-core/tests/settings_env.rs`, unit tests of `proxies` and
+  `rate_limit`: environment variables, networks, the client behind proxies.
+- `tools/image/check.sh`, run by the CI job `image`: health, moves, limits per
+  client behind a proxy, user, `docker stop`.
 - Unit tests of the time cap with the cases of Python's `test_time_cap.py`.

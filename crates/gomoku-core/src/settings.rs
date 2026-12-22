@@ -96,6 +96,54 @@ pub struct ApiSettings {
     /// Moves that one client may ask for, default `30/minute`; empty: no
     /// limit of their own. Checked by the server.
     pub rate_limit_compute: String,
+    /// Addresses and networks of proxies whose `X-Forwarded-For` names the
+    /// client, besides those on the same machine; default none. Rust only.
+    /// Checked by the server.
+    pub trusted_proxies: Vec<String>,
+}
+
+impl ApiSettings {
+    /// These settings with those of environment variables on top, named as
+    /// in Python, e.g. `GOMOKU_API__RATE_LIMIT_DEFAULT`. A list is a JSON
+    /// array. `value` gives the value of a variable, if it is set.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Invalid`] with the variable's name as the field.
+    pub fn with_env(self, value: impl Fn(&str) -> Option<String>) -> Result<Self, SettingsError> {
+        let mut table = Table::new();
+        for (key, is_list) in [
+            ("max_time_limit_s", false),
+            ("cors_origins", true),
+            ("rate_limit_default", false),
+            ("rate_limit_compute", false),
+            ("trusted_proxies", true),
+        ] {
+            let name = env_name(&format!("api.{key}"));
+            let Some(text) = value(&name) else { continue };
+            let setting = if is_list {
+                let list: Vec<String> = serde_json::from_str(&text)
+                    .map_err(|_| invalid(&name, "expected a JSON list of strings"))?;
+                Value::from(list)
+            } else {
+                Value::from(text)
+            };
+            table.insert(key.to_owned(), setting);
+        }
+        // Only settings from the environment are read here.
+        parse_api(&table, self).map_err(|error| match error {
+            SettingsError::Invalid { field, reason } => invalid(&env_name(&field), reason),
+            other => other,
+        })
+    }
+}
+
+/// The environment variable for the setting `field`, as in Python:
+/// `GOMOKU_API__CORS_ORIGINS` for `api.cors_origins`. Only the `[api]`
+/// settings can be set this way ([`ApiSettings::with_env`]).
+#[must_use]
+pub fn env_name(field: &str) -> String {
+    format!("GOMOKU_{}", field.to_uppercase().replace('.', "__"))
 }
 
 impl Default for ApiSettings {
@@ -105,6 +153,7 @@ impl Default for ApiSettings {
             cors_origins: Vec::new(),
             rate_limit_default: "120/minute".to_owned(),
             rate_limit_compute: "30/minute".to_owned(),
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -330,7 +379,9 @@ impl Settings {
                 "diagnostics" => {
                     settings.diagnostics = parse_diagnostics(sub_table(value, "diagnostics")?)?;
                 }
-                "api" => settings.api = parse_api(sub_table(value, "api")?)?,
+                "api" => {
+                    settings.api = parse_api(sub_table(value, "api")?, ApiSettings::default())?;
+                }
                 other if OTHER_PYTHON_TABLES.contains(&other) => {}
                 other => return Err(invalid(other, "unknown setting")),
             }
@@ -387,9 +438,9 @@ fn parse_recording(table: &Table) -> Result<RecordingSettings, SettingsError> {
     Ok(recording)
 }
 
-fn parse_api(table: &Table) -> Result<ApiSettings, SettingsError> {
+/// `api` with the settings in `table`.
+fn parse_api(table: &Table, mut api: ApiSettings) -> Result<ApiSettings, SettingsError> {
     const FIELD: &str = "api.max_time_limit_s";
-    let mut api = ApiSettings::default();
     if let Some(value) = table.get("max_time_limit_s") {
         let seconds = lax_f64(value).ok_or_else(|| invalid(FIELD, "expected a number"))?;
         if !(0.0..=600.0).contains(&seconds) {
@@ -397,13 +448,18 @@ fn parse_api(table: &Table) -> Result<ApiSettings, SettingsError> {
         }
         api.max_time_limit_s = seconds;
     }
-    if let Some(value) = table.get("cors_origins") {
-        let origins = value.as_array().and_then(|origins| {
-            let text = |origin: &Value| origin.as_str().map(str::to_owned);
-            origins.iter().map(text).collect()
-        });
-        api.cors_origins =
-            origins.ok_or_else(|| invalid("api.cors_origins", "expected a list of strings"))?;
+    for (key, texts) in [
+        ("cors_origins", &mut api.cors_origins),
+        ("trusted_proxies", &mut api.trusted_proxies),
+    ] {
+        if let Some(value) = table.get(key) {
+            let list = value.as_array().and_then(|list| {
+                let text = |item: &Value| item.as_str().map(str::to_owned);
+                list.iter().map(text).collect()
+            });
+            *texts =
+                list.ok_or_else(|| invalid(&format!("api.{key}"), "expected a list of strings"))?;
+        }
     }
     for (key, limit) in [
         ("rate_limit_default", &mut api.rate_limit_default),

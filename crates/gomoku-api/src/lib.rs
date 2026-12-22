@@ -14,13 +14,15 @@
 //! 4. `error`: every failure becomes a status code and Python's `detail`.
 //!
 //! Around the endpoints, outermost first: `cors`, `versions` (the
-//! `API-Version` header), `request_id` and `rate_limit`.
+//! `API-Version` header), `request_id` and `rate_limit`, which finds out the
+//! client with the help of `proxies`.
 //!
 //! Differences from Python are listed in `docs/PARITY.md`.
 
 mod brains;
 mod cors;
 mod error;
+mod proxies;
 mod rate_limit;
 mod request;
 mod request_id;
