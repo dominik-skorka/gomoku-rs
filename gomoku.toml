@@ -16,12 +16,13 @@
 # alphabeta_basic (Rust only), alphabeta, threat.
 #
 # The aliases and their values are copied from the Python reference
-# implementation's gomoku.toml (dominik-skorka/gomoku at 9581dce); the Elo
-# measurements in the comments were made there, with Python's brains.
+# implementation's gomoku.toml (dominik-skorka/gomoku at 9581dce), except
+# pns_nodes and probe_threads of [brains.threat], tuned in Rust (#69).  The
+# Elo measurements in the comments were made in Python unless they say Rust.
 # Differences from Python's file: no [brains.mcts] (mcts is not ported), no
 # [evaluation] and [bitboard] (Python-only switches; accepted and ignored
 # here). A test (crates/gomoku-brain/tests/repository_config.rs) keeps the
-# alias tables equal to Python's.
+# rest of the alias tables equal to Python's.
 # =============================================================================
 
 [game]
@@ -292,28 +293,35 @@ threat_search = "pns"
 
 # Max nodes explored by PNS before giving up.
 # Default: 10_000 | Valid range: 1_000–10_000_000
-# Measured with `gomoku match` (300 games each).  120_000 on the faster
+# Rust, `gomoku match` against 120_000 (#69): 480_000 is +40 Elo (95%
+# interval +25 to +55, 1,000 games), 322 vs 187 ms per move with 4 games at
+# once.  Screened before that (300 games each): 240_000 +38 (+11 to +66),
+# 480_000 +44 (+16 to +73), 1_000_000 +51 (+22 to +82) at 449 ms per move.
+# Python, where 120_000 was chosen (300 games each): 120_000 on the faster
 # PNS of PR #55 beat 60_000 on the code before it by +47 Elo (95% interval
 # +22 to +72) at about the same think time (954 vs 1027 ms per move).
 # Earlier, with split fours seen (they make proofs larger), 60_000 had
 # beaten 30_000 by +30 (+4 to +57), and before that 30_000 was the sweet
 # spot (+43 over 10_000).
-pns_nodes = 120_000
-
+pns_nodes = 480_000
 
 # Stage cap for our PNS, the opponent's PNS and the breaker probe loop.
 # Each stage gets at most the time left in the move.
 # The loop deadline covers VCF and PNS/VCT.
+# Rust, at pns_nodes = 480_000: 10.0 vs 5.0 is +1 Elo (95% interval -8 to
+# +10, 300 games, #69), so 5.0 stays; 1.2% of the moves took 5 s or more.
 # Default: 5.0 | Valid range: 0.1–60.0
 pns_time_s = 5.0
 
 # Threads that probe candidate moves in parallel for the opponent's forced
 # win (breaker probes after a VCT / VCF threat).  The move is the same as
 # with 1 thread unless a time limit is reached (pns_time_s counts too).
-# Use at most the number of cores, and 1 in matches with several --jobs,
-# which already use them.
+# Use at most the number of cores.  In matches with several --jobs, which
+# already use them, set 1: `--a threat,probe_threads=1`.
+# 4 threads cut 16 of the slowest moves from 3.2 to 1.5 s on average, and
+# 300 ordinary ones from 267 to 197 ms (Rust, 4 cores, #69).
 # Default: 1 | Valid range: 1–64
-# probe_threads = 1
+probe_threads = 4
 
 # Alpha-beta tuning for the fallback used when no forced win is found
 # (same keys as [brains.alphabeta]; keys left out take their defaults,
