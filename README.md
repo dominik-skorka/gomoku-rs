@@ -16,8 +16,10 @@ Two goals:
 The port proceeds in phases. Phase 1 (MVP, issue
 [#1](https://github.com/dominik-skorka/gomoku-rs/issues/1)) covers the core
 rules, the simple brains (`random`, `minimax`, `negamax`), a CLI,
-documentation and CI. Stronger brains (`alphabeta`, `threat`, `mcts`) and a
-REST API compatible with the existing web frontend come in later phases.
+documentation and CI. The brains `alphabeta` and `threat` followed; a REST
+API compatible with the existing web frontend is in progress (issue
+[#75](https://github.com/dominik-skorka/gomoku-rs/issues/75)); `mcts` comes
+later.
 
 **Status:** `gomoku-core` has the board, rules, game loop, settings and
 recordings; `gomoku-brain` has the `random`, `minimax` and `negamax` brains
@@ -46,6 +48,7 @@ crates and types onto the Python packages.
 | `crates/gomoku-core` | Board, rules, settings, game recordings | `packages/gomoku` |
 | `crates/gomoku-brain` | Brains, evaluation, move generation | `packages/gomoku-brain` |
 | `crates/gomoku-cli` | Binary `gomoku` | `packages/gomoku-cli` |
+| `crates/gomoku-api` | Binary `gomoku-api`: REST API | `packages/gomoku-fastapi` |
 
 See [ADR 0001](docs/adr/0001-workspace-layout.md) for why the workspace is
 split this way.
@@ -106,8 +109,8 @@ gomoku play --black alphabeta --white threat --board-size 15
 gomoku play --black alphabeta,depth=6 --white threat --board-size 15
 gomoku play --black alphabeta,vcf_depth=20,qs_vcf_depth=6,defence_policy=constrained
 
-# The threat brain; Python's shipped [brains.threat] alias in gomoku.toml
-# plays as it is. Dotted keys reach nested tables.
+# The threat brain with the [brains.threat] alias of gomoku.toml (tuned in
+# Rust); Python's shipped alias plays as it is too. Dotted keys reach nested tables.
 gomoku play --black threat --white alphabeta --board-size 15
 gomoku play --black threat,time_limit_s=2,fallback.depth=3,threats.own.split_threes=true
 
@@ -143,9 +146,12 @@ threads: the move is the same, unless a time limit is reached, and comes
 sooner. The limits of the probes count too (`pns_time_s` of `threat`,
 `vcf_breaker_time_s` of `alphabeta`), also with `time_limit_s = 0`. Use at
 most as many threads as the computer has cores: more slow each probe down.
-Leave it at 1 in `gomoku match` with several `--jobs`, where the
-games already use the cores. As in Python, `[diagnostics] top_candidates` is recorded as the
-`alphabeta` setting of that name unless the alias sets it.
+The repository's `gomoku.toml` sets 4 for `threat`. In `gomoku match` and
+`gomoku review` with several `--jobs` the games already use the cores, so
+set 1 there: `--a threat,probe_threads=1`. An engine from a revision
+before #74 (`rev=`) starts with this file only with that setting, because
+it accepts no other value. As in Python, `[diagnostics] top_candidates` is
+recorded as the `alphabeta` setting of that name unless the alias sets it.
 
 ### Match
 
@@ -171,9 +177,8 @@ differ from Python's for the same `--seed` ([docs/PARITY.md](docs/PARITY.md)).
 
 A quick tactical check before a long match: A (the baseline) and B (the
 candidate) play a few games as in `match`, and an *oracle*, a proof-number
-threat search with a much larger budget than the brains get, judges every
-engine move. It finds five kinds of blunder: a missed win, a missed block,
-a losing move (with a move that held), an unsound proof, and a claimed
+threat search with its own budget, judges every engine move. It finds five
+kinds of blunder: a missed win, a missed block, a losing move (with a move that held), an unsound proof, and a claimed
 forced win the game did not bear out. The oracle is an engine without a
 brain that answers only these threat-search requests; it runs from A's
 revision by default (`--oracle-rev REV`, or `worktree` for the running
@@ -187,11 +192,16 @@ think-time cost), one that nothing fixes is a BUG.
 
 ```bash
 # The working tree against main, 3 games at a time, the review saved as JSON.
-gomoku review --a brain=threat,rev=main --b brain=threat --games 6 --jobs 3 --out review.json
+gomoku review --a brain=threat,rev=main,probe_threads=1 --b brain=threat,probe_threads=1 \
+    --oracle-nodes 1000000 --games 6 --jobs 3 --out review.json
 
 # A quick look on a small board, without retries or boards in the report.
 gomoku review --a alphabeta,depth=2 --b alphabeta,depth=3 --board-size 9 --no-escalate --no-boards
 ```
+
+The oracle must search more than the brains, or it misses their blunders.
+Its default of 200,000 nodes is below the 480,000 of `threat` in the
+repository's `gomoku.toml`: pass `--oracle-nodes 1000000` for that brain.
 
 The report lists each blunder (B's first) with its retries, its verdict and
 the position, then `Verdict: PASS`, `WARN` or `FAIL`. The command exits 1
@@ -215,6 +225,43 @@ printf 'n\nn\nq\n' | gomoku playback recordings/gomoku_20261216_120000.json
 
 Python recordings play back as well; recordings written by this binary load
 in Python ([docs/PARITY.md](docs/PARITY.md)).
+
+### REST API
+
+`gomoku-api` answers move requests over HTTP like Python's `gomoku-api`, on
+<http://127.0.0.1:8000> (`--host` and `--port` change it). It reads the same
+`gomoku.toml` as `gomoku`, found the same way.
+
+```bash
+cargo run --release -p gomoku-api
+
+# In another terminal: White's answer to a stone in the middle of a 5x5 board.
+curl -s http://127.0.0.1:8000/v1/move -H 'Content-Type: application/json' -d '{
+  "board": {"size": 5, "grid": [
+    [0,0,0,0,0],
+    [0,0,0,0,0],
+    [0,0,1,0,0],
+    [0,0,0,0,0],
+    [0,0,0,0,0]]},
+  "side_to_move": 2,
+  "brain": "alphabeta",
+  "brain_overrides": {"depth": 4}}'
+# {"move":{"row":1,"col":2,"position":"C2"},"brain":"alphabeta","diagnostics":null}
+```
+
+| Endpoint | Request | Reply |
+|---|---|---|
+| `POST /v1/move` | `board` (`size` 5-25, default 15; `grid` of rows with 0 empty, 1 black, 2 white; no grid is an empty board), `side_to_move` (1 or 2), `brain` (a brain type or an alias), optional `brain_overrides` and `diagnostics` | 200 with `move`, `brain` (its type) and `diagnostics` (always `null`); 404 for an unknown brain; 422 for an invalid request |
+| `GET /healthz` | | `{"status": "ok"}` |
+
+A search takes at most `[api] max_time_limit_s` seconds (default 10; `minimax`
+and `negamax` have no time limit, so keep their depth low). One search runs
+per CPU core and further requests wait for a free core. `threat` of the
+repository's `gomoku.toml` may use 4 threads in each search: with several
+players at once set its `probe_threads` to 1. Every reply carries
+`X-Request-ID`, the client's value or a new one. The server has no
+authentication and no rate limits yet: keep it on the local machine. The
+differences from Python's API are listed in [docs/PARITY.md](docs/PARITY.md).
 
 ## Build and test
 

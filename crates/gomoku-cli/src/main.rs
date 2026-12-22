@@ -82,7 +82,8 @@ enum Command {
     /// needs a fix). Exits with status 1 when B has more BUG blunders
     /// than A:
     ///
-    ///   gomoku review --a brain=threat,rev=main --b brain=threat --games 6 --jobs 3
+    ///   gomoku review --a brain=threat,rev=main,probe_threads=1 \
+    ///     --b brain=threat,probe_threads=1 --oracle-nodes 1000000 --games 6 --jobs 3
     #[command(verbatim_doc_comment)]
     Review(ReviewArgs),
     /// Run one brain as a worker for match and review (JSON lines on
@@ -212,7 +213,7 @@ struct ReviewArgs {
     /// Do not re-judge blunders with B's own search.
     #[arg(long, overrides_with = "second_oracle")]
     no_second_oracle: bool,
-    /// The oracle's node limit.
+    /// The oracle's node limit; set it above the brains' own limits.
     #[arg(long, value_name = "N", default_value_t = 200_000,
           value_parser = clap::value_parser!(u64).range(1_000..=10_000_000))]
     oracle_nodes: u64,

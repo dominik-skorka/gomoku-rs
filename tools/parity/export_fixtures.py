@@ -33,7 +33,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 18
+GENERATOR_VERSION = 19
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -3402,70 +3402,315 @@ def review_fixture() -> list[dict[str, Any]]:
     return cases
 
 
-def write_review(out: Path) -> None:
-    """Write ``review.json``, the one file with a reference commit of its own."""
+# ── REST API ────────────────────────────────────────────────────────────────
+
+API_CONFIG = """\
+[api]
+rate_limit_default = ""
+rate_limit_compute = ""
+max_time_limit_s = 600
+logfire_console = false
+
+[brains.quick]
+type = "alphabeta"
+depth = 2
+vcf_depth = 4
+
+[brains.negamax]
+type = "negamax"
+depth = 1
+
+[brains.nested]
+type = "threat"
+depth = 2
+pns_nodes = 1000
+vct_depth = 2
+
+[brains.nested.threats.own]
+split_threes = true
+
+[brains.nested.fallback]
+depth = 1
+vcf_depth = 0
+
+[brains.tuned]
+type = "alphabeta"
+depth = 1
+defence_policy = "constrained"
+top_candidates = 5
+
+[brains.guarded]
+type = "threat"
+depth = 1
+pns_nodes = 1000
+vct_depth = 2
+defence_policy = "adaptive"
+
+[brains.guarded.fallback]
+depth = 1
+defence_policy = "fixed"
+top_candidates = 7
+
+[brains.broken]
+type = "negamax"
+depth = 99
+
+[brains.typeless]
+depth = 2
+
+[brains.mystery]
+type = "no_such_brain"
+"""
+"""``gomoku.toml`` of the ``api_move.json`` server: no rate limits, and a time cap no search reaches."""
+
+API_SMALL_THREAT = {"depth": 1, "pns_nodes": 1000, "vcf_depth": 4, "vct_depth": 2}
+
+
+def api_move_requests(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Requests to ``POST /v1/move``: ``{name, body | raw, content_type?}``."""
+
+    def grid(position: dict[str, Any]) -> list[list[int]]:
+        size = position["board_size"]
+        rows = [[0] * size for _ in range(size)]
+        for stone, row, col in position["moves"]:
+            rows[row][col] = stone
+        return rows
+
+    requests: list[dict[str, Any]] = []
+
+    # Moves: every 6th position that is not full, one brain each in turn.
+    players: list[tuple[str, dict[str, Any] | None]] = [
+        ("negamax", None),
+        ("minimax", {"depth": 1}),
+        ("negamax", {"evaluator": "pattern_open3", "depth": "2"}),
+        ("alphabeta", {"depth": 2, "vcf_depth": 0}),
+        ("quick", None),
+        ("quick", {"depth": 1, "time_limit_s": 500}),
+        ("threat", API_SMALL_THREAT),
+        ("nested", None),
+        ("nested", {"threats": {"opponent": {"threes": False}}}),
+        ("nested", {"fallback": {"depth": 2}}),
+        ("nested", {"fallback": None}),
+    ]
+    playable = [p for p in positions if len(p["moves"]) < p["board_size"] ** 2]
+    for i, position in enumerate(playable[::6]):
+        brain, overrides = players[i % len(players)]
+        body: dict[str, Any] = {
+            "board": {"size": position["board_size"], "grid": grid(position)},
+            "side_to_move": 1 + len(position["moves"]) % 2,
+            "brain": brain,
+        }
+        if overrides is not None:
+            body["brain_overrides"] = overrides
+        requests.append({"name": f"move {brain} on {position['id']}", "body": body})
+
+    # One field changed at a time in a valid request.
+    stones = [[0] * 9 for _ in range(9)]
+    stones[4][4] = 1
+    base = {
+        "board": {"size": 9, "grid": stones},
+        "side_to_move": 2,
+        "brain": "negamax",
+        "brain_overrides": {"depth": 1},
+        "diagnostics": False,
+    }
+
+    def add(name: str, **changes: Any) -> None:
+        requests.append({"name": name, "body": {**base, **changes}})
+
+    def without(key: str) -> dict[str, Any]:
+        return {k: v for k, v in base.items() if k != key}
+
+    def board(**changes: Any) -> dict[str, Any]:
+        return {**base["board"], **changes}
+
+    def with_cell(value: Any) -> dict[str, Any]:
+        rows = [list(row) for row in stones]
+        rows[2][3] = value
+        return board(grid=rows)
+
+    for key in base:
+        requests.append({"name": f"{key} missing", "body": without(key)})
+    odd = [None, True, False, 0, 1, 2, 3, -1, 2.0, 2.5, "2", " 2 ", "2.0", "-1", "x", "", [], [1], {}, {"a": 1}]
+    for value in odd:
+        text = json.dumps(value)
+        add(f"side_to_move {text}", side_to_move=value)
+        add(f"diagnostics {text}", diagnostics=value) if value not in (True, 1, "x") else None
+        add(f"brain {text}", brain=value)
+        add(f"brain_overrides {text}", brain_overrides=value)
+        add(f"board {text}", board=value)
+        add(f"cell {text}", board=with_cell(value))
+        add(f"grid {text}", board=board(grid=value))
+        add(f"row {text}", board=board(grid=[value, *stones[1:]]))
+        add(f"depth {text}", brain_overrides={"depth": value})
+    for value in (
+        *(None, True, False, 4, 5, 25, 26, -5, 9.0, 9.5, -1.5, "9", " 9 ", "9.0", "+9", "0_9", "9_", "-5", "-0", "9.5"),
+        *("9e0", "nine", "", [], {}, 10**30, 1e30),
+    ):
+        text = json.dumps(value)
+        add(f"size {text}, no grid", board={"size": value})
+        if value not in (25, 5):  # a grid smaller or larger than the size: below
+            add(f"size {text}", board=board(size=value))
+    for value in (0.0, "off", "NO", "f", " off", "maybe"):
+        add(f"diagnostics {json.dumps(value)}", diagnostics=value)
+    add("board without size", board={"grid": [[0] * 15 for _ in range(15)]})
+    add("board with position text", board=board(position="A1"))
+    add("grid empty", board=board(grid=[]))
+    add("grid too short", board=board(grid=stones[:8]))
+    add("grid row too short", board=board(grid=[*stones[:8], [0] * 8]))
+    add("grid too small for size", board=board(size=15))
+    add("full board", board={"size": 5, "grid": [[1, 2, 1, 2, 1] for _ in range(5)]})
+    won = [list(row) for row in stones]
+    won[0][:5] = [1] * 5
+    add("board already won", board=board(grid=won))
+    add("many black stones", board=board(grid=[[1, 1, 1, *[0] * 6], *stones[1:]]))
+    add("extra key", depth=4)
+    add("several errors", side_to_move=7, brain=3, diagnostics="maybe", extra=None, board={"size": 4, "grid": [[5], 1]})
+    add("side 0 on a full board", side_to_move=0, board={"size": 5, "grid": [[1] * 5] * 5})
+    add("full board, unknown brain", brain="nope", board={"size": 5, "grid": [[1] * 5] * 5})
+    add("side 0, unknown brain", side_to_move=0, brain="nope")
+
+    # Brains and overrides.
+    for brain in ("nope", "Negamax", "broken", "typeless", "mystery"):
+        add(f"{brain} without overrides", brain=brain, brain_overrides=None)
+        add(f"{brain} with overrides", brain=brain, brain_overrides={"depth": 1})
+    for brain, overrides in (
+        ("random", {"depth": 1}),
+        ("negamax", {"zzz": 1}),
+        ("negamax", {"type": "threat"}),
+        ("negamax", {"type": "negamax"}),
+        ("negamax", {"evaluator": "nope"}),
+        ("negamax", {"evaluator": None}),
+        ("negamax", {"depth": 11}),
+        ("negamax", {"depth": 10**30}),
+        ("negamax", {"depth.x": 1}),
+        ("quick", {"opening_book": ""}),
+        ("quick", {"opening_book": "/etc/passwd"}),
+        ("quick", {"opening_book": None}),
+        ("quick", {"opening_book": 3}),
+        ("quick", {"opening_book": "book.json", "depth": 99}),
+        ("quick", {"depth": 1, "opening_book": "book.json"}),
+        ("quick", {"time_limit_s": 601}),
+        ("quick", {"time_limit_s": None}),
+        ("quick", {"time_limit_s": -1}),
+        ("nested", {"fallback": {"opening_book": ""}}),
+        ("nested", {"fallback": {"opening_book": "book.json"}}),
+        ("nested", {"fallback": {"depth": None}}),
+        ("nested", {"fallback": {"depth": 99}}),
+        ("nested", {"fallback": {"zzz": 1}}),
+        ("nested", {"fallback": 1}),
+        ("nested", {"fallback": []}),
+        ("nested", {"fallback": {}}),
+        ("nested", {"threats": None}),
+        ("nested", {"threats": {}}),
+        ("nested", {"threats": {"own": None}}),
+        ("nested", {"threats": {"own": {"zzz": True}}}),
+        ("nested", {"threats": {"own": {"threes": "maybe"}}}),
+        ("nested", {"pns_time_s": 0.05}),
+        ("nested", {"opening_book": "book.json"}),
+        # Settings only the server may choose: changed, repeated, invalid, several at once.
+        ("quick", {"defence_policy": "adaptive"}),
+        ("quick", {"defence_policy": "baseline"}),
+        ("quick", {"defence_policy": "nope"}),
+        ("quick", {"top_candidates": 5}),
+        ("quick", {"top_candidates": "10"}),
+        ("quick", {"top_candidates": 51}),
+        ("quick", {"opening_book": "b", "top_candidates": 5, "defence_policy": "fixed", "depth": 1}),
+        ("tuned", {"depth": 2}),
+        ("tuned", {"defence_policy": "constrained", "top_candidates": 5, "opening_book": ""}),
+        ("tuned", {"defence_policy": "baseline"}),
+        ("tuned", {"top_candidates": 10}),
+        ("nested", {"defence_policy": "adaptive"}),
+        ("nested", {"top_candidates": 5}),
+        ("nested", {"fallback": {"defence_policy": "fixed", "depth": 1}}),
+        ("nested", {"fallback": {"top_candidates": 3}}),
+        ("nested", {"fallback": {"top_candidates": 3, "depth": 99}}),
+        ("guarded", {"fallback": {"depth": 2}}),
+        ("guarded", {"fallback": None}),
+        ("guarded", {"fallback": {"defence_policy": "fixed", "top_candidates": 7}}),
+        ("guarded", {"fallback": {"defence_policy": "baseline"}}),
+        (
+            "guarded",
+            {
+                "fallback": {"opening_book": "b", "top_candidates": 10, "defence_policy": "baseline"},
+                "defence_policy": "baseline",
+            },
+        ),
+        ("threat", {**API_SMALL_THREAT, "defence_policy": "constrained"}),
+        ("threat", {**API_SMALL_THREAT, "fallback": {"top_candidates": 9}}),
+        ("negamax", {"defence_policy": "baseline"}),
+    ):
+        add(f"{brain} overrides {json.dumps(overrides)}", brain=brain, brain_overrides=overrides)
+
+    # The body itself.
+    valid = json.dumps(base, separators=(",", ":"))
+    for name, raw, content_type in (
+        ("empty body", "", "application/json"),
+        ("blank body", " ", "application/json"),
+        ("not JSON", "{", "application/json"),
+        ("JSON with trailing text", valid + "x", "application/json"),
+        ("null", "null", "application/json"),
+        ("list", "[1]", "application/json"),
+        ("text", '"x"', "application/json"),
+        ("empty object", "{}", "application/json"),
+        ("charset", valid, "application/json; charset=utf-8"),
+        ("JSON suffix", valid, "application/vnd.gomoku+json"),
+        ("upper-case type", valid, "Application/JSON"),
+        ("plain text type", valid, "text/plain"),
+        ("form type", valid, "application/x-www-form-urlencoded"),
+        ("no type", valid, None),
+        # As text, because the errors follow the request's key order and the fixture file sorts keys.
+        ("extra keys around the fields", '{"zeta":1,' + valid[1:-1] + ',"alpha":2}', "application/json"),
+        ("duplicate key", '{"side_to_move":0,' + valid[1:], "application/json"),
+    ):
+        requests.append({"name": f"body: {name}", "raw": raw, "content_type": content_type})
+    return requests
+
+
+def api_reply(status: int, content_type: str, text: str) -> Any:
+    """The reply as the fixture keeps it: validation errors reduced to ``type`` and ``loc``, no message texts."""
+    if not content_type.startswith("application/json"):
+        return None  # FastAPI's plain-text 500
+    reply = json.loads(text)
+    detail = reply.get("detail")
+    if status == 422 and isinstance(detail, list):
+        return {"detail": [{"loc": e["loc"], "type": e["type"]} for e in detail]}
+    if isinstance(detail, dict):
+        detail.pop("message", None)
+    return reply
+
+
+def api_move_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Replies of Python's ``POST /v1/move`` under ``API_CONFIG``."""
+    import logging
+
+    from fastapi.testclient import TestClient
+    from gomoku_fastapi import deps
+    from gomoku_fastapi.main import create_app
+
+    logging.disable(logging.CRITICAL)
+    rows = []
     with built_in_settings():
-        write_json_rows(out / "review.json", "cases", review_fixture(), {"escalations": review_escalations()})
+        Path(os.environ["GOMOKU_CONFIG"]).write_text(API_CONFIG, encoding="utf-8")
+        deps.reset_settings_cache()
+        client = TestClient(create_app(), raise_server_exceptions=False)
+        for request in api_move_requests(positions):
+            headers = {"content-type": "application/json"}
+            if "raw" in request:
+                content = request["raw"]
+                headers = {} if request["content_type"] is None else {"content-type": request["content_type"]}
+            else:
+                content = json.dumps(request["body"])
+            response = client.post("/v1/move", content=content.encode(), headers=headers)
+            reply = api_reply(response.status_code, response.headers.get("content-type", ""), response.text)
+            rows.append({**request, "status": response.status_code, "reply": reply})
+        deps.reset_settings_cache()
+    logging.disable(logging.NOTSET)
+    return rows
 
 
-def write_manifest(path: Path, pins: dict[str, str]) -> None:
-    write_json(
-        path,
-        {
-            "generator_version": GENERATOR_VERSION,
-            "playouts": [
-                {"seed": seed, "board_size": size, "win_length": w, "games": 20} for seed, size, w in PLAYOUTS
-            ],
-            **pins,
-            "reference_repository": "https://github.com/dominik-skorka/gomoku",
-        },
-    )
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="fixture directory (default: %(default)s)")
-    parser.add_argument(
-        "--update-reference",
-        action="store_true",
-        help="accept a Python checkout at a different commit than manifest.json (regeneration issues only)",
-    )
-    parser.add_argument(
-        "--only-review",
-        action="store_true",
-        help="write only review.json and the manifest, from a checkout at the manifest's review_reference_commit",
-    )
-    args = parser.parse_args()
-    out: Path = args.out
-
-    checkout = python_checkout()
-    commit = head_commit(checkout)
-    manifest_path = out / "manifest.json"
-    # The pins come from the target directory, else from the committed fixtures.
-    pin_source = manifest_path if manifest_path.exists() else DEFAULT_OUT / "manifest.json"
-    manifest = json.loads(pin_source.read_text(encoding="utf-8"))
-    pins = {key: manifest[key] for key in ("reference_commit", "review_reference_commit")}
-    pin = "review_reference_commit" if args.only_review else "reference_commit"
-    if not args.update_reference:
-        pinned = pins[pin]
-        if pinned != commit:
-            print(f"Python checkout is at {commit}, fixtures are pinned to {pinned}.", file=sys.stderr)
-            print("Check out the pinned commit, or pass --update-reference in a regeneration issue.", file=sys.stderr)
-            return 1
-        dirty = subprocess.run(
-            ["git", "-C", str(checkout), "status", "--porcelain"], check=True, capture_output=True, text=True
-        ).stdout
-        if dirty.strip():
-            print(f"Python checkout {checkout} has uncommitted changes:\n{dirty}", file=sys.stderr)
-            return 1
-    pins[pin] = commit
-
-    if args.only_review:
-        write_review(out)
-        write_manifest(manifest_path, pins)
-        print(f"review.json written to {out} from {commit}")
-        return 0
-
+def export_engine_fixtures(out: Path) -> None:
+    """Write every fixture except the REST API's and ``review.json``."""
     write_json_rows(out / "rules.json", "cases", rules_fixture()["cases"])
     write_json_rows(out / "notation.json", "cells", notation_fixture()["cells"])
     write_json_rows(out / "config.json", "cases", config_fixture()["cases"])
@@ -3528,6 +3773,83 @@ def main() -> int:
         decision_paths_fixture(positions, threat_rows, threat_timeout_rows, vcf_rows, vcf_timeout_rows),
         {"plans": decision_path_plans()},
     )
+
+
+def write_review(out: Path) -> None:
+    """Write ``review.json``, the one file with a reference commit of its own."""
+    with built_in_settings():
+        write_json_rows(out / "review.json", "cases", review_fixture(), {"escalations": review_escalations()})
+
+
+def write_manifest(path: Path, pins: dict[str, str]) -> None:
+    write_json(
+        path,
+        {
+            "generator_version": GENERATOR_VERSION,
+            "playouts": [
+                {"seed": seed, "board_size": size, "win_length": w, "games": 20} for seed, size, w in PLAYOUTS
+            ],
+            **pins,
+            "reference_repository": "https://github.com/dominik-skorka/gomoku",
+        },
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="fixture directory (default: %(default)s)")
+    parser.add_argument(
+        "--update-reference",
+        action="store_true",
+        help="accept a Python checkout at a different commit than manifest.json (regeneration issues only)",
+    )
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument(
+        "--only-api",
+        action="store_true",
+        help="write only api_move.json and the manifest (seconds instead of most of an hour)",
+    )
+    only.add_argument(
+        "--only-review",
+        action="store_true",
+        help="write only review.json and the manifest, from a checkout at the manifest's review_reference_commit",
+    )
+    args = parser.parse_args()
+    out: Path = args.out
+
+    checkout = python_checkout()
+    commit = head_commit(checkout)
+    manifest_path = out / "manifest.json"
+    # The pins come from the target directory, else from the committed fixtures.
+    pin_source = manifest_path if manifest_path.exists() else DEFAULT_OUT / "manifest.json"
+    manifest = json.loads(pin_source.read_text(encoding="utf-8"))
+    pins = {key: manifest[key] for key in ("reference_commit", "review_reference_commit")}
+    pin = "review_reference_commit" if args.only_review else "reference_commit"
+    if not args.update_reference:
+        pinned = pins[pin]
+        if pinned != commit:
+            print(f"Python checkout is at {commit}, fixtures are pinned to {pinned}.", file=sys.stderr)
+            print("Check out the pinned commit, or pass --update-reference in a regeneration issue.", file=sys.stderr)
+            return 1
+        dirty = subprocess.run(
+            ["git", "-C", str(checkout), "status", "--porcelain"], check=True, capture_output=True, text=True
+        ).stdout
+        if dirty.strip():
+            print(f"Python checkout {checkout} has uncommitted changes:\n{dirty}", file=sys.stderr)
+            return 1
+
+    pins[pin] = commit
+
+    if args.only_review:
+        write_review(out)
+        write_manifest(manifest_path, pins)
+        print(f"review.json written to {out} from {commit}")
+        return 0
+
+    if not args.only_api:
+        export_engine_fixtures(out)
+    api_rows = api_move_fixture(brain_positions())
+    write_json_rows(out / "api_move.json", "cases", api_rows, {"config": API_CONFIG})
     write_manifest(manifest_path, pins)
     print(f"Fixtures written to {out} from {commit}")
     return 0

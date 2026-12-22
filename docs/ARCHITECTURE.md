@@ -7,12 +7,15 @@ specification; this document maps the Rust code onto it.
 
 ## Crates
 
-Three crates; each depends only on the ones above it
+Four crates; the libraries `gomoku-core` and `gomoku-brain` know nothing of
+the two programs built on them
 ([ADR 0001](adr/0001-workspace-layout.md)).
 
 ```mermaid
 flowchart TD
     cli["gomoku-cli<br/>binary gomoku: play, playback, match, review"] --> brain["gomoku-brain<br/>brains, evaluation, move generation"]
+    api["gomoku-api<br/>binary gomoku-api: REST API"] --> brain
+    api --> core
     cli --> core["gomoku-core<br/>board, rules, game loop, settings, recordings"]
     brain --> core
 ```
@@ -22,6 +25,7 @@ flowchart TD
 | `crates/gomoku-core` | `Board`, rules and win detection, `Game` loop, `Settings` from `gomoku.toml`, `GameRecorder` and recordings | `packages/gomoku` |
 | `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only), `alphabeta` (search core, #18), `threat` (#32); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
 | `crates/gomoku-cli` | `gomoku play`, `gomoku playback`, `gomoku match` (#45), `gomoku review` (#47); the engine worker for `match` and `review` (`gomoku engine`, #44) | `packages/gomoku-cli` |
+| `crates/gomoku-api` | `POST /v1/move`, `GET /healthz` (#76) | `packages/gomoku-fastapi` |
 
 Benchmarks are examples of `gomoku-brain`, not CI gates (no `cargo bench`):
 `bench_depth3` (the depth-3 searches), `pns_bench` (proof-number search
@@ -224,7 +228,7 @@ probes.
 | `GameObserver` (trait) | core | `on_move`, `on_game_end` | `interfaces.GameObserver` |
 | `Game` | core | Alternates two players, checks moves, notifies observers; `play_turn` / `play` | `gomoku.game.Game` |
 | `GameRecorder`, `GameRecord` | core | Writes the recording after every move and its `.md5sum` at the end; `load_record` reads one | `gomoku.recorder` |
-| `Settings` | core | `[game]`, `[recording]`, `[diagnostics] top_candidates`, raw `[brains]` from `gomoku.toml` | `gomoku.settings.GomokuSettings` |
+| `Settings` | core | `[game]`, `[recording]`, `[diagnostics] top_candidates`, `[api] max_time_limit_s`, raw `[brains]` from `gomoku.toml` | `gomoku.settings.GomokuSettings` |
 | `BoardView`, `SearchBoard` (traits) | core | Read a position (`size`, row-major `cells`, `stone_count`); change it in place (`make`, `unmake`) ([ADR 0006](adr/0006-search-board.md)) | `interfaces.BoardView`, `SearchBoard` |
 | `Evaluator` (trait) | brain | `evaluate(&dyn BoardView, Stone) -> i64`, leaf score ([ADR 0005](adr/0005-strategy-traits.md)) | `interfaces.Evaluator` |
 | `MoveGenerator` (trait) | brain | `candidates(&dyn BoardView, Stone) -> Vec<Move>`, search order | `interfaces.MoveGenerator` |
@@ -455,6 +459,49 @@ flowchart LR
   oracle is used when B's binary differs from the oracle's or B has
   `config=`. Openings are always quiet, as in Python.
 
+## REST API (`gomoku-api`)
+
+The server keeps no state between requests: each one carries the whole
+board ([ADR 0008](adr/0008-rest-api.md)).
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant R as routes
+    participant Q as request
+    participant B as brains
+    participant T as Blocking thread
+    C->>R: POST /v1/move
+    R->>Q: MoveRequest::parse(content type, body)
+    Q-->>R: board, side, brain name, overrides
+    R->>B: select(name, overrides, [brains], max_time_limit_s)
+    B-->>R: BrainSpec with the time cap
+    R->>R: wait for a search permit
+    R->>T: spec.build().get_move(board, side)
+    T-->>R: Move, permit released
+    R-->>C: {move, brain, diagnostics: null}
+```
+
+- `request.rs` validates the JSON by hand, so that one reply lists every
+  problem with pydantic's error type and location, in Python's order.
+- `brains.rs` hides `alphabeta_basic` and `mcts`, writes the overrides over
+  the alias's table (a nested table is replaced whole) and lets
+  `resolve_spec` validate the result. `defence_policy`, `top_candidates` and
+  `opening_book` belong to the server: a request that changes one is
+  refused, and a replaced `fallback` keeps the server's values. Then it caps the search time with
+  `[api] max_time_limit_s`.
+- `routes.rs` holds a semaphore with one permit per CPU core. A search runs
+  through `spawn_blocking`, so other requests are answered meanwhile. The
+  search owns its permit: a client that disconnects does not stop the
+  search, and its core stays counted until the search ends. A panic in a
+  search is a 500 for that request only.
+- `error.rs` turns an `ApiError` into the status and `{"detail": ...}`.
+- `request_id.rs` puts `X-Request-ID` on every reply.
+- `main.rs` loads `gomoku.toml` once at the start. After Ctrl-C or SIGTERM
+  it accepts no new connections and lets running requests finish; a second
+  signal stops it at once. A client that never finishes sending its request
+  also holds the server until the second signal.
+
 ## CI workflows
 
 `.github/workflows/` holds three workflows (#48; see the README's CI
@@ -488,3 +535,4 @@ accepted differences.
 - [ADR 0005](adr/0005-strategy-traits.md): `Evaluator` and `MoveGenerator` as traits (supersedes the strategy part of ADR 0003).
 - [ADR 0006](adr/0006-search-board.md): `BoardView` / `SearchBoard` traits, `SearchState`, Zobrist keys and the transposition table.
 - [ADR 0007](adr/0007-incremental-threats.md): the pattern map that keeps the threats of the proof-number search up to date.
+- [ADR 0008](adr/0008-rest-api.md): the REST API server and how it runs searches.

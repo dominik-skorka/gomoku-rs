@@ -4,7 +4,7 @@
 //! The command plays a few games between a baseline (A) and a candidate
 //! (B), as `gomoku match` does, with decision paths. An *oracle* worker
 //! then judges every engine move: a threat-space proof-number search with
-//! a much larger budget than the brains get, run from a separate binary
+//! its own budget (`--oracle-nodes`), run from a separate binary
 //! (A's revision by default). [`judge`] finds the five blunder kinds,
 //! re-judges them with B's own search (the second oracle) and retries
 //! each blunder with larger settings to tell TUNING from BUG; [`report`]
