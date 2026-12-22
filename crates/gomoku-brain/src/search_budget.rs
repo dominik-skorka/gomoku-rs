@@ -5,8 +5,8 @@
 //! passed, it returns [`SearchTimeout`] and the search unwinds with `?`.
 //!
 //! A parallel probe (#68) can also be stopped before its deadline, when an
-//! earlier candidate makes its result useless ([`Stop`], in place of
-//! Python's stop events).
+//! earlier candidate makes its result useless (in place of Python's
+//! stop events).
 //!
 //! The clock is a function returning seconds, injected like Python's
 //! `clock` argument: [`monotonic_clock`] in play, a counting clock in the
