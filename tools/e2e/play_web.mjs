@@ -26,11 +26,19 @@ if (!webArg) {
 }
 const web = path.resolve(webArg);
 const out = path.resolve(outArg ?? path.join(repository, "target/e2e"));
-const temporary = mkdtempSync(path.join(tmpdir(), "gomoku-e2e-"));
 
 const require = createRequire(path.join(web, "package.json"));
-const { chromium, expect } = require("@playwright/test");
-const vite = await import(pathToFileURL(require.resolve("vite")));
+let playwright;
+let vite;
+try {
+  playwright = require("@playwright/test");
+  vite = await import(pathToFileURL(require.resolve("vite")));
+} catch (error) {
+  if (error.code !== "MODULE_NOT_FOUND") throw error;
+  console.error(`Playwright or Vite is missing in ${web}: is it the frontend's web/ directory, after \`pnpm install\`?`);
+  process.exit(2);
+}
+const { chromium, expect } = playwright;
 
 /** Longest wait for a move: the server's limit of 10 s for a search, and some more. */
 const MOVE_TIMEOUT = 30_000;
@@ -49,7 +57,15 @@ const WHITE = 2;
  */
 const WITHOUT_FIELD = ["evaluator", "move_generator"];
 
-const cleanups = [() => rmSync(temporary, { recursive: true })];
+// Cleaning up when the process exits, and exiting on a signal before Vite's
+// and Playwright's own handlers, leaves nothing behind in any case.
+// Playwright stops the browser in the same way.
+const cleanups = [];
+process.on("exit", () => {
+  for (const cleanup of cleanups.reverse()) cleanup();
+});
+process.once("SIGINT", () => process.exit(130));
+process.once("SIGTERM", () => process.exit(143));
 
 /** `gomoku-api` with the settings in `config`; its address. */
 async function startApi(config) {
@@ -67,16 +83,15 @@ async function startApi(config) {
 }
 
 /** The frontend's development server, with `api` behind `/api`; its address. */
-async function startWeb(api, name) {
+async function startWeb(api, cacheDir) {
   process.env.API_TARGET = api; // read by the frontend's vite.config.ts
   const server = await vite.createServer({
     root: web,
     configFile: path.join(web, "vite.config.ts"),
-    cacheDir: path.join(temporary, `vite-${name}`),
+    cacheDir,
     logLevel: "error",
     server: { host: "127.0.0.1", port: 0, strictPort: true },
   });
-  cleanups.push(() => server.close());
   await server.listen();
   return server.resolvedUrls.local[0];
 }
@@ -98,33 +113,56 @@ async function getJson(url) {
 }
 
 /**
- * A new page (with its own storage) that records the replies to its move
- * requests, and what must not happen: other statuses than 200 and `allowed`,
- * exceptions, and errors in the console.
+ * Runs `run` on a new page (with its own storage) and returns its result.
+ *
+ * `run` also gets `moves`, the replies to the page's move requests. It fails
+ * at once on what must not happen: a status of 400 or more that is not in
+ * `allowed`, a failed request, an exception, or an error in the console.
  */
-async function openPage(browser, url, allowed = []) {
+async function withPage(browser, url, run, allowed = []) {
   const context = await browser.newContext({ locale: "en-US", viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
-  const problems = [];
   const moves = [];
-  page.on("pageerror", (error) => problems.push(`exception: ${error}`));
+  const problems = [];
+  const firstProblem = Promise.withResolvers();
+  firstProblem.promise.catch(() => {}); // also when it comes after `run`
+  const report = (problem) => {
+    problems.push(problem);
+    firstProblem.reject(new Error("the page has a problem"));
+  };
+  page.on("pageerror", (error) => report(`exception: ${error}`));
   page.on("console", (message) => {
     // The browser itself reports a reply such as 429 here.
     const expected = allowed.some((status) => message.text().includes(`status of ${status}`));
-    if (message.type() === "error" && !expected) problems.push(`console: ${message.text()}`);
+    if (message.type() === "error" && !expected) report(`console: ${message.text()}`);
   });
-  page.on("requestfailed", (request) => problems.push(`failed: ${request.url()} ${request.failure()?.errorText}`));
+  page.on("requestfailed", (request) => report(`failed: ${request.url()} ${request.failure()?.errorText}`));
   page.on("response", async (response) => {
+    const status = response.status();
     const { pathname } = new URL(response.url());
-    if (response.status() >= 400 && !allowed.includes(response.status())) {
-      problems.push(`${response.status()}: ${pathname}`);
-    }
-    if (pathname === "/api/v1/move") {
-      moves.push({ status: response.status(), request: response.request().postDataJSON(), reply: await response.json() });
+    if (status >= 400 && !allowed.includes(status)) report(`status ${status}: ${pathname}`);
+    if (pathname !== "/api/v1/move") return;
+    try {
+      moves.push({ status, request: response.request().postDataJSON(), reply: await response.json() });
+    } catch (error) {
+      report(`status ${status}: ${pathname}: ${error}`);
     }
   });
-  await page.goto(url);
-  return { page, problems, moves, close: () => context.close() };
+  try {
+    const work = async () => {
+      await page.goto(url);
+      return run(page, moves);
+    };
+    const result = await Promise.race([work(), firstProblem.promise]);
+    assert.deepEqual(problems, []);
+    return result;
+  } catch (error) {
+    const last = moves.length > 0 ? JSON.stringify(moves.at(-1).reply) : "none";
+    error.stack = [...problems, `last reply to a move request: ${last}`, error.stack].join("\n");
+    throw error;
+  } finally {
+    await context.close();
+  }
 }
 
 const visibleButton = (page, name) => page.getByRole("button", { name }).filter({ visible: true }).first();
@@ -175,8 +213,7 @@ function wins(grid, { row, col }) {
 }
 
 /** A whole game on a level, human against computer, the human with `colour`. */
-async function playGame(browser, url, api, level, label, colour) {
-  const { page, problems, moves, close } = await openPage(browser, url);
+async function playGame(page, moves, api, level, label, colour) {
   await startGame(page, ...(colour === BLACK ? ["Human", label] : [label, "Human"]));
   const grid = Array.from({ length: SIZE }, () => Array(SIZE).fill(0));
   let played = 0;
@@ -189,7 +226,8 @@ async function playGame(browser, url, api, level, label, colour) {
       await clickPoint(page, move);
     }
     played++;
-    await expect(moveItems(page)).toHaveCount(played, { timeout: MOVE_TIMEOUT });
+    // Not the exact number: the computer may have replied to a click already.
+    await expect(moveItems(page).nth(played - 1)).toBeVisible({ timeout: MOVE_TIMEOUT });
     if (side !== colour) {
       await expect.poll(() => moves.length).toBe(Math.ceil((colour === BLACK ? played - 1 : played) / 2));
       const { request, reply } = moves.at(-1);
@@ -208,8 +246,6 @@ async function playGame(browser, url, api, level, label, colour) {
   await expect(page.getByTestId("stone")).toHaveCount(played);
   if (!result.startsWith("Draw")) assert((await page.getByTestId("winning-stone").count()) >= 5);
   await screenshot(page, `game-${level.id}`);
-  assert.deepEqual(problems, []);
-  await close();
   return `${result} after ${played} moves`;
 }
 
@@ -231,19 +267,24 @@ const openLevels = async (page, label) => {
  * server, and `value` for the setting `changed` gets into the next move
  * request, also after a reload.
  */
-async function checkSettings(browser, url, api, level, label, changed, value) {
-  const { page, problems, moves, close } = await openPage(browser, url);
+async function checkSettings(page, moves, api, level, label, changed, value) {
   const { settings } = await getJson(`${api}/v1/brains/${level.brain}/settings`);
   let dialog = await openLevels(page, label);
   await expect(dialog.getByLabel("Algorithm")).toHaveValue(level.brain);
-  let shown = 0;
+  const shown = new Set();
+  const unset = [];
   for (const [name, serverValue] of leaves({ ...settings, ...level.overrides })) {
+    const id = `param-${name.join("-")}`;
     // An unset group (`fallback`) shows the defaults of its schema instead.
+    if (serverValue === null) unset.push(id);
     if (serverValue === null || WITHOUT_FIELD.includes(name.at(-1))) continue;
-    await expect(dialog.locator(`#param-${name.join("-")}`), name.join(".")).toHaveValue(String(serverValue));
-    shown++;
+    await expect(dialog.locator(`#${id}`), name.join(".")).toHaveValue(String(serverValue));
+    shown.add(id);
   }
-  assert(shown > 0);
+  assert(shown.size > 0);
+  const fields = await dialog.locator("[id^=param-]").evaluateAll((elements) => elements.map(({ id }) => id));
+  const extra = fields.filter((id) => !shown.has(id) && !unset.some((group) => id.startsWith(group)));
+  assert.deepEqual(extra, [], "fields without a value from the server");
 
   const input = dialog.locator(`#param-${changed.join("-")}`);
   const group = dialog.getByTestId(`group-${changed[0]}`);
@@ -272,14 +313,11 @@ async function checkSettings(browser, url, api, level, label, changed, value) {
   await expect(moveItems(page)).toHaveCount(1, { timeout: MOVE_TIMEOUT });
   await expect.poll(() => moves.length).toBe(1);
   assert.deepEqual(moves[0].request.brain_overrides, expected);
-  assert.deepEqual(problems, []);
-  await close();
-  return `${shown} settings shown; ${changed.join(".")} = ${value} sent`;
+  return `${shown.size} settings shown; ${changed.join(".")} = ${value} sent`;
 }
 
 /** The page waits and goes on by itself when the default limit is used up. */
-async function checkRateLimit(browser, url, api) {
-  const { page, problems, moves, close } = await openPage(browser, url, [429]);
+async function checkRateLimit(page, moves, api) {
   const board = { size: SIZE };
   for (let i = 0; i < MOVES_PER_MINUTE; i++) await postMove(api, { board, side_to_move: BLACK, brain: "random" });
   await startGame(page, "Easy", "Human");
@@ -289,8 +327,6 @@ async function checkRateLimit(browser, url, api) {
   await expect(moveItems(page)).toHaveCount(1, { timeout: 90_000 });
   await expect.poll(() => moves.length).toBe(2);
   assert.equal(moves[1].status, 200);
-  assert.deepEqual(problems, []);
-  await close();
   return "429, then a move without a click";
 }
 
@@ -298,6 +334,8 @@ async function main() {
   mkdirSync(out, { recursive: true });
   execFileSync("cargo", ["build", "--release", "--locked", "-p", "gomoku-api"], { cwd: repository, stdio: "inherit" });
 
+  const temporary = mkdtempSync(path.join(tmpdir(), "gomoku-e2e-"));
+  cleanups.push(() => rmSync(temporary, { recursive: true }));
   const config = path.join(repository, "gomoku.toml");
   const unlimited = path.join(temporary, "gomoku.toml");
   const text = readFileSync(config, "utf8");
@@ -305,11 +343,10 @@ async function main() {
   writeFileSync(unlimited, text.replace(/^(rate_limit_\w+) = .*$/gm, '$1 = ""'));
 
   const api = await startApi(unlimited);
-  const url = await startWeb(api, "unlimited");
+  const url = await startWeb(api, path.join(temporary, "vite-unlimited"));
   const limitedApi = await startApi(config);
-  const limitedUrl = await startWeb(limitedApi, "limited");
+  const limitedUrl = await startWeb(limitedApi, path.join(temporary, "vite-limited"));
   const browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM_PATH || undefined });
-  cleanups.push(() => browser.close());
 
   const { levels } = await getJson(`${url}config/config.json`);
   const texts = await getJson(`${url}locales/en.json`);
@@ -329,11 +366,15 @@ async function main() {
   };
 
   // Mostly waiting, so beside the others.
-  const rateLimit = check("rate limit", () => checkRateLimit(browser, limitedUrl, limitedApi));
+  const rateLimit = check("rate limit", () =>
+    withPage(browser, limitedUrl, (page, moves) => checkRateLimit(page, moves, limitedApi), [429]),
+  );
   for (const [index, level] of levels.entries()) {
     const colour = index % 2 === 0 ? BLACK : WHITE;
     const name = `game on ${label(level.id)}, human ${colour === BLACK ? "black" : "white"}`;
-    await check(name, () => playGame(browser, url, api, level, label(level.id), colour));
+    await check(name, () =>
+      withPage(browser, url, (page, moves) => playGame(page, moves, api, level, label(level.id), colour)),
+    );
   }
   for (const [brain, setting, value] of [
     ["negamax", ["depth"], 1],
@@ -343,7 +384,9 @@ async function main() {
     const level = levels.findLast((level) => level.brain === brain);
     assert(level, `no level plays ${brain}`);
     await check(`settings of ${label(level.id)} (${brain})`, () =>
-      checkSettings(browser, url, api, level, label(level.id), setting, value),
+      withPage(browser, url, (page, moves) =>
+        checkSettings(page, moves, api, level, label(level.id), setting, value),
+      ),
     );
   }
   await rateLimit;
@@ -351,8 +394,10 @@ async function main() {
   return failed ? 1 : 0;
 }
 
-try {
-  process.exitCode = await main();
-} finally {
-  for (const cleanup of cleanups.reverse()) await cleanup();
-}
+main().then(
+  (status) => process.exit(status),
+  (error) => {
+    console.error(error);
+    process.exit(1);
+  },
+);
