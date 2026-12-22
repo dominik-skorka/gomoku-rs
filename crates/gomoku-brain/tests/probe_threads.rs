@@ -5,7 +5,8 @@
 //! opponent's forced win, so that it probes its replies. They run on the
 //! real clock, with time limits far above what they take and at most
 //! [`MAX_NODES`] nodes per search. The last tests check that both brains
-//! really hand their probes to the threads, with the move's time limit.
+//! really hand their probes to the threads, and that `threat` gives them
+//! the move's time limit.
 
 mod common;
 

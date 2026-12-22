@@ -174,7 +174,7 @@ pub struct AlphaBetaSettings {
     /// Time cap of the breaker probes or comparison in seconds (0.1-60,
     /// default 2.0).
     pub vcf_breaker_time_s: f64,
-    /// Threads of the breaker probes (1-64, default 1; only 1 is ported).
+    /// Threads of the breaker probes (1-64, default 1).
     pub probe_threads: u8,
     /// Static evaluation (default `pattern`).
     pub evaluator: EvaluatorName,
