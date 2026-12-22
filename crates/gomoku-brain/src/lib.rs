@@ -55,6 +55,7 @@ pub mod line_patterns;
 mod minimax;
 mod negamax;
 pub mod opening;
+mod pattern_map;
 pub mod pns;
 pub mod priors;
 pub mod probe;

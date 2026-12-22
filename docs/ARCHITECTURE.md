@@ -154,9 +154,14 @@ VCF and VCT caches and the `SearchBudget`. `pns.rs` (#30) is the
 proof-number search in threat space: nodes in an arena (`Vec` and
 indices) with a table from Zobrist hash to node, so transpositions share
 a node; one `SearchState` follows the selected path, replaying only its
-changed suffix. It runs on `SearchBudget::child(max_time_s)` of the
-caller's budget and returns `PnsStatus` (`Proved(move)`, `Disproved`,
-`Unknown`). `probe.rs` (#31) runs the defence loop both brains end with:
+changed suffix. A `PatternMap` (`pattern_map.rs`, #67) follows the same
+path and holds, for every cell, side and line, the number of its pattern
+(one of 3^8 for the eight neighbours); a move changes at most 32 cells,
+and an expansion reads fives, fours and threes from a table instead of
+scanning the board ([ADR 0007](adr/0007-incremental-threats.md)). It
+runs on `SearchBudget::child(max_time_s)` of the caller's budget and
+returns `PnsStatus` (`Proved(move)`, `Disproved`, `Unknown`). `probe.rs`
+(#31) runs the defence loop both brains end with:
 candidates played in order and handed to a probe closure until one
 leaves the opponent no win in scope. `defence.rs` (#31) chooses among
 the breakers of the opponent's VCF by the `DefencePolicy`, probing them
@@ -474,3 +479,4 @@ accepted differences.
 - [ADR 0004](adr/0004-cli-libraries.md): command-line parsing and terminal input.
 - [ADR 0005](adr/0005-strategy-traits.md): `Evaluator` and `MoveGenerator` as traits (supersedes the strategy part of ADR 0003).
 - [ADR 0006](adr/0006-search-board.md): `BoardView` / `SearchBoard` traits, `SearchState`, Zobrist keys and the transposition table.
+- [ADR 0007](adr/0007-incremental-threats.md): the pattern map that keeps the threats of the proof-number search up to date.

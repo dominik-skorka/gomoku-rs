@@ -17,7 +17,9 @@
 //! carries the move (decision 2026-12-17, #30, option S). One mutable
 //! [`SearchState`] follows the search: between two selections only the
 //! changed suffix of the path is replayed, and every return, a timeout
-//! included, restores it to the entry position.
+//! included, restores it to the entry position. A `PatternMap` follows
+//! the same path, so an expansion reads the threats instead of scanning the
+//! board for them (ADR 0007).
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -26,6 +28,7 @@ use gomoku_core::{BoardView, Move, SearchBoard, Stone};
 
 use crate::alphabeta_ordering::check_win;
 use crate::candidates;
+use crate::pattern_map::PatternMap;
 use crate::search_budget::{SearchBudget, SearchTimeout};
 use crate::search_state::SearchState;
 use crate::threat_detect::{
@@ -196,17 +199,117 @@ pub fn attack_cells(
     attacker: Stone,
     space: &ThreatSpace,
 ) -> Vec<Move> {
+    attacks_from(&FullScan, board, attacker, space)
+}
+
+/// Where the threats of a position come from: [`FullScan`] of the board, or
+/// the search's [`PatternMap`]. Both give the same moves in the same order.
+trait ThreatSource {
+    /// As [`find_four_threats`].
+    fn fours(
+        &self,
+        board: &(impl BoardView + ?Sized),
+        stone: Stone,
+        split: bool,
+    ) -> Vec<(Move, Option<Move>)>;
+
+    /// As [`find_three_threats`].
+    fn threes(
+        &self,
+        board: &(impl BoardView + ?Sized),
+        stone: Stone,
+        split: bool,
+    ) -> Vec<(Move, Vec<Move>)>;
+
+    /// As [`unblockable_four_defences`].
+    fn unblockable_defences(
+        &self,
+        state: &mut SearchState,
+        attacker: Stone,
+        split: bool,
+    ) -> Vec<Move>;
+}
+
+struct FullScan;
+
+impl ThreatSource for FullScan {
+    fn fours(
+        &self,
+        board: &(impl BoardView + ?Sized),
+        stone: Stone,
+        split: bool,
+    ) -> Vec<(Move, Option<Move>)> {
+        find_four_threats(board, stone, split)
+    }
+
+    fn threes(
+        &self,
+        board: &(impl BoardView + ?Sized),
+        stone: Stone,
+        split: bool,
+    ) -> Vec<(Move, Vec<Move>)> {
+        find_three_threats(board, stone, split)
+    }
+
+    fn unblockable_defences(
+        &self,
+        state: &mut SearchState,
+        attacker: Stone,
+        split: bool,
+    ) -> Vec<Move> {
+        unblockable_four_defences(state, attacker, split)
+    }
+}
+
+impl ThreatSource for PatternMap {
+    fn fours(
+        &self,
+        board: &(impl BoardView + ?Sized),
+        stone: Stone,
+        split: bool,
+    ) -> Vec<(Move, Option<Move>)> {
+        self.four_threats(board, stone, split)
+    }
+
+    fn threes(
+        &self,
+        board: &(impl BoardView + ?Sized),
+        stone: Stone,
+        split: bool,
+    ) -> Vec<(Move, Vec<Move>)> {
+        self.three_threats(board, stone, split)
+    }
+
+    fn unblockable_defences(
+        &self,
+        state: &mut SearchState,
+        attacker: Stone,
+        split: bool,
+    ) -> Vec<Move> {
+        self.unblockable_four_defences(state, attacker, split)
+    }
+}
+
+/// [`attack_cells`] with the threats of `source`.
+fn attacks_from(
+    source: &impl ThreatSource,
+    board: &(impl BoardView + ?Sized),
+    attacker: Stone,
+    space: &ThreatSpace,
+) -> Vec<Move> {
     let mut cells = Vec::new();
     if space.fours {
         cells.extend(
-            find_four_threats(board, attacker, space.split_fours)
+            source
+                .fours(board, attacker, space.split_fours)
                 .into_iter()
                 .map(|(mv, _)| mv),
         );
     }
     if space.threes {
         cells.extend(
-            find_three_threats(board, attacker, space.split_threes)
+            source
+                .threes(board, attacker, space.split_threes)
                 .into_iter()
                 .map(|(mv, _)| mv),
         );
@@ -285,37 +388,44 @@ pub fn pns_defence_cells(
     space: &ThreatSpace,
     budget: &SearchBudget<'_>,
 ) -> Result<Vec<Move>, SearchTimeout> {
+    defences_from(&FullScan, state, attacker, space, budget)
+}
+
+/// [`pns_defence_cells`] with the threats of `source`.
+fn defences_from(
+    source: &impl ThreatSource,
+    state: &mut SearchState,
+    attacker: Stone,
+    space: &ThreatSpace,
+    budget: &SearchBudget<'_>,
+) -> Result<Vec<Move>, SearchTimeout> {
     let Some(defender) = attacker.opponent() else {
         return Ok(Vec::new());
     };
     let mut cells: HashSet<Move> = HashSet::new();
     if space.block_fours {
-        for (attack, block) in find_four_threats(state, attacker, space.split_fours) {
+        for (attack, block) in source.fours(state, attacker, space.split_fours) {
             cells.insert(block.unwrap_or(attack));
         }
     }
     if space.block_threes {
-        for (_, defences) in find_three_threats(state, attacker, space.split_threes) {
+        for (_, defences) in source.threes(state, attacker, space.split_threes) {
             cells.extend(defences);
         }
     }
     if space.counter_fours {
-        for (attack, _) in find_four_threats(state, defender, space.split_counter_fours) {
+        for (attack, _) in source.fours(state, defender, space.split_counter_fours) {
             cells.insert(attack);
         }
     }
     if space.counter_threes {
-        for (attack, _) in find_three_threats(state, defender, space.split_counter_threes) {
+        for (attack, _) in source.threes(state, defender, space.split_counter_threes) {
             cells.insert(attack);
         }
     }
     if space.unblockable_four_defences {
         budget.checkpoint()?;
-        cells.extend(unblockable_four_defences(
-            state,
-            attacker,
-            space.split_fours,
-        ));
+        cells.extend(source.unblockable_defences(state, attacker, space.split_fours));
     }
     let mut cells: Vec<Move> = cells
         .into_iter()
@@ -335,6 +445,9 @@ struct Search<'s, 'b> {
     space: &'s ThreatSpace,
     vcf_depth: u32,
     budget: SearchBudget<'b>,
+    /// The threats of the position at the end of the replayed path. The
+    /// children linked by an expansion are not played on it.
+    map: PatternMap,
 }
 
 impl Search<'_, '_> {
@@ -352,14 +465,28 @@ impl Search<'_, '_> {
     }
 
     /// Python's `_evaluate_leaf`: solved only by an immediate five of the
-    /// side to move at the node, else 1/1.
-    fn evaluate_leaf(&mut self, id: NodeId, state: &SearchState) {
+    /// side to move at the node (`wins`), else 1/1.
+    fn evaluate_leaf(&mut self, id: NodeId, wins: bool) {
         let node = &mut self.nodes[id];
-        match node.kind {
-            Kind::Or if find_winning_move(state, self.attacker).is_some() => node.mark(true),
-            Kind::And if find_winning_move(state, self.defender).is_some() => node.mark(false),
-            _ => (node.proof, node.disproof) = (1, 1),
+        if wins {
+            node.mark(node.kind == Kind::Or);
+        } else {
+            (node.proof, node.disproof) = (1, 1);
         }
+    }
+
+    /// Whether `stone` has a move that makes five after the last move
+    /// of `state`, which is not yet on the map.
+    fn wins_after_last(&mut self, state: &SearchState, stone: Stone) -> bool {
+        let last = state.last_move();
+        if let Some((mv, played)) = last {
+            self.map.play(mv, played);
+        }
+        let wins = self.map.winning_move(state, stone).is_some();
+        if let Some((mv, played)) = last {
+            self.map.undo(mv, played);
+        }
+        wins
     }
 
     fn link(&mut self, id: NodeId, mv: Move, child: NodeId) {
@@ -433,19 +560,20 @@ impl Search<'_, '_> {
         check_root_counterattacks: bool,
     ) -> Result<usize, SearchTimeout> {
         let (attacker, defender) = (self.attacker, self.defender);
-        if find_winning_move(state, attacker).is_some() {
+        if self.map.winning_move(state, attacker).is_some() {
             self.nodes[id].mark(true);
             return Ok(0);
         }
         // The defender threatens five: the attacker must block.
-        if let Some(block) = find_winning_move(state, defender) {
+        if let Some(block) = self.map.winning_move(state, defender) {
             let mut created = 0;
             if state.at(block) == Some(Stone::Empty) {
                 with_move(state, block, attacker, |state| {
                     let (child, is_new) = self.child_at(state, Kind::And);
                     if is_new {
                         created += 1;
-                        self.evaluate_leaf(child, state);
+                        let wins = self.wins_after_last(state, defender);
+                        self.evaluate_leaf(child, wins);
                     }
                     self.link(id, block, child);
                 });
@@ -457,7 +585,7 @@ impl Search<'_, '_> {
         }
         let attacks = match self.root_breakers(state, check_root_counterattacks)? {
             Some(breakers) => breakers,
-            None => attack_cells(state, attacker, self.space),
+            None => attacks_from(&self.map, state, attacker, self.space),
         };
         let mut created = 0;
         let mut seen = HashSet::new();
@@ -540,9 +668,9 @@ impl Search<'_, '_> {
         let (attacker, defender) = (self.attacker, self.defender);
         // The attacker threatens five: the defender must block, unless it
         // has two such cells.
-        if let Some(block) = find_winning_move(state, attacker) {
+        if let Some(block) = self.map.winning_move(state, attacker) {
             let created = with_move(state, block, defender, |state| {
-                if find_winning_move(state, attacker).is_some() {
+                if self.wins_after_last(state, attacker) {
                     self.nodes[id].mark(true);
                     return 0;
                 }
@@ -557,7 +685,7 @@ impl Search<'_, '_> {
             });
             return Ok(created);
         }
-        let mut defences = pns_defence_cells(state, attacker, self.space, &self.budget)?;
+        let mut defences = defences_from(&self.map, state, attacker, self.space, &self.budget)?;
         if defences.is_empty() {
             // A quiet reply can still refute the attack: try them all.
             let size = u8::try_from(state.size()).expect("boards are at most 25 cells wide");
@@ -618,7 +746,9 @@ impl Search<'_, '_> {
                 .take_while(|(old, new)| old == new)
                 .count();
             for _ in common..previous.len() {
-                state.unmake();
+                if let Some((mv, stone)) = state.unmake() {
+                    self.map.undo(mv, stone);
+                }
             }
             for (depth, &mv) in moves.iter().enumerate().skip(common) {
                 let stone = if depth % 2 == 1 {
@@ -629,6 +759,7 @@ impl Search<'_, '_> {
                 state
                     .make(mv, stone)
                     .expect("an edge replays onto the position it was made in");
+                self.map.play(mv, stone);
             }
             previous = moves;
             let leaf = *path.last().unwrap_or(&0);
@@ -714,8 +845,10 @@ pub fn pns_threat_status(
         space,
         vcf_depth: limits.vcf_depth,
         budget: own_budget,
+        map: PatternMap::new(state),
     };
-    search.evaluate_leaf(0, state);
+    let wins = search.map.winning_move(state, stone).is_some();
+    search.evaluate_leaf(0, wins);
     if own_budget.expired() {
         return PnsStatus::Unknown;
     }
@@ -727,6 +860,11 @@ pub fn pns_threat_status(
     }
     let entry_ply = state.ply();
     let outcome = search.run(state, limits);
+    debug_assert_eq!(
+        search.map,
+        PatternMap::new(state),
+        "the map follows the state"
+    );
     while state.ply() > entry_ply {
         state.unmake();
     }
@@ -966,8 +1104,9 @@ mod tests {
             space: &DEFAULT,
             vcf_depth: 20,
             budget: SearchBudget::UNLIMITED,
+            map: PatternMap::new(&s),
         };
-        search.evaluate_leaf(0, &s);
+        search.evaluate_leaf(0, false);
         let before = s.clone();
         search
             .run(&mut s, &limits(1_000))
