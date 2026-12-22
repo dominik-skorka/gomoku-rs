@@ -163,7 +163,14 @@ runs on `SearchBudget::child(max_time_s)` of the caller's budget and
 returns `PnsStatus` (`Proved(move)`, `Disproved`, `Unknown`). `probe.rs`
 (#31) runs the defence loop both brains end with:
 candidates played in order and handed to a probe closure until one
-leaves the opponent no win in scope. `defence.rs` (#31) chooses among
+leaves the opponent no win in scope. With `probe_threads` above 1 (#68)
+`probe_in_parallel` runs it on scoped threads (`std::thread::scope`), each
+with its own copy of the `SearchState` and its own VCF and VCT results.
+The threads take the candidates in order; one with no win in scope stops
+only the probes after it, through a stop condition in their
+`SearchBudget`, so the choice is the serial loop's. A `Clock` cannot be
+shared between threads (the tests count its reads), so these probes
+measure the remaining time on the real clock. `defence.rs` (#31) chooses among
 the breakers of the opponent's VCF by the `DefencePolicy`, probing them
 with PNS and leaving the final ranking of `constrained` to a `rank`
 closure from the brain. Both take back every move on every exit,
@@ -203,7 +210,8 @@ value holds what one move shares: both sides' `SearchState`s, the VCF
 cache every search of the move reuses, and the two budgets (the tactical
 steps stop 10% of `time_limit_s` early, `SearchBudget::shortened`). The
 board itself is never changed; probes make and take back their moves on
-the decision's own `SearchState`.
+the decision's own `SearchState`, or on copies of it in the parallel
+probes.
 
 ## Main types
 
@@ -232,20 +240,20 @@ the decision's own `SearchState`.
 | `threat_space::{ThreatSpace, DEFAULT_THREAT_SPACE, RUNS_ONLY_THREAT_SPACE}` | brain | The attack threats and defence replies a forced-win search considers | `gomoku_brain.threat_space` |
 | `threat_search::{ThreatSearch, ThreatCache, CacheEntry, Breakers, BreakerTimeout}` | brain | VCF (`vcf`) and VCT (`vct`) forced-win searches in a `ThreatSpace` with shared caches and a time budget, `vct_defence_moves`, `classify_vcf_breakers` (durable and all breakers of the opponent's VCF) | `gomoku_brain.threat_search` (`_vcf`, `_vct`, `_vct_defence_moves_state`, `classify_vcf_breakers`) |
 | `pns::{pns_threat_status, pns_threat_search, PnsStatus, PnsLimits, attack_cells, pns_defence_cells, unblockable_four_defences}` | brain | Proof-number search (PN1) for a forced win by threats within node and time limits, optionally replying at the root only with breakers of the defender's VCF; the attacker's threat cells and the defender's replies | `gomoku_brain.pns` |
-| `probe::{probe_in_order, Verdict, ProbeResult}` | brain | Candidates played in order and probed by a closure for the opponent's forced win, stopping at the first with no win in scope or when the budget has expired (serial only) | `gomoku_brain.probe` |
+| `probe::{probe_in_order, probe_in_parallel, Verdict, ProbeResult}` | brain | Candidates played in order and probed by a closure for the opponent's forced win, stopping at the first with no win in scope or when the budget has expired; on one thread or on several | `gomoku_brain.probe` |
 | `defence::{compare_breakers, DefenceLimits}` | brain | The breaker to play against the opponent's VCF: durable first, probed with the opponent's PNS, the `DefencePolicy` deciding among the unknown ones (`constrained` through a `rank` closure) | `gomoku_brain.defence` |
 | `alphabeta_ordering::{scored_moves, ScoringTimeout}` | brain | Moves scored by the static evaluation after playing them, best first (stable); a timeout carries the best move scored so far | `gomoku_brain.alphabeta_ordering._scored_moves`, `ScoringTimeout` |
 | `PatternEvaluator`, `RadiusGenerator` | brain | Phase 1 implementations of the two traits | `gomoku_brain.evaluate`, `candidates` |
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
 | `AlphaBetaBasicBrain<E, G>` | brain | Rust only (`alphabeta_basic`): negamax with a fail-soft alpha-beta window, no move ordering or tables; same move and score as negamax, fewer positions | none |
-| `AlphaBetaBrain<E, G>`, `AlphaBetaSettings`, `DefencePolicy`, `emergency_move` | brain | `alphabeta` with its time limit: book, the root stages, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions, quiescence (with its VCF probe); Python's moves (`alphabeta.json`, `alphabeta_vcf.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; only the file `opening_book` and `probe_threads` above 1 are not ported (#34, single-threaded). `search_on_budget` (a caller's budget) and `search_defence` (a constrained root) for the `threat` brain; `emergency_move` its last resort | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
+| `AlphaBetaBrain<E, G>`, `AlphaBetaSettings`, `DefencePolicy`, `emergency_move` | brain | `alphabeta` with its time limit: book, the root stages, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions, quiescence (with its VCF probe); Python's moves (`alphabeta.json`, `alphabeta_vcf.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; only the file `opening_book` is not ported (#34). `search_on_budget` (a caller's budget) and `search_defence` (a constrained root) for the `threat` brain; `emergency_move` its last resort | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
 | `ThreatBrain`, `ThreatSettings`, `ThreatSpaces`, `ThreatAttack`, `ThreatDefence`, `ThreatForks`, `ThreatSearchKind` | brain | The `threat` brain and its settings with the nested `threats` tables and the optional `fallback` (`AlphaBetaSettings`); `choose_with_clock` on an injected clock, `decide_move` / `decide_with_clock` with the decision path; Python's moves (`threat.json`) and paths (`decision_paths.json`) | `gomoku_brain.threat`, `gomoku.settings.ThreatBrainSettings` |
 | `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock; `expired()` and `checkpoint()` never read it without a limit, `checkpoint()` returns `Err(SearchTimeout)` once it has passed; `child(seconds)` a shorter deadline within it; `shortened(seconds)` an earlier one without a read; `remaining()` the seconds left; `deadline()` | `gomoku_brain.search_budget` |
 | `SearchOutcome` | brain | `search()` result of negamax, `alphabeta_basic` and `alphabeta`: move, score, positions searched, decision path (`alphabeta` only) | none |
 | `DecisionPath`, `Choice`, `Decide` (trait) | brain | Which stage chose a move, with Python's `decision_path` names; `Decide: Player` adds `decide(&Board, Stone) -> Choice` (move and path), `None` by default, a path from `alphabeta` and `threat` (see "Decision paths") | `MoveDiagnostics.decision_path` |
 | `RandomBrain` | brain | Seeded `SplitMix64` | `gomoku_brain.random` |
-| `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`, `Threat`); `build(seed)` gives a `Box<dyn Decide>`, usable as a `Player`. Settings of `alphabeta` features not ported yet (also in the `threat` fallback) and `threat` `probe_threads` above 1 are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |
+| `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`, `Threat`); `build(seed)` gives a `Box<dyn Decide>`, usable as a `Player`. Settings of `alphabeta` features not ported yet (also in the `threat` fallback) are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |
 | `PlayerSpec`, `Resolved` | cli | `NAME[,KEY=VALUE...]` on the command line; `keyboard` | `gomoku_cli.brain_spec` |
 | `KeyboardPlayer` | cli | Human `Player` reading `H8` | `gomoku_cli.keyboard` |
 

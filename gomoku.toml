@@ -101,9 +101,11 @@ vcf_breaker_pns_nodes = 10_000
 vcf_breaker_time_s = 2.0
 
 # Threads that probe candidate moves in parallel for the opponent's forced
-# win (the VCF breaker probes above).  The Rust port probes serially: only 1
-# is available, a larger value is rejected as not available.
-# Default: 1 | Valid range: 1–64 (Rust: 1)
+# win (the VCF breaker probes above).  The move is the same as with 1
+# thread unless a time limit is reached (vcf_breaker_time_s counts too).
+# Use at most the number of cores, and 1 in matches with several --jobs,
+# which already use them.
+# Default: 1 | Valid range: 1–64
 probe_threads = 1
 
 # VCF depth limit inside quiescence search (at frontier nodes).
@@ -306,9 +308,11 @@ pns_nodes = 120_000
 pns_time_s = 5.0
 
 # Threads that probe candidate moves in parallel for the opponent's forced
-# win (breaker probes after a VCT / VCF threat).  The Rust port probes
-# serially: only 1 is available, a larger value is rejected.
-# Valid range: 1–64 (Rust: 1)
+# win (breaker probes after a VCT / VCF threat).  The move is the same as
+# with 1 thread unless a time limit is reached (pns_time_s counts too).
+# Use at most the number of cores, and 1 in matches with several --jobs,
+# which already use them.
+# Default: 1 | Valid range: 1–64
 # probe_threads = 1
 
 # Alpha-beta tuning for the fallback used when no forced win is found

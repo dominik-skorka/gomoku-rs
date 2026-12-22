@@ -2,9 +2,8 @@
 //! (`threat_settings.json`, #32).
 //!
 //! A table Python accepts must give the same settings, unless it sets a
-//! feature not ported yet: `probe_threads` above 1, then the fallback's
-//! file `opening_book` or `probe_threads` above 1 (in Python's order),
-//! rejected with [`NOT_PORTED`].
+//! feature not ported yet: the fallback's file `opening_book`, rejected
+//! with [`NOT_PORTED`].
 //! A table Python rejects must fail on one of Python's error fields (the
 //! dotted path of a nested table).
 
@@ -91,26 +90,11 @@ fn dump(s: &ThreatSettings) -> Json {
     })
 }
 
-/// The first field Python accepted that the Rust port rejects, in
-/// Python's field order.
-fn first_not_ported(valid: &Json) -> Option<String> {
-    if valid["probe_threads"].as_u64() != Some(1) {
-        return Some("probe_threads".to_owned());
-    }
-    let fallback = &valid["fallback"];
-    if fallback.is_null() {
-        return None;
-    }
-    let set = |field: &str| match &fallback[field] {
-        Json::Number(n) if field == "probe_threads" => n.as_u64() != Some(1),
-        Json::Number(n) => n.as_f64() != Some(0.0),
-        Json::String(s) => !s.is_empty(),
-        other => panic!("{field}: {other}"),
-    };
-    ["opening_book", "probe_threads"]
-        .into_iter()
-        .find(|field| set(field))
-        .map(|field| format!("fallback.{field}"))
+/// The field Python accepted that the Rust port rejects.
+fn not_ported_field(valid: &Json) -> Option<&'static str> {
+    let fallback = valid["fallback"].as_object()?;
+    let book = fallback["opening_book"].as_str().expect("a path");
+    (!book.is_empty()).then_some("fallback.opening_book")
 }
 
 /// The field a Rust error is about, without the alias prefix.
@@ -144,7 +128,7 @@ fn threat_settings_verdicts_match_python() {
                 "{case}: Rust rejected {field} ({err})"
             );
             rejected += 1;
-        } else if let Some(field) = first_not_ported(valid) {
+        } else if let Some(field) = not_ported_field(valid) {
             assert_eq!(
                 resolved,
                 Err(BrainError::InvalidSetting {
@@ -164,8 +148,9 @@ fn threat_settings_verdicts_match_python() {
     }
     println!("{accepted} accepted, {not_ported} not ported, {rejected} rejected");
     // Exact counts: a case changing category shows. The three tables with
-    // only fallback VCF/PNS fields not ported moved to "accepted" with #33.
-    assert_eq!((accepted, not_ported, rejected), (40, 3, 29));
+    // only fallback VCF/PNS fields not ported moved to "accepted" with #33,
+    // the two with `probe_threads` above 1 with #68.
+    assert_eq!((accepted, not_ported, rejected), (42, 1, 29));
 }
 
 #[test]

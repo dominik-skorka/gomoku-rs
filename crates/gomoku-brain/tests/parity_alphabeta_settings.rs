@@ -2,9 +2,8 @@
 //! (`alphabeta_settings.json`, #19).
 //!
 //! A table Python accepts must give the same settings, unless it sets a
-//! feature not ported yet (a file `opening_book`, `probe_threads` above
-//! 1): then the first such field (in Python's order) is rejected with
-//! [`NOT_PORTED`]. A table Python rejects must fail on one
+//! feature not ported yet (a file `opening_book`): then that field is
+//! rejected with [`NOT_PORTED`]. A table Python rejects must fail on one
 //! of Python's error fields.
 
 mod common;
@@ -60,18 +59,10 @@ fn dump(s: &AlphaBetaSettings) -> Json {
     })
 }
 
-/// The first field Python accepted that the Rust port rejects, in
-/// Python's field order.
-fn first_not_ported(valid: &Json) -> Option<&'static str> {
-    let set = |field: &str| match &valid[field] {
-        Json::Number(n) if field == "probe_threads" => n.as_u64() != Some(1),
-        Json::Number(n) => n.as_f64() != Some(0.0),
-        Json::String(s) => !s.is_empty(),
-        other => panic!("{field}: {other}"),
-    };
-    ["opening_book", "probe_threads"]
-        .into_iter()
-        .find(|field| set(field))
+/// The field Python accepted that the Rust port rejects.
+fn not_ported_field(valid: &Json) -> Option<&'static str> {
+    let book = valid["opening_book"].as_str().expect("a path");
+    (!book.is_empty()).then_some("opening_book")
 }
 
 /// The field a Rust error is about, without the alias prefix.
@@ -111,7 +102,7 @@ fn alphabeta_settings_verdicts_match_python() {
                 "{case}: Rust rejected {field} ({err})"
             );
             rejected += 1;
-        } else if let Some(field) = first_not_ported(valid) {
+        } else if let Some(field) = not_ported_field(valid) {
             assert_eq!(
                 resolved,
                 Err(BrainError::InvalidSetting {
@@ -134,6 +125,6 @@ fn alphabeta_settings_verdicts_match_python() {
     // only `time_limit_s` not ported moved to "accepted" with #20. With #33
     // six tables with only VCF/PNS fields not ported (both shipped aliases
     // among them) moved to "accepted", and two with `probe_threads` above 1
-    // moved from "accepted" to "not ported".
-    assert_eq!((accepted, not_ported, rejected), (83, 3, 61));
+    // moved from "accepted" to "not ported"; #68 moved them back.
+    assert_eq!((accepted, not_ported, rejected), (85, 1, 61));
 }

@@ -77,7 +77,7 @@ fn python_repository_aliases() {
 fn alphabeta_aliases_are_validated() {
     let brains = table(
         "[ab]\ntype = \"alphabeta\"\ndepth = \"6\"\nlmr = \"yes\"\nnull_move_pruning = 1\n\
-         vcf_breaker_time_s = \"0.5\"\ndefence_policy = \"fixed\"\nprobe_threads = 1\n\
+         vcf_breaker_time_s = \"0.5\"\ndefence_policy = \"fixed\"\nprobe_threads = 64\n\
          evaluator = \"pattern_open3\"\nopening_book = \"\"\ntime_limit_s = \"0.4\"\n\
          vcf_depth = 20\nqs_vcf_depth = 6\nselective_pns_nodes = 5\n",
     );
@@ -85,7 +85,7 @@ fn alphabeta_aliases_are_validated() {
         panic!("alphabeta alias");
     };
     assert_eq!((s.depth, s.lmr, s.null_move_pruning), (6, true, true));
-    assert_eq!((s.vcf_breaker_time_s, s.probe_threads), (0.5, 1));
+    assert_eq!((s.vcf_breaker_time_s, s.probe_threads), (0.5, 64));
     assert_eq!(
         (s.vcf_depth, s.qs_vcf_depth, s.selective_pns_nodes),
         (20, 6, 5),
@@ -99,7 +99,14 @@ fn alphabeta_aliases_are_validated() {
         "alphabeta"
     );
     for (setting, message) in [
-        ("probe_threads = 4", format!("probe_threads: {NOT_PORTED}")),
+        (
+            "probe_threads = 0",
+            "probe_threads: must be 1-64".to_owned(),
+        ),
+        (
+            "probe_threads = 65",
+            "probe_threads: must be 1-64".to_owned(),
+        ),
         (
             "opening_book = \"book.json\"",
             format!("opening_book: {NOT_PORTED}"),

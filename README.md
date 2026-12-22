@@ -34,7 +34,7 @@ it chooses Python's moves. `threat` (issue
 [#32](https://github.com/dominik-skorka/gomoku-rs/issues/32)) looks for
 forced wins by threats (VCF, PNS or VCT) for both sides, answers the
 opponent's, and otherwise plays `alphabeta`; it chooses Python's moves
-too, single-threaded. The `gomoku` binary plays and replays
+too. The `gomoku` binary plays and replays
 games in the terminal, and pits engines against each other (`match`) or
 checks them for tactical blunders (`review`). [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the
 crates and types onto the Python packages.
@@ -130,15 +130,21 @@ Brain settings: `depth` (1-10, default 3), `evaluator` (`pattern`,
 setting of Python's `AlphaBetaBrainSettings` (default depth 4) with Python's
 ranges, including the VCF and PNS settings (`vcf_depth`, `qs_vcf_depth`,
 `selective_pns_nodes`, `vcf_breaker_pns_nodes`, `vcf_breaker_time_s`,
-`defence_policy`); a non-empty `opening_book` or `probe_threads` above 1 is
-an error ("not available in the Rust port yet").
+`defence_policy`); a non-empty `opening_book` is an error ("not available
+in the Rust port yet").
 `time_limit_s` (seconds, 0 = none) stops the search when it runs out and
 plays the move of the last completed iteration. `threat` takes every
 setting of Python's `ThreatBrainSettings` with its nested tables
 (`threats.own`, `threats.opponent`, `threats.defence`, `threats.forks`,
 `fallback`); its `time_limit_s` covers the whole move, fallback included;
-`probe_threads` above 1 (its own or the fallback's) and a fallback
-`opening_book` are errors. As in Python, `[diagnostics] top_candidates` is recorded as the
+a fallback `opening_book` is an error. `probe_threads` (1-64, default 1, for
+both brains) checks the replies to the opponent's forced win on several
+threads: the move is the same, unless a time limit is reached, and comes
+sooner. The limits of the probes count too (`pns_time_s` of `threat`,
+`vcf_breaker_time_s` of `alphabeta`), also with `time_limit_s = 0`. Use at
+most as many threads as the computer has cores: more slow each probe down.
+Leave it at 1 in `gomoku match` with several `--jobs`, where the
+games already use the cores. As in Python, `[diagnostics] top_candidates` is recorded as the
 `alphabeta` setting of that name unless the alias sets it.
 
 ### Match
