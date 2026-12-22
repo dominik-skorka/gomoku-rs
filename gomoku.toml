@@ -403,8 +403,9 @@ cors_origins = []
 # Proxies in front of the server, as addresses and networks, e.g.
 # ["172.16.0.0/12"].  A listed proxy names the client in X-Forwarded-For, so
 # that each player behind it has limits of their own; from anyone else the
-# header is ignored.  Whoever connects from a listed address can claim any
-# client address, so list only what clients cannot connect from directly.
+# header is ignored.  A client in a listed network can choose its address and
+# so avoid the limits, if it connects directly or if the proxy adds to the
+# client's X-Forwarded-For instead of replacing it.
 # A proxy on this machine is always trusted.
 # Default: [] = no others
 trusted_proxies = []

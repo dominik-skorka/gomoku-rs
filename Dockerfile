@@ -16,11 +16,14 @@ COPY . .
 # The image has this toolchain already; without the file rustup does not
 # download the components for development.
 RUN rm rust-toolchain.toml
+# The cache of target/ is shared by all checkouts, and cargo goes by the times
+# of files: without `touch` it takes files older than the last build for built.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     --mount=type=secret,id=extra_ca,required=false \
     if [ -f /run/secrets/extra_ca ]; then export CARGO_HTTP_CAINFO=/run/secrets/extra_ca; fi; \
-    cargo build --release --locked -p gomoku-api \
+    find crates Cargo.toml Cargo.lock -type f -exec touch {} + \
+    && cargo build --release --locked -p gomoku-api \
     && cp target/release/gomoku-api /usr/local/bin/gomoku-api
 
 FROM debian:trixie-slim
@@ -42,9 +45,10 @@ ENV GOMOKU_CONFIG=/etc/gomoku/gomoku.toml
 USER app
 EXPOSE 8000
 
-# The image has no curl; bash opens the connection itself.
+# The image has no curl; bash opens the connection itself. The checks count
+# for rate_limit_default, and a server that answers 429 is healthy too.
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --start-interval=1s --retries=3 \
-    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000 && printf 'GET /healthz HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000 && printf 'GET /healthz HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -qE ' (200|429) '"]
 
 # In exec form, so that the server gets the stop signal.
 CMD ["gomoku-api", "--host", "0.0.0.0", "--port", "8000"]

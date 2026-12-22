@@ -274,9 +274,10 @@ One client address may send 120 requests per minute to each endpoint
 (`rate_limit_compute`); beyond that the reply is 429 with the limit and
 `Retry-After`. Clients behind a proxy share one address, unless the proxy
 sends `X-Forwarded-For` and runs on the same machine as the server or is
-listed in `trusted_proxies`, e.g. `["172.16.0.0/12"]`. A listed address can
-claim to be any client, so do not list a network from which clients connect
-directly. Web pages of other origins cannot call the API until `cors_origins` lists them. The
+listed in `trusted_proxies`, e.g. `["172.16.0.0/12"]`. A client in a listed
+network can choose its address and so avoid the limits, if it connects
+directly or if the proxy adds to the client's `X-Forwarded-For` instead of
+replacing it. Web pages of other origins cannot call the API until `cors_origins` lists them. The
 server has no authentication: keep it on the local machine. The differences
 from Python's API are listed in [docs/PARITY.md](docs/PARITY.md).
 

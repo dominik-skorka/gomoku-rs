@@ -92,9 +92,9 @@ A in all three.
   queue's length; the limit of 30 moves per minute and client slows its
   growth.
 - `X-Forwarded-For` counts only from a peer on the same machine or a listed
-  one. Behind any other proxy all clients share one limit. A client that can
-  connect from a listed network without passing the proxy can choose its
-  address.
+  one. Behind any other proxy all clients share one limit. A client in a
+  listed network can choose its address, if it connects without the proxy or
+  if the first proxy adds to the client's header instead of replacing it.
 - The image pins the Rust version a second time; CI compares it with
   `rust-toolchain.toml`.
 - A new endpoint or field must be added to `openapi.json` by hand. The test

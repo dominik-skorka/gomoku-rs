@@ -173,7 +173,9 @@ impl Client {
         let mut forwarded = headers
             .get_all("x-forwarded-for")
             .iter()
-            .filter_map(|value| value.to_str().ok())
+            // A line that is no text is an unusable entry, not a missing one:
+            // the lines before it may be the client's.
+            .map(|value| value.to_str().unwrap_or_default())
             .flat_map(|value| value.split(','))
             .rev()
             .map(forwarded_address);
@@ -242,6 +244,7 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    use axum::http::HeaderValue;
     use serde_json::Value;
 
     use super::*;
@@ -360,6 +363,17 @@ mod tests {
         for forwarded in [&[] as &[_], &["", "127.0.0.1"], &["203.0.113.9, unknown"]] {
             assert_eq!(client("127.0.0.1", forwarded), address("127.0.0.1"));
         }
+    }
+
+    #[test]
+    fn a_header_line_that_is_no_text_ends_the_search() {
+        let mut headers = HeaderMap::new();
+        headers.append("x-forwarded-for", "203.0.113.9".parse().unwrap());
+        let line = HeaderValue::from_bytes(b"\xff, 192.0.2.1").unwrap();
+        headers.append("x-forwarded-for", line);
+        let peer = "127.0.0.1".parse().unwrap();
+        let client = Client::new(Some(peer), &headers, &TrustedProxies::default());
+        assert_eq!(client, Client(Some(peer)));
     }
 
     #[test]
