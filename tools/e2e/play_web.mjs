@@ -50,13 +50,6 @@ const SIZE = 15;
 const BLACK = 1;
 const WHITE = 2;
 
-/**
- * Settings the dialog has no field for: their schema is a reference to a
- * string type, in Python's API too, and the page takes a reference for a
- * group of settings.
- */
-const WITHOUT_FIELD = ["evaluator", "move_generator"];
-
 // Cleaning up when the process exits, and exiting on a signal before Vite's
 // and Playwright's own handlers, leaves nothing behind in any case.
 // Playwright stops the browser in the same way.
@@ -276,8 +269,10 @@ async function checkSettings(page, moves, api, level, label, changed, value) {
   for (const [name, serverValue] of leaves({ ...settings, ...level.overrides })) {
     const id = `param-${name.join("-")}`;
     // An unset group (`fallback`) shows the defaults of its schema instead.
-    if (serverValue === null) unset.push(id);
-    if (serverValue === null || WITHOUT_FIELD.includes(name.at(-1))) continue;
+    if (serverValue === null) {
+      unset.push(id);
+      continue;
+    }
     await expect(dialog.locator(`#${id}`), name.join(".")).toHaveValue(String(serverValue));
     shown.add(id);
   }
