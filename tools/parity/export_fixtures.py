@@ -12,7 +12,9 @@ committed files byte for byte.  See docs/PARITY.md.
 """
 
 import argparse
+import contextlib
 import json
+import os
 import random
 import shutil
 import subprocess
@@ -280,8 +282,6 @@ SETTINGS_CASES = [
 
 def settings_fixture(tmp: Path) -> dict[str, Any]:
     """Python GomokuSettings on each TOML snippet: values, or the first failing field."""
-    import os
-
     from gomoku.settings import GomokuSettings
     from pydantic import ValidationError
 
@@ -3343,6 +3343,26 @@ REVIEW_ESCALATION_TABLES = [
 ]
 
 
+@contextlib.contextmanager
+def built_in_settings() -> Iterator[None]:
+    """Python's built-in settings, whatever ``gomoku.toml`` lies in the current directory or above.
+
+    ``GOMOKU_CONFIG`` names an empty file: a missing one would make ``GomokuSettings`` read ``./gomoku.toml``.
+    """
+    import tempfile
+
+    saved = {key: os.environ.pop(key) for key in list(os.environ) if key.startswith("GOMOKU_")}
+    with tempfile.TemporaryDirectory() as tmp:
+        config = Path(tmp) / "gomoku.toml"
+        config.touch()
+        os.environ["GOMOKU_CONFIG"] = str(config)
+        try:
+            yield
+        finally:
+            del os.environ["GOMOKU_CONFIG"]
+            os.environ.update(saved)
+
+
 def review_escalations() -> list[list[Any]]:
     """``[brain type, settings, [[variant, overrides as JSON text], ...]]`` for the settings tables of each brain."""
     from gomoku.settings import GomokuSettings
@@ -3472,7 +3492,8 @@ def main() -> int:
         decision_paths_fixture(positions, threat_rows, threat_timeout_rows, vcf_rows, vcf_timeout_rows),
         {"plans": decision_path_plans()},
     )
-    write_json_rows(out / "review.json", "cases", review_fixture(), {"escalations": review_escalations()})
+    with built_in_settings():
+        write_json_rows(out / "review.json", "cases", review_fixture(), {"escalations": review_escalations()})
     write_json(
         manifest_path,
         {

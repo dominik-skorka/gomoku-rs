@@ -16,7 +16,7 @@
 # alphabeta_basic (Rust only), alphabeta, threat.
 #
 # The aliases and their values are copied from the Python reference
-# implementation's gomoku.toml (dominik-skorka/gomoku at 57bead3); the Elo
+# implementation's gomoku.toml (dominik-skorka/gomoku at 9581dce); the Elo
 # measurements in the comments were made there, with Python's brains.
 # Differences from Python's file: no [brains.mcts] (mcts is not ported), no
 # [evaluation] and [bitboard] (Python-only switches; accepted and ignored

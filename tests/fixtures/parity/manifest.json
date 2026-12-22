@@ -38,6 +38,6 @@
       "win_length": 7
     }
   ],
-  "reference_commit": "57bead3394ff23b77094419eebf1bc186292ae50",
+  "reference_commit": "9581dce2ff48ff6e5b39bf95ea5a1a22096508f5",
   "reference_repository": "https://github.com/dominik-skorka/gomoku"
 }
