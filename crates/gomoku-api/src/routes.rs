@@ -19,6 +19,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::Semaphore;
 
 use crate::error::ApiError;
+use crate::proxies::TrustedProxies;
 use crate::rate_limit::{self, Client, Limit, RateLimiter};
 use crate::request::{EvaluateRequest, MoveRequest};
 use crate::{brains, cors, request_id, versions};
@@ -88,8 +89,8 @@ struct EvaluateReply {
 ///
 /// # Errors
 ///
-/// [`SettingsError::Invalid`] when a rate limit or a CORS origin of `[api]`
-/// is not one.
+/// [`SettingsError::Invalid`] when a rate limit, a CORS origin or a trusted
+/// proxy of `[api]` is not one.
 ///
 /// # Examples
 ///
@@ -114,6 +115,7 @@ pub fn router(
     let api = &settings.api;
     let default_limits = limits("api.rate_limit_default", &api.rate_limit_default)?;
     let move_limits = limits("api.rate_limit_compute", &api.rate_limit_compute)?;
+    let proxies = Arc::new(TrustedProxies::parse(&api.trusted_proxies)?);
     let cors = cors::layer(&api.cors_origins)?;
     let permits = parallel_searches.get().min(Semaphore::MAX_PERMITS);
 
@@ -139,6 +141,10 @@ pub fn router(
             detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
         })
         .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(middleware::from_fn_with_state(
+            proxies,
+            rate_limit::identify,
+        ))
         .layer(middleware::from_fn(request_id::echo))
         .layer(middleware::from_fn(versions::mark))
         .with_state(AppState {

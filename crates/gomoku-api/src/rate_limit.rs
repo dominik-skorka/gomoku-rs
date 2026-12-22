@@ -16,6 +16,7 @@ use axum::middleware::Next;
 use axum::response::Response;
 
 use crate::error::ApiError;
+use crate::proxies::TrustedProxies;
 
 /// The units of a limit's period, in seconds, as in Python's `limits`.
 const UNITS: [(&str, u64); 6] = [
@@ -159,25 +160,34 @@ impl Counter {
 pub struct Client(Option<IpAddr>);
 
 impl Client {
-    /// The client behind the connection from `peer`. A proxy on this machine
-    /// names its client in `X-Forwarded-For`. From another peer the header is
+    /// The client behind the connection from `peer`. A trusted proxy names
+    /// its client in `X-Forwarded-For`. From another peer the header is
     /// ignored: a client could avoid the limits by changing it.
-    fn new(peer: Option<IpAddr>, headers: &HeaderMap) -> Self {
+    fn new(peer: Option<IpAddr>, headers: &HeaderMap, proxies: &TrustedProxies) -> Self {
         let peer = peer.map(|address| address.to_canonical());
-        if !peer.is_some_and(|address| address.is_loopback()) {
+        if !peer.is_some_and(|address| proxies.trusts(address)) {
             return Self(peer);
         }
         // Each proxy adds its peer at the end, so the last address that is
-        // not a proxy on this machine is the client.
-        let forwarded = headers
+        // not a trusted proxy is the client.
+        let mut forwarded = headers
             .get_all("x-forwarded-for")
             .iter()
-            .filter_map(|value| value.to_str().ok())
+            // A line that is no text is an unusable entry, not a missing one:
+            // the lines before it may be the client's.
+            .map(|value| value.to_str().unwrap_or_default())
             .flat_map(|value| value.split(','))
             .rev()
-            .map(forwarded_address)
-            .find(|address| !address.is_some_and(|address| address.is_loopback()));
-        Self(forwarded.flatten().or(peer))
+            .map(forwarded_address);
+        let mut first = None;
+        let client = forwarded.find(|&address| {
+            first = address;
+            !address.is_some_and(|address| proxies.trusts(address))
+        });
+        // Only trusted addresses: a client in the proxies' network, which the
+        // first proxy saw. This machine's own address says nothing.
+        let inside = || first.filter(|address| !address.is_loopback());
+        Self(client.unwrap_or_else(inside).or(peer))
     }
 }
 
@@ -199,10 +209,22 @@ impl<S: Sync> FromRequestParts<S> for Client {
         parts: &mut Parts,
         _state: &S,
     ) -> impl Future<Output = Result<Self, Infallible>> {
-        let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>();
-        let peer = peer.map(|peer| peer.0.ip());
-        future::ready(Ok(Self::new(peer, &parts.headers)))
+        let client = parts.extensions.get::<Self>().copied();
+        future::ready(Ok(client.unwrap_or(Self(None))))
     }
+}
+
+/// Middleware: finds out the client, once for all limits of a request.
+pub async fn identify(
+    State(proxies): State<Arc<TrustedProxies>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
+    let peer = peer.map(|peer| peer.0.ip());
+    let client = Client::new(peer, request.headers(), &proxies);
+    request.extensions_mut().insert(client);
+    next.run(request).await
 }
 
 /// Middleware: answers 429 instead of the handler once the client has used
@@ -222,6 +244,7 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    use axum::http::HeaderValue;
     use serde_json::Value;
 
     use super::*;
@@ -312,7 +335,11 @@ mod tests {
             for value in forwarded {
                 headers.append("x-forwarded-for", value.parse().unwrap());
             }
-            Client::new(Some(peer.parse().unwrap()), &headers)
+            Client::new(
+                Some(peer.parse().unwrap()),
+                &headers,
+                &TrustedProxies::default(),
+            )
         };
         let peer = "198.51.100.1";
         assert_eq!(client(peer, &["192.0.2.1"]), address(peer));
@@ -335,6 +362,56 @@ mod tests {
         // Nothing usable: the proxy itself.
         for forwarded in [&[] as &[_], &["", "127.0.0.1"], &["203.0.113.9, unknown"]] {
             assert_eq!(client("127.0.0.1", forwarded), address("127.0.0.1"));
+        }
+    }
+
+    #[test]
+    fn a_header_line_that_is_no_text_ends_the_search() {
+        let mut headers = HeaderMap::new();
+        headers.append("x-forwarded-for", "203.0.113.9".parse().unwrap());
+        let line = HeaderValue::from_bytes(b"\xff, 192.0.2.1").unwrap();
+        headers.append("x-forwarded-for", line);
+        let peer = "127.0.0.1".parse().unwrap();
+        let client = Client::new(Some(peer), &headers, &TrustedProxies::default());
+        assert_eq!(client, Client(Some(peer)));
+    }
+
+    #[test]
+    fn listed_proxies_name_the_client() {
+        let proxies = ["172.16.0.0/12", "2001:db8::/32"].map(str::to_owned);
+        let proxies = TrustedProxies::parse(&proxies).unwrap();
+        let client = |peer: &str, forwarded: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-forwarded-for", forwarded.parse().unwrap());
+            Client::new(Some(peer.parse().unwrap()), &headers, &proxies)
+        };
+        for (peer, forwarded, expected) in [
+            ("172.18.0.3", "192.0.2.1", "192.0.2.1"),
+            ("::ffff:172.18.0.3", "192.0.2.1", "192.0.2.1"),
+            ("2001:db8::3", "192.0.2.1", "192.0.2.1"),
+            // What a client claims stands before what the proxies add.
+            ("172.18.0.3", "203.0.113.9, 192.0.2.1", "192.0.2.1"),
+            (
+                "172.18.0.3",
+                "203.0.113.9, 192.0.2.1, 172.18.0.2",
+                "192.0.2.1",
+            ),
+            // A client in the proxies' network, such as Docker's gateway.
+            ("172.18.0.3", "172.18.0.1", "172.18.0.1"),
+            ("172.18.0.3", "172.18.0.1, 172.18.0.2", "172.18.0.1"),
+            ("127.0.0.1", "172.18.0.1", "172.18.0.1"),
+            // Nothing usable: the proxy itself.
+            ("172.18.0.3", "", "172.18.0.3"),
+            ("172.18.0.3", "127.0.0.1", "172.18.0.3"),
+            ("172.18.0.3", "192.0.2.1, unknown", "172.18.0.3"),
+            // Not a listed proxy.
+            ("192.168.0.3", "192.0.2.1", "192.168.0.3"),
+        ] {
+            assert_eq!(
+                client(peer, forwarded),
+                address(expected),
+                "{peer} {forwarded}"
+            );
         }
     }
 }

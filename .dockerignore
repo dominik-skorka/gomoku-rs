@@ -1,0 +1,7 @@
+# Only what the build of gomoku-api needs.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates
+!gomoku.toml

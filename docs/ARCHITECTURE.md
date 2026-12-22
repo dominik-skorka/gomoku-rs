@@ -495,9 +495,10 @@ A request passes these layers, and its reply passes them the other way:
 flowchart LR
     cors["cors<br/>only with cors_origins;<br/>answers preflights"] --> versions["versions<br/>API-Version under /v1"]
     versions --> id["request_id<br/>X-Request-ID"]
-    id --> limit["rate_limit<br/>rate_limit_default,<br/>one counter per endpoint"]
+    id --> client["identify<br/>client address, from<br/>X-Forwarded-For of a trusted proxy"]
+    client --> limit["rate_limit<br/>rate_limit_default,<br/>one counter per endpoint"]
     limit --> handler["handler in routes"]
-    id --> fallback["404 and 405<br/>not counted"]
+    client --> fallback["404 and 405<br/>not counted"]
 ```
 
 So a 429 has the version, the request id and the CORS headers, and a
@@ -544,19 +545,26 @@ sequenceDiagram
 - `request_id.rs` puts `X-Request-ID` on every reply that is not a preflight's.
 - `rate_limit.rs` counts requests in fixed windows, one map from client
   address to window per limit and endpoint; ended windows are removed. The
-  time is an argument, so the tests do not wait. The address is the peer's,
-  or the one in `X-Forwarded-For` when the peer is on the same machine.
+  time is an argument, so the tests do not wait. `identify` finds the client
+  once per request. It is the peer, unless `proxies.rs` trusts the peer (on
+  the same machine or in `[api] trusted_proxies`): then it is the last
+  address in `X-Forwarded-For` that is not trusted. If all are trusted, it is
+  the first one, a client in the proxies' own network. A text that is not an
+  address ends the search, and the peer counts.
 - `cors.rs` builds the layer of `tower-http` from `cors_origins`.
 - `versions.rs` describes the only version, `v1`. Its OpenAPI document is the
   file `openapi.json`, embedded in the binary: change it together with an
   endpoint. `parity_service.rs` compares it with Python's document and with
   the endpoints served.
-- `router` returns an error for an invalid limit or origin, so the server
+- `router` returns an error for an invalid limit, origin or proxy, so the server
   does not start with one.
-- `main.rs` loads `gomoku.toml` once at the start. After Ctrl-C or SIGTERM
+- `main.rs` loads `gomoku.toml` once at the start and puts the `[api]`
+  settings from the environment on top (`ApiSettings::with_env`). After Ctrl-C or SIGTERM
   it accepts no new connections and lets running requests finish; a second
   signal stops it at once. A client that never finishes sending its request
   also holds the server until the second signal.
+- `Dockerfile` builds the image: a stage with the Rust toolchain, then Debian
+  slim with the binary and `gomoku.toml` ([README](../README.md#docker)).
 
 ### Check with the web frontend
 
@@ -571,7 +579,7 @@ every move request; the "human" plays the moves of `negamax` at depth 1.
 ## CI workflows
 
 `.github/workflows/` holds three workflows (#48; see the README's CI
-section): `ci.yml` (fmt, clippy, tests, docs; required), `review.yml`
+section): `ci.yml` (fmt, clippy, tests, docs, all required; and the Docker image), `review.yml`
 (`gomoku review` of the PR's `threat` against its base on engine pull
 requests) and `match.yml` (review gate plus `gomoku match --fail-if-weaker`,
 on the `match` label). The last two build the PR with `cargo build --release`
