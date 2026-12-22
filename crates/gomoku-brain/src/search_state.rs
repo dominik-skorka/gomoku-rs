@@ -457,11 +457,6 @@ mod tests {
 
     #[test]
     fn answers_for_no_player_do_not_depend_on_the_map() {
-        let mut s = state(9);
-        // A three to make a four from, and a two to make a three from.
-        for (row, col) in [(4, 3), (4, 4), (4, 5), (7, 3), (7, 4)] {
-            s.make(Move::new(row, col), Stone::Black).unwrap();
-        }
         let answers = |s: &SearchState| {
             (
                 s.winning_move(Stone::Empty),
@@ -470,8 +465,19 @@ mod tests {
                 s.three_threats(Stone::Empty, true),
             )
         };
-        let scanned = answers(&s);
-        s.track_threats();
-        assert_eq!(answers(&s), scanned);
+        // A two, from which Black makes threes but no four; then also a
+        // three, from which it makes fours.
+        for cells in [
+            &[(7, 3), (7, 4)][..],
+            &[(7, 3), (7, 4), (4, 3), (4, 4), (4, 5)],
+        ] {
+            let mut s = state(9);
+            for &(row, col) in cells {
+                s.make(Move::new(row, col), Stone::Black).unwrap();
+            }
+            let scanned = answers(&s);
+            s.track_threats();
+            assert_eq!(answers(&s), scanned);
+        }
     }
 }

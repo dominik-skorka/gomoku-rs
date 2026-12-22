@@ -96,8 +96,8 @@ These searches play on one `SearchState`, one inside the other.
 Option A. It replaces "owned by the PNS search" in the decision above.
 
 - `SearchState` answers for fives, fours and threes: from the map when it
-  keeps one, else with the full scans. Equality of states ignores the map,
-  which follows from the cells.
+  keeps one, else with the full scans (always for `Stone::Empty`). Equality
+  of states ignores the map, which follows from the cells.
 - The `alphabeta` main search creates the map when it starts. A VCF creates
   it at the first position that has a four to play, so a VCF that ends at
   its first position builds no map.
