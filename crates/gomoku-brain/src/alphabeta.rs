@@ -926,6 +926,7 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
 
         // An instant win is played, a forced block searched first.
         let mut fours = Vec::new();
+        let mut fours_known = false;
         if let Some(urgent) = find_urgent_move(&self.state, &candidates, stone) {
             self.play(urgent, stone);
             let is_win = check_win(&self.state, urgent);
@@ -939,6 +940,7 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
             candidates = self.order_moves(&candidates, stone, depth, tt_move)?;
         } else {
             fours = own_four_moves(&self.state, &candidates, stone);
+            fours_known = true;
             candidates = self.prior_order(&candidates, stone, depth, tt_move, &fours);
         }
 
@@ -970,6 +972,15 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
                 }
             }
 
+            // Read before the move: whether it makes a four, split or not.
+            let own_four = depth >= 2
+                && ext_left > 0
+                && if fours_known {
+                    fours.contains(&mv)
+                } else {
+                    makes_four_threat_move(&self.state, mv, stone)
+                };
+
             self.play(mv, stone);
             if check_win(&self.state, mv) {
                 self.take_back();
@@ -979,14 +990,16 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
                 return Ok((score, Some(mv)));
             }
 
-            // Threat extension: a four-threat move keeps the depth.
+            // Threat extension: a four of the mover's, split or not, and a
+            // block of an unbroken four keep the depth. The reduction below
+            // spares only `is_threat` moves.
             let mut child_depth = depth - 1;
             let mut child_ext = ext_left;
             let mut is_threat = false;
             if (ext_left > 0 || settings.lmr) && depth >= 2 {
                 is_threat =
                     four_threat.unwrap_or_else(|| is_four_threat_move(&self.state, mv, stone));
-                if is_threat && ext_left > 0 {
+                if (is_threat || own_four) && ext_left > 0 {
                     child_depth = depth;
                     child_ext = ext_left - 1;
                 }
@@ -1468,6 +1481,137 @@ mod tests {
         assert_ne!(score, 12_345, "another allowance searches");
         assert_ne!(mv, Some(fake));
         assert!(s.nodes > 2);
+    }
+
+    /// A cell by its name, e.g. `H8`.
+    fn at(name: &str) -> Move {
+        let col = name.as_bytes()[0] - b'A';
+        let row: u8 = name[1..].parse().expect("a row number");
+        Move::new(row - 1, col)
+    }
+
+    /// The board after `moves`, Black first, and the side to move.
+    fn game(moves: &str) -> (Board, Stone) {
+        let (mut b, mut side) = (Board::new(15).expect("valid size"), X);
+        for name in moves.split_whitespace() {
+            b = b.place_stone(at(name), side).expect("empty cell");
+            side = side.opponent().expect("a player");
+        }
+        (b, side)
+    }
+
+    #[test]
+    fn split_four_extensions_show_the_forced_loss() {
+        // Python #234: after G6 I7 the mover's two counter-fours (G4, G5)
+        // pushed the double three past the horizon. The settings are those
+        // of [brains.alphabeta] in gomoku.toml that the main search reads.
+        let brain = AlphaBetaBrain::new(AlphaBetaSettings {
+            qs_vcf_depth: 12,
+            threat_extensions: 2,
+            null_move_pruning: true,
+            lmr: true,
+            evaluator: EvaluatorName::PatternOpen3,
+            ..settings(4)
+        });
+        let prefix = "H8 G7 I9 H6 F8 I5 I8 J4 K3 G8 G9";
+        for (suffix, cell, depth) in [("", "G6", 4), ("G6 I7", "G4", 2), ("G6 I7", "G5", 2)] {
+            let (b, side) = game(&format!("{prefix} {suffix}"));
+            let mut s = search_on(&brain, &b, side);
+            // Only the first move is given: a full window and a fresh table
+            // make the score the branch's value, not a scout's bound.
+            s.root_moves = Some(vec![at(cell)]);
+            s.at_root = true;
+            let (score, _) = s
+                .alphabeta(depth, -INFINITY, INFINITY, side, 2, true)
+                .expect("no time limit");
+            assert!(score <= -WIN, "{suffix} {cell}: score {score}");
+            let root = s.tt.probe_search(s.state.zobrist()).expect("root entry");
+            assert_eq!(root.bound, Bound::Exact, "{suffix} {cell}");
+        }
+    }
+
+    /// The depth and extensions left that `moves`' last move was searched
+    /// with, read from its table entry.
+    fn child_search(
+        s: &mut Search<'_, PatternEvaluator, RadiusGenerator>,
+        moves: &[Move],
+        stone: Stone,
+        depth: i32,
+        ext_left: u8,
+    ) -> (u8, u8) {
+        s.root_moves = Some(moves.to_vec());
+        s.at_root = true;
+        // Every score is below this window, so no scout is repeated.
+        s.alphabeta(depth, 10 * WIN, 10 * WIN + 1, stone, ext_left, true)
+            .expect("no time limit");
+        s.play(moves[moves.len() - 1], stone);
+        let hash = s.state.zobrist();
+        s.take_back();
+        let entry = s.tt.probe_search(hash).expect("the child was searched");
+        (entry.depth, entry.ext_left)
+    }
+
+    #[test]
+    fn only_own_fours_and_blocks_of_unbroken_fours_extend() {
+        // (White's stones, mover, extensions left, the child's depth and
+        // extensions after G4 at depth 2).
+        let cases = [
+            ("G6 G7 G8", O, 2, (2, 1), "own split four"),
+            ("G6 G7 G8", O, 0, (1, 0), "no extensions left"),
+            ("G6 G7 G8", X, 2, (1, 2), "the opponent's split four"),
+            ("G5 G6 G7", O, 2, (2, 1), "own unbroken four"),
+            ("G5 G6 G7", X, 2, (2, 1), "block of an unbroken four"),
+            ("E5 H7 I8", O, 2, (1, 2), "quiet move"),
+        ];
+        // Depth 2 is evaluation-ordered with 1 and prior-ordered with 3.
+        for eval_ordering_depth in [1, 3] {
+            let brain = AlphaBetaBrain::new(AlphaBetaSettings {
+                eval_ordering_depth,
+                lmr: true,
+                ..settings(2)
+            });
+            for (stones, mover, ext_left, expected, name) in cases {
+                let stones: Vec<_> = stones
+                    .split_whitespace()
+                    .map(|cell| (at(cell).row, at(cell).col, O))
+                    .collect();
+                let mut s = search_on(&brain, &board(&stones), mover);
+                assert_eq!(
+                    child_search(&mut s, &[at("G4")], mover, 2, ext_left),
+                    expected,
+                    "{name}, eval_ordering_depth {eval_ordering_depth}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_extended_split_four_is_still_reduced() {
+        // Late move reduction spares four-threat moves, not split fours: at
+        // depth 3 both keep the depth, and only the split four loses a ply.
+        for eval_ordering_depth in [1, 4] {
+            let brain = AlphaBetaBrain::new(AlphaBetaSettings {
+                eval_ordering_depth,
+                lmr: true,
+                lmr_threshold: 1,
+                early_game_threshold: 0,
+                ..settings(3)
+            });
+            for (stones, expected) in [("G6 G7 G8", (2, 1)), ("G5 G6 G7", (3, 1))] {
+                let stones: Vec<_> = stones
+                    .split_whitespace()
+                    .map(|cell| (at(cell).row, at(cell).col, O))
+                    .collect();
+                let mut s = search_on(&brain, &board(&stones), O);
+                // A killer goes first, so G4 is a late move.
+                s.record_killer(3, at("E5"));
+                assert_eq!(
+                    child_search(&mut s, &[at("E5"), at("G4")], O, 3, 2),
+                    expected,
+                    "eval_ordering_depth {eval_ordering_depth}"
+                );
+            }
+        }
     }
 
     #[test]
