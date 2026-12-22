@@ -550,6 +550,16 @@ sequenceDiagram
   signal stops it at once. A client that never finishes sending its request
   also holds the server until the second signal.
 
+### Check with the web frontend
+
+`tools/e2e/play_web.mjs` (#79) drives the unmodified frontend of the Python
+repository with Playwright; it is run by hand (see the README). It starts
+`gomoku-api` twice, without rate limits and with the repository's, each
+behind the frontend's own development server. Vite and Playwright come from
+the frontend's `node_modules`, so this repository has no JavaScript
+dependencies. The script keeps its own board and compares it with the one in
+every move request; the "human" plays the moves of `negamax` at depth 1.
+
 ## CI workflows
 
 `.github/workflows/` holds three workflows (#48; see the README's CI
