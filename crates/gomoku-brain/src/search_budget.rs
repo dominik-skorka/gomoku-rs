@@ -1,16 +1,19 @@
 //! Cooperative wall-clock limit for one move.
 //!
-//! Port of `gomoku_brain/search_budget.py` at Python `57bead3`, without the
-//! parts only parallel probes use (stop events, decision 2A in #27). The
-//! search calls [`SearchBudget::checkpoint`]
-//! at fixed places; once the deadline has passed, it returns
-//! [`SearchTimeout`] and the search unwinds with `?`.
+//! Port of `gomoku_brain/search_budget.py` at Python `57bead3`. The search
+//! calls [`SearchBudget::checkpoint`] at fixed places; once the deadline has
+//! passed, it returns [`SearchTimeout`] and the search unwinds with `?`.
+//!
+//! A parallel probe (#68) can also be stopped before its deadline, when an
+//! earlier candidate makes its result useless ([`Stop`], in place of
+//! Python's stop events).
 //!
 //! The clock is a function returning seconds, injected like Python's
 //! `clock` argument: [`monotonic_clock`] in play, a counting clock in the
 //! parity tests, where it makes timeouts reproducible move for move.
 
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 /// The search ran out of time (Python's `SearchTimeout`): the interrupted
@@ -35,6 +38,22 @@ fn unread_clock() -> f64 {
     0.0
 }
 
+/// Stops the probe of the candidate at `index` as soon as `first_safe`, the
+/// lowest index found with no forced win in scope, is below it. Probes of
+/// better candidates go on: one of them may still be preferred.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Stop<'c> {
+    pub(crate) first_safe: &'c AtomicUsize,
+    pub(crate) index: usize,
+}
+
+impl Stop<'_> {
+    fn is_set(self) -> bool {
+        // The index guards no other data, so no ordering is needed.
+        self.first_safe.load(Ordering::Relaxed) < self.index
+    }
+}
+
 /// A deadline on a clock (Python's `SearchBudget`).
 #[derive(Clone, Copy)]
 pub struct SearchBudget<'c> {
@@ -42,12 +61,15 @@ pub struct SearchBudget<'c> {
     /// and [`SearchBudget::remaining`] read the clock then.
     deadline: Option<f64>,
     clock: Clock<'c>,
+    /// Set only for parallel probes; children inherit it.
+    stop: Option<Stop<'c>>,
 }
 
 impl fmt::Debug for SearchBudget<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SearchBudget")
             .field("deadline", &self.deadline)
+            .field("stop", &self.stop)
             .finish_non_exhaustive()
     }
 }
@@ -57,6 +79,7 @@ impl SearchBudget<'static> {
     pub const UNLIMITED: Self = Self {
         deadline: None,
         clock: &unread_clock,
+        stop: None,
     };
 }
 
@@ -67,7 +90,26 @@ impl<'c> SearchBudget<'c> {
     #[must_use]
     pub fn start(seconds: f64, clock: Clock<'c>) -> Self {
         let deadline = (seconds != 0.0).then(|| clock() + seconds);
-        Self { deadline, clock }
+        Self {
+            deadline,
+            clock,
+            stop: None,
+        }
+    }
+
+    /// A budget for a parallel probe: until `clock` shows `deadline`
+    /// (infinite means no deadline) or `stop` is set. Does not read the
+    /// clock.
+    pub(crate) fn for_probe(deadline: f64, clock: Clock<'c>, stop: Stop<'c>) -> Self {
+        Self {
+            deadline: (deadline < f64::INFINITY).then_some(deadline),
+            clock,
+            stop: Some(stop),
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.is_some_and(Stop::is_set)
     }
 
     /// A budget of at most `seconds` from now within this one (Python's
@@ -105,10 +147,7 @@ impl<'c> SearchBudget<'c> {
             None if candidate < f64::INFINITY => Some(candidate),
             other => other,
         };
-        Self {
-            deadline,
-            clock: self.clock,
-        }
+        Self { deadline, ..*self }
     }
 
     /// The same budget with its deadline `seconds` earlier, without reading
@@ -130,16 +169,19 @@ impl<'c> SearchBudget<'c> {
     pub fn shortened(&self, seconds: f64) -> Self {
         Self {
             deadline: self.deadline.map(|deadline| deadline - seconds),
-            clock: self.clock,
+            ..*self
         }
     }
 
-    /// Whether the deadline has passed (`clock() >= deadline`). Reads the
-    /// clock once if there is a deadline, never otherwise.
+    /// Whether the deadline has passed (`clock() >= deadline`), or the
+    /// parallel probe this budget belongs to has been stopped. Reads the
+    /// clock once if there is a deadline, never otherwise or once stopped.
     #[must_use]
     pub fn expired(&self) -> bool {
-        self.deadline
-            .is_some_and(|deadline| (self.clock)() >= deadline)
+        self.stopped()
+            || self
+                .deadline
+                .is_some_and(|deadline| (self.clock)() >= deadline)
     }
 
     /// The deadline on the clock, `None` without one (Python's `inf`).
@@ -150,9 +192,9 @@ impl<'c> SearchBudget<'c> {
 
     /// Seconds left before the deadline, never negative (Python's
     /// `remaining`: `max(0, deadline - clock())`); infinite without a
-    /// deadline.
+    /// deadline; 0 once a parallel probe has been stopped.
     ///
-    /// Reads the clock once, also on a budget without a deadline, as Python
+    /// Reads the clock once (not once stopped), also on a budget without a deadline, as Python
     /// does.
     ///
     /// # Examples
@@ -177,6 +219,9 @@ impl<'c> SearchBudget<'c> {
     /// ```
     #[must_use]
     pub fn remaining(&self) -> f64 {
+        if self.stopped() {
+            return 0.0;
+        }
         let now = (self.clock)();
         match self.deadline {
             Some(deadline) if deadline - now > 0.0 => deadline - now,
@@ -285,6 +330,41 @@ mod tests {
         assert_eq!(short.remaining(), 0.0); // read 6: never negative
         assert_eq!(reads.get(), 6);
         assert_eq!(SearchBudget::UNLIMITED.remaining(), f64::INFINITY);
+    }
+
+    #[test]
+    fn a_stopped_probe_has_no_time_left_and_reads_no_clock() {
+        let reads = Cell::new(0);
+        let clock = counting(&reads);
+        let first_safe = AtomicUsize::new(usize::MAX);
+        let budget = |index| {
+            let first_safe = &first_safe;
+            SearchBudget::for_probe(f64::INFINITY, &clock, Stop { first_safe, index })
+        };
+        let (earlier, same, later) = (budget(1), budget(2), budget(3));
+        let child = later.child(100.0); // read 1
+        assert!(!later.expired() && !child.shortened(1.0).expired()); // read 2
+        first_safe.store(2, Ordering::Relaxed);
+        for stopped in [later, child, child.shortened(1.0)] {
+            assert_eq!(stopped.checkpoint(), Err(SearchTimeout));
+            assert_eq!(stopped.remaining(), 0.0);
+        }
+        assert_eq!(reads.get(), 2);
+        assert!(!earlier.expired() && !same.expired());
+        assert_eq!(earlier.remaining(), f64::INFINITY);
+    }
+
+    #[test]
+    fn a_probe_budget_ends_at_its_deadline() {
+        let first_safe = AtomicUsize::new(usize::MAX);
+        let stop = Stop {
+            first_safe: &first_safe,
+            index: 0,
+        };
+        let clock = || 5.0;
+        assert_eq!(SearchBudget::for_probe(7.0, &clock, stop).remaining(), 2.0);
+        assert!(SearchBudget::for_probe(5.0, &clock, stop).expired());
+        assert!(SearchBudget::for_probe(0.0, &clock, stop).expired());
     }
 
     #[test]

@@ -908,16 +908,16 @@ mod tests {
     fn overrides_can_turn_off_settings_not_ported_yet() {
         let table = brains(
             "[brains.alphabeta]\ntype = \"alphabeta\"\nvcf_depth = 20\nqs_vcf_depth = 6\n\
-             probe_threads = 4\ntime_limit_s = 120.0\ndepth = 6\n",
+             opening_book = \"book.json\"\ntime_limit_s = 120.0\ndepth = 6\n",
         );
         assert_eq!(
             resolve_text("alphabeta", &table).unwrap_err(),
-            format!("brains.alphabeta.probe_threads: {NOT_PORTED}")
+            format!("brains.alphabeta.opening_book: {NOT_PORTED}")
         );
         let Ok(Resolved::Brain(BrainSpec::AlphaBeta(s))) =
-            resolve_text("alphabeta,probe_threads=1", &table)
+            resolve_text("alphabeta,opening_book=''", &table)
         else {
-            panic!("the override turns the threads off; VCF and PNS are ported (#33)");
+            panic!("the override turns the book off; VCF and PNS are ported (#33)");
         };
         assert_eq!((s.depth, s.vcf_depth, s.qs_vcf_depth), (6, 20, 6));
         assert_eq!(s.time_limit_s, 120.0);
@@ -957,6 +957,24 @@ mod tests {
     }
 
     #[test]
+    fn probe_threads_reach_both_brains_and_the_fallback() {
+        let Ok(Resolved::Brain(BrainSpec::AlphaBeta(alphabeta))) =
+            resolve_text("alphabeta,probe_threads=4", &Table::new())
+        else {
+            panic!("parallel probes are ported (#68)");
+        };
+        assert_eq!(alphabeta.probe_threads, 4);
+        let table = brains("[brains.t]\ntype = \"threat\"\nprobe_threads = 2\n");
+        let Ok(Resolved::Brain(BrainSpec::Threat(threat))) =
+            resolve_text("t,fallback.probe_threads=64", &table)
+        else {
+            panic!("parallel probes are ported (#68)");
+        };
+        assert_eq!(threat.probe_threads, 2);
+        assert_eq!(threat.fallback.map(|f| f.probe_threads), Some(64));
+    }
+
+    #[test]
     fn threat_override_errors_name_the_dotted_setting() {
         assert_eq!(
             resolve_text("threat,threats.own.five=true", &Table::new()).unwrap_err(),
@@ -971,21 +989,23 @@ mod tests {
             "fallback.depth: must be 1-10"
         );
         assert_eq!(
-            resolve_text("threat,fallback.probe_threads=4", &Table::new()).unwrap_err(),
-            format!("fallback.probe_threads: {NOT_PORTED}")
+            resolve_text("threat,fallback.opening_book=b.json", &Table::new()).unwrap_err(),
+            format!("fallback.opening_book: {NOT_PORTED}")
         );
         assert_eq!(
-            resolve_text("threat,probe_threads=2", &Table::new()).unwrap_err(),
-            format!("probe_threads: {NOT_PORTED}")
+            resolve_text("threat,probe_threads=65", &Table::new()).unwrap_err(),
+            "probe_threads: must be 1-64"
         );
         // A not-ported setting of the alias is still checked as a threat.
-        let table = brains("[brains.t]\ntype = \"threat\"\nprobe_threads = 4\n");
+        let table = brains(
+            "[brains.t]\ntype = \"threat\"\n[brains.t.fallback]\nopening_book = \"b.json\"\n",
+        );
         assert_eq!(
             resolve_text("t,threats.own.five=1", &table).unwrap_err(),
             "unknown setting 'threats.own.five'; valid here: fours, split_fours, split_threes, threes"
         );
         assert!(matches!(
-            resolve_text("t,probe_threads=1", &table),
+            resolve_text("t,fallback.opening_book=''", &table),
             Ok(Resolved::Brain(BrainSpec::Threat(_)))
         ));
     }

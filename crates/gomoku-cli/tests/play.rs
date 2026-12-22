@@ -706,9 +706,9 @@ fn player_spec_errors_are_usage_errors() {
         "--black mcts: brain type \"mcts\" is not available in the Rust port yet",
     );
     assert_usage_error(
-        &["--black", "threat,probe_threads=4"],
+        &["--black", "threat,probe_threads=65"],
         "",
-        "--black threat: probe_threads: not available in the Rust port yet",
+        "--black threat: probe_threads: must be 1-64",
     );
     assert_usage_error(
         &["--black", "threat,threats.own.five=true"],

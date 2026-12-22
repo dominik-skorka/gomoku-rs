@@ -22,7 +22,7 @@ use crate::candidates::radius;
 use crate::decision_path::DecisionPath;
 use crate::defence::{DefenceLimits, compare_breakers};
 use crate::pns::{PnsLimits, PnsStatus, pns_threat_status};
-use crate::probe::{Verdict, probe_in_order};
+use crate::probe::{Verdict, probe_in_order, probe_in_parallel};
 use crate::search_budget::{SearchBudget, SearchTimeout};
 use crate::search_state::SearchState;
 use crate::threat_detect::{find_three_threats, find_winning_move, has_any_four_threat};
@@ -48,6 +48,9 @@ pub struct RootVcfLimits {
     /// Seconds of the stage that holds the probes or the comparison
     /// (`vcf_breaker_time_s`).
     pub breaker_time_s: f64,
+    /// Threads for the breaker probes (`probe_threads`, at least 1); the
+    /// comparison runs on one.
+    pub probe_threads: u8,
 }
 
 /// The root VCF pre-check for `stone` on `board` (Python's `root_vcf`).
@@ -188,7 +191,7 @@ fn probe_breakers(
         return None;
     }
     let space = ThreatSpace::default();
-    let result = probe_in_order(root, stone, moves, stage, |after| {
+    let probe = |after: &mut SearchState, stage: SearchBudget<'_>| {
         let remaining = stage.remaining();
         if remaining == 0.0 {
             return Ok(Verdict::Unproven);
@@ -201,7 +204,13 @@ fn probe_breakers(
         Ok(Verdict::from_pns(pns_threat_status(
             after, opponent, &pns, &space, stage,
         )))
-    });
+    };
+    let threads = usize::from(limits.probe_threads);
+    let result = if threads > 1 && moves.len() > 1 {
+        probe_in_parallel(root, stone, moves, stage, threads, || probe)
+    } else {
+        probe_in_order(root, stone, moves, stage, |after| probe(after, stage))
+    };
     result.no_win_in_scope.or(result.unproven)
 }
 
@@ -270,6 +279,7 @@ mod tests {
         vcf_depth: 20,
         breaker_nodes: 0,
         breaker_time_s: 2.0,
+        probe_threads: 1,
     };
 
     fn root(b: &Board, stone: Stone) -> Option<(Move, DecisionPath)> {

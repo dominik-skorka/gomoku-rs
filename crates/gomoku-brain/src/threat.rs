@@ -23,8 +23,10 @@
 //! opponent's VCF on that time comes before the fallback (#66). Each step's
 //! searches keep Python's budgets and clock reads, so on a counting clock
 //! Rust stops on the same read as Python (the parity fixtures check it).
-//! Not ported: parallel probes (`probe_threads > 1`), diagnostics and
-//! Logfire.
+//! With `probe_threads` above 1 the replies to the opponent's forced win are
+//! probed in parallel on the real clock (#68), without Python's reserve of
+//! up to 30 ms for garbage collection pauses.
+//! Not ported: diagnostics and Logfire.
 
 use std::collections::HashSet;
 use std::mem;
@@ -39,7 +41,7 @@ use crate::defence::{DefenceLimits, compare_breakers};
 use crate::error::BrainError;
 use crate::evaluate::find_fork_cells;
 use crate::pns::{PnsLimits, PnsStatus, attack_cells, pns_threat_status};
-use crate::probe::{Verdict, probe_in_order};
+use crate::probe::{Verdict, probe_in_order, probe_in_parallel};
 use crate::search::{check_depth, check_side};
 use crate::search_budget::{Clock, SearchBudget, SearchTimeout, monotonic_clock};
 use crate::search_state::SearchState;
@@ -252,7 +254,9 @@ pub struct ThreatSettings {
     /// Seconds for each PNS stage and for the reply probes (0.1-60,
     /// default 5).
     pub pns_time_s: f64,
-    /// Probe threads (1-64, default 1); only 1 is ported.
+    /// Threads that probe our replies to the opponent's forced win (1-64,
+    /// default 1). More threads give the same move, sooner, unless a time
+    /// limit cuts the probes off.
     pub probe_threads: u8,
     /// The threat spaces.
     pub threats: ThreatSpaces,
@@ -972,12 +976,30 @@ impl<'c> Decision<'_, 'c> {
             moves.retain(|mv| !lost.contains(mv));
         }
 
-        let mut search = self.search(stage);
-        search.vct_cache = vct_cache;
-        let result = probe_in_order(&mut self.state, stone, &moves, stage, |after| {
-            shape.probe(&mut search, after, nodes)
-        });
-        self.restore(search);
+        let threads = usize::from(s.probe_threads);
+        let result = if threads > 1 && moves.len() > 1 {
+            // Each thread goes on from the VCF results so far. Which results
+            // a probe finds stored changes its time, not its verdict.
+            let known = &self.vcf_cache;
+            probe_in_parallel(&self.state, stone, &moves, stage, threads, || {
+                let mut caches = (known.clone(), ThreatCache::new());
+                move |after: &mut SearchState, budget: SearchBudget<'_>| {
+                    let mut search = ThreatSearch::new(budget);
+                    (search.vcf_cache, search.vct_cache) = mem::take(&mut caches);
+                    let verdict = shape.probe(&mut search, after, nodes);
+                    caches = (search.vcf_cache, search.vct_cache);
+                    verdict
+                }
+            })
+        } else {
+            let mut search = self.search(stage);
+            search.vct_cache = vct_cache;
+            let result = probe_in_order(&mut self.state, stone, &moves, stage, |after| {
+                shape.probe(&mut search, after, nodes)
+            });
+            self.restore(search);
+            result
+        };
         if let Some(mv) = result.no_win_in_scope {
             return (Some(mv), result.unproven);
         }

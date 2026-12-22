@@ -106,9 +106,7 @@ impl DefencePolicy {
 /// Settings of the `alphabeta` brain: Python's `AlphaBetaBrainSettings`,
 /// with Python's defaults.
 ///
-/// The search uses every field but `top_candidates` (diagnostics) and
-/// `probe_threads`: the breaker probes run on one thread, and the registry
-/// ([`crate::resolve_spec`]) rejects `probe_threads` above 1. Python's
+/// The search uses every field but `top_candidates` (diagnostics). Python's
 /// `opening_book` path is not stored: only its default `""` is accepted
 /// (#34).
 ///
@@ -572,6 +570,7 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
                 vcf_depth: u32::from(s.vcf_depth),
                 breaker_nodes: s.vcf_breaker_pns_nodes as usize,
                 breaker_time_s: s.vcf_breaker_time_s,
+                probe_threads: s.probe_threads,
             };
             let rank = |moves: &[Move], stage: SearchBudget<'_>| {
                 self.search_defence(board, stone, moves, stage)

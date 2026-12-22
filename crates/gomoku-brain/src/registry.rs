@@ -124,8 +124,7 @@ pub fn resolve_brain(
 /// - [`BrainError::InvalidSetting`], [`BrainError::UnknownEvaluator`],
 ///   [`BrainError::UnknownMoveGenerator`]: invalid alias settings, or for
 ///   `alphabeta` (also as the `threat` fallback) a non-default setting of
-///   a feature not ported yet, or `threat` `probe_threads` above 1 (reason
-///   [`NOT_PORTED`]).
+///   a feature not ported yet (reason [`NOT_PORTED`]).
 ///
 pub fn resolve_spec(name: &str, brains: &Table) -> Result<BrainSpec, BrainError> {
     let (brain_type, params): (&str, Vec<(&String, &Value)>) = match brains.get(name) {
@@ -368,14 +367,8 @@ fn alphabeta_fields(
             _ => return Err(invalid(prefix, k, "unknown setting")),
         }
     }
-    // The file opening book comes with #34; the breaker probes run on one
-    // thread.
-    let not_ported = [
-        ("opening_book", opening_book_set),
-        ("probe_threads", s.probe_threads > 1),
-    ];
-    let first = not_ported.iter().find(|(_, set)| *set).map(|(f, _)| *f);
-    Ok((s, first))
+    // The file opening book comes with #34.
+    Ok((s, opening_book_set.then_some("opening_book")))
 }
 
 /// The key-value pairs of a nested table setting.
@@ -456,9 +449,8 @@ fn threat_spaces(prefix: &str, params: &[(&String, &Value)]) -> Result<ThreatSpa
 }
 
 /// Python's `ThreatBrainSettings`: every field validated with its range
-/// (the `fallback` table as `AlphaBetaBrainSettings`), then, in Python's
-/// field order, `probe_threads` above 1 and the fallback's features not
-/// ported yet are rejected with [`NOT_PORTED`].
+/// (the `fallback` table as `AlphaBetaBrainSettings`), then the fallback's
+/// features not ported yet are rejected with [`NOT_PORTED`].
 fn threat_settings(
     prefix: &str,
     params: &[(&String, &Value)],
@@ -503,9 +495,6 @@ fn threat_settings(
             }
             _ => return Err(invalid(prefix, k, "unknown setting")),
         }
-    }
-    if s.probe_threads > 1 {
-        return Err(invalid(prefix, "probe_threads", NOT_PORTED));
     }
     match fallback_not_ported {
         Some(err) => Err(err),
