@@ -9,7 +9,7 @@ use serde_json::Value as Json;
 
 use crate::alphabeta::{AlphaBetaSettings, DefencePolicy};
 use crate::error::BrainError;
-use crate::search::SearchSettings;
+use crate::search::{DEPTH_RANGE, SearchSettings};
 use crate::settings_table::{Field, NameSchema, Named, Settings, names, schema, server_only};
 use crate::strategies::{EvaluatorName, MoveGeneratorName};
 use crate::threat::{
@@ -41,7 +41,7 @@ impl Settings for SearchSettings {
     const TITLE: &'static str = "BrainSettings";
     const DESCRIPTION: &'static str = "Settings for the brain.";
     const FIELDS: &'static [Field<Self>] = &[
-        Field::<Self>::int("depth", 1..=10, |s| &mut s.depth),
+        Field::<Self>::int("depth", DEPTH_RANGE, |s| &mut s.depth),
         Field::<Self>::name("evaluator", |s| &mut s.evaluator).describe(EVALUATOR),
         Field::<Self>::name("move_generator", |s| &mut s.move_generator).describe(MOVE_GENERATOR),
     ];
@@ -52,7 +52,7 @@ impl Settings for AlphaBetaSettings {
     const DESCRIPTION: &'static str = "Settings for the alpha-beta brain.";
     const FIELDS: &'static [Field<Self>] = &[
         Field::<Self>::name("defence_policy", |s| &mut s.defence_policy).server_only(),
-        Field::<Self>::int("depth", 1..=10, |s| &mut s.depth),
+        Field::<Self>::int("depth", DEPTH_RANGE, |s| &mut s.depth),
         Field::<Self>::int("top_candidates", 1..=50, |s| &mut s.top_candidates)
             .describe("Candidates the diagnostics ranking records per decision (issue #192).")
             .server_only(),
@@ -189,7 +189,7 @@ impl Settings for ThreatSettings {
     const DESCRIPTION: &'static str = "Settings for the threat brain.";
     const FIELDS: &'static [Field<Self>] = &[
         Field::<Self>::name("defence_policy", |s| &mut s.defence_policy).server_only(),
-        Field::<Self>::int("depth", 1..=10, |s| &mut s.depth),
+        Field::<Self>::int("depth", DEPTH_RANGE, |s| &mut s.depth),
         Field::<Self>::int("vcf_depth", 1..=40, |s| &mut s.vcf_depth),
         Field::<Self>::int("vct_depth", 1..=30, |s| &mut s.vct_depth),
         Field::<Self>::name("threat_search", |s| &mut s.threat_search),

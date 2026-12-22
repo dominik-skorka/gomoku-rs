@@ -263,7 +263,7 @@ repository's `gomoku.toml` may use 4 threads in each search: with several
 players at once set its `probe_threads` to 1. Every reply carries
 `X-Request-ID`, the client's value or a new one. The settings
 `defence_policy`, `top_candidates` and `opening_book` belong to the server's
-`gomoku.toml`: no reply shows them and no request can change them. The server
+`gomoku.toml`: no reply shows their values and no request can change them. The server
 has no authentication and no rate limits yet: keep it on the local machine. The
 differences from Python's API are listed in [docs/PARITY.md](docs/PARITY.md).
 

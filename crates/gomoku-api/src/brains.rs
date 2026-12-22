@@ -119,8 +119,8 @@ fn apply_overrides(
         && reason == NOT_PORTED
         && let Some(path) = field.strip_prefix(&format!("brains.{name}."))
     {
-        // An opening book. The server has none, so it is a change; whether
-        // there are others shows without it.
+        // The parser refuses every opening book. Note it as a change and
+        // take it out, so that the other server-only settings can be compared.
         let path: Vec<&str> = path.split('.').collect();
         set(&mut table, &path, None);
         changed_book = Some(path.join("."));
@@ -397,6 +397,23 @@ mod tests {
         assert_eq!(fallback.depth, 2);
         assert_eq!(fallback.defence_policy, DefencePolicy::Adaptive);
         assert_eq!(fallback.top_candidates, 7);
+    }
+
+    #[test]
+    fn an_opening_book_is_refused_with_the_other_server_settings() {
+        // The dot must not be taken for the start of a setting's path.
+        let toml = "[\"a.b\"]\ntype = \"threat\"\n";
+        let overrides = json!({
+            "defence_policy": "fixed",
+            "fallback": {"opening_book": "book.json"},
+        });
+        assert_eq!(
+            selected("a.b", &overrides, toml, 5.0),
+            Err(ApiError::ServerOnly(vec![
+                "defence_policy".to_owned(),
+                "fallback.opening_book".to_owned(),
+            ]))
+        );
     }
 
     #[test]
