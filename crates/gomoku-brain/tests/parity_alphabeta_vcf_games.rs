@@ -1,4 +1,4 @@
-//! Whole games with the shipped `alphabeta` aliases against Python
+//! Whole games with Python's shipped `alphabeta` aliases against Python
 //! (`alphabeta_vcf_games.json`, #33): `[brains.alphabeta]` and
 //! `[brains.alphabeta_depth_6]` against `negamax` and `threat` on 9x9 and
 //! 15x15, with one counting clock per game shared by every brain that

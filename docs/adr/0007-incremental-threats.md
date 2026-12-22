@@ -143,5 +143,9 @@ Option A. It replaces "owned by the PNS search" in the decision above.
 | `pns_bench` | 2.80 G | 2.80 G (0%) |
 | 10 `[brains.threat]` decisions of recorded games, 120,000 PNS nodes, 1 thread | 8.45 G | 8.28 G (-2%) |
 
+  `[brains.alphabeta]` had `depth = 4` and `qs_vcf_depth = 12` then; since
+  #82 the plan `depth4` of `alphabeta_bench` runs those values, and `alias`
+  runs the tuned ones. To repeat the `depth6` row (`qs_vcf_depth = 12`), use
+  a revision before #82.
 - `threat_bench 200 1` keeps the checksum `8112d68ec46fe31d` and takes 6.4 s
   instead of 9.1 s (two runs each).

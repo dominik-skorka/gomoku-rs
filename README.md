@@ -75,12 +75,12 @@ The repository's [`gomoku.toml`](gomoku.toml) holds the game defaults and
 the brain aliases of the Python reference implementation (`minimax`,
 `negamax`, `alphabeta`, `threat`; without `alphabeta_depth_6`, and `mcts` is
 not ported). An alias shadows the brain type of the same name, so inside the
-repository `--black threat` plays Python's tuned `[brains.threat]` (about
+repository `--black threat` plays the tuned `[brains.threat]` (about
 10 times slower per move than the type's defaults). Elsewhere, or with
 another `--config`, `threat` is the brain type with its defaults:
 
 ```bash
-# Python's tuned threat brain (run inside the repository).
+# The tuned threat brain (run inside the repository).
 gomoku play --black threat --white alphabeta --board-size 15
 # The threat brain type with its built-in defaults.
 gomoku play --config .github/gomoku-ci.toml --black threat --white alphabeta
@@ -103,11 +103,12 @@ gomoku play --black alphabeta,depth=4,lmr=true --white negamax,depth=2
 # A time limit per move: the deepest completed iteration within 0.5 s.
 gomoku play --black alphabeta,depth=10,time_limit_s=0.5 --white negamax,depth=2
 
-# Python's shipped [brains.alphabeta] alias (VCF, selective PNS, breaker
-# probes) plays as it is and allows up to 120 s per move.
+# The [brains.alphabeta] alias of gomoku.toml (VCF, selective PNS, breaker
+# probes; tuned in Rust) searches 6 plies deep, up to 10 s per move. The
+# second line plays with Python's values.
 gomoku play --black alphabeta --white threat --board-size 15
-gomoku play --black alphabeta,depth=6 --white threat --board-size 15
-gomoku play --black alphabeta,vcf_depth=20,qs_vcf_depth=6,defence_policy=constrained
+gomoku play --black alphabeta,depth=4,qs_vcf_depth=12,time_limit_s=120 --white threat
+gomoku play --black alphabeta,vcf_depth=12,qs_vcf_depth=4,defence_policy=constrained
 
 # The threat brain with the [brains.threat] alias of gomoku.toml (tuned in
 # Rust); Python's shipped alias plays as it is too. Dotted keys reach nested tables.

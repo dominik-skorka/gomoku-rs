@@ -1509,7 +1509,7 @@ mod tests {
     fn split_four_extensions_show_the_forced_loss() {
         // Python #234: after G6 I7 the mover's two counter-fours (G4, G5)
         // pushed the double three past the horizon. The settings are those
-        // of [brains.alphabeta] in gomoku.toml that the main search reads.
+        // of Python's [brains.alphabeta] that the main search reads.
         let brain = AlphaBetaBrain::new(AlphaBetaSettings {
             qs_vcf_depth: 12,
             threat_extensions: 2,
