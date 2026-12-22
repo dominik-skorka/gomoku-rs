@@ -1,0 +1,74 @@
+# ADR 0007: Incremental threats in the proof-number search
+
+- Status: Accepted (issue #67 and its plan, option A, accepted by Dominik on 2026-12-22)
+- Issue: [#67](https://github.com/dominik-skorka/gomoku-rs/issues/67), part of [#70](https://github.com/dominik-skorka/gomoku-rs/issues/70)
+
+## Context
+
+The proof-number search (`pns.rs`) scanned the whole board for fives, fours
+and threes at every node it expanded, although a move changes only the four
+lines through it. With the `threat` settings of `gomoku.toml`, PNS took
+77-99.9% of the instructions of the sampled decisions, most of them in these
+scans.
+
+What a stone on an empty cell makes on one line depends only on the four
+cells on each side of it. Seen from one side, each of the eight is empty,
+its own or blocked (an opponent's stone or the edge), so there are
+3^8 = 6,561 cases.
+
+The search makes and takes back a move for every child it links, but needs
+the threats only at the node it expands.
+
+## Alternatives
+
+| Option | Pros | Cons |
+|---|---|---|
+| A. A map of case numbers owned by the PNS search | Changes only when the selected path does; `SearchState` and the other searches are untouched | PNS updates the map next to `make` and `unmake` |
+| B. The same map in `SearchState` | One place keeps it correct; every search could use it | Every `make` pays for it. In a prototype `alphabeta` executed 9.6% more instructions in `bench_depth3`, most of them to build the map and the table |
+| C. Cached results, computed again for the lines through a move | No table | Walks the lines again after every move. Not prototyped |
+
+## Decision
+
+Option A.
+
+- `PatternMap` (`pattern_map.rs`, private to the crate) keeps one case
+  number per cell, side and line. A move changes at most 32 cells by a
+  constant each; taking it back subtracts the same constant.
+- A table of the 6,561 cases is filled once per process by
+  `five_cells_through`, `three_defences` and `straight_three_defences`. They
+  stay the only definition of the patterns.
+- `collect_fours` and `collect_threes` (`threat_detect.rs`) order the results
+  of both the full scans and the map. The private trait `ThreatSource`
+  (`pns.rs`) lets the attack and defence lists be written once for both.
+- The public functions of `pns.rs` and `threat_detect.rs` still scan the
+  board and keep their signatures.
+
+Full link-time optimization is not used: it saved 8% of the `pns_bench`
+instructions before this change but 1% after it, and a full build of the
+examples took 32 s instead of 19 s.
+
+## Consequences
+
+- Moves, search results, node counts and clock reads are unchanged; no
+  fixture changed.
+- Code that plays a move on the state of a running PNS must play it on the
+  map too if threats are read afterwards.
+- VCF and VCT still scan the board. They could use the map later.
+
+## Validation
+
+- A seeded test compares every query of the map with the full scan after
+  random moves and take-backs, on board sizes 5-25, for both sides, with and
+  without split patterns, and checks that taking everything back restores
+  the starting map.
+- Debug builds, the parity tests included, compare the map with a freshly
+  built one at the end of every search.
+- Measured against `main` 906c0ad:
+
+| | main | this change |
+|---|---|---|
+| `pns_bench`, callgrind instructions | 7.82 G | 2.80 G (-64%) |
+| `threat_bench 20 1`, callgrind instructions | 16.13 G | 12.98 G (-20%) |
+| `pns_bench`, 200,000 nodes on 15x15, best of 3 | 0.553 s | 0.251 s |
+| 24 `threat` decisions with `gomoku.toml`, one run | 3.99 s | 1.47 s |
+| `threat_bench 200 1` checksum | `8112d68ec46fe31d` | the same |
