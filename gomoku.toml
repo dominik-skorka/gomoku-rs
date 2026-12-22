@@ -18,10 +18,11 @@
 #
 # The aliases and their values are copied from the Python reference
 # implementation's gomoku.toml (dominik-skorka/gomoku at 22e8a0f), except
-# pns_nodes and probe_threads of [brains.threat], tuned in Rust (#69).  The
+# pns_nodes and probe_threads of [brains.threat], tuned in Rust (#69), and
+# depth, qs_vcf_depth and time_limit_s of [brains.alphabeta] (#82).  The
 # Elo measurements in the comments were made in Python unless they say Rust.
 # Differences from Python's file: no [brains.mcts] (mcts is not ported), no
-# [brains.alphabeta_depth_6] (removed in #81; `alphabeta,depth=6` searches
+# [brains.alphabeta_depth_6] (removed in #81; [brains.alphabeta] now searches
 # as deep), no [evaluation] and [bitboard] (Python-only switches; accepted
 # and ignored here). A test (crates/gomoku-brain/tests/repository_config.rs)
 # keeps the rest of the alias tables equal to Python's.
@@ -81,7 +82,13 @@ type = "alphabeta"
 
 # Main search depth in plies.
 # Default: 4 | Valid range: 1–10
-depth = 4
+# Rust, `gomoku match` against Python's values depth = 4, qs_vcf_depth = 12,
+# time_limit_s = 120 (#82): the three values here together are +95 Elo (95%
+# interval +77 to +113, 1,000 games), 213 vs 51 ms per move with 4 games at
+# once, slowest move 10.0 s.  Screened before that, one change at a time
+# (300 games each): depth 5 +50 (+21 to +80), 6 +113 (+81 to +146), 7 +127
+# (+92 to +164) at 1,030 ms per move.
+depth = 6
 
 # Root-level VCF (Victory by Continuous Fours) search depth.
 # Checks for forced wins via four-threats before alpha-beta.
@@ -113,7 +120,10 @@ probe_threads = 1
 
 # VCF depth limit inside quiescence search (at frontier nodes).
 # Default: 0 (disabled) | Valid range: 0–40 | Typical: 12
-qs_vcf_depth = 12
+# Rust, against 12 (#82, 300 games each): at depth 4, 6 is -7 Elo (95%
+# interval -21 to +7) and 0 is -43 (-71 to -16); at depth 6, 6 and 12 both
+# beat Python's values by +113.
+qs_vcf_depth = 6
 
 # Promote four-threat and three-threat moves to head of move ordering.
 # Default: true | Valid values: true, false
@@ -176,9 +186,12 @@ early_game_futility_margin = 800
 
 # Cooperative budget for the entire AlphaBeta decision, including root VCF.
 # Breaker probes also respect their shorter local cap.
-# CLI: 120 s here. A move can take longer. Zero disables this deadline.
+# CLI: 10 s here. A move can take longer. Zero disables this deadline.
 # Default: 0 | Valid range: 0–600
-time_limit_s = 120.0
+# Rust (#82, 1,000 games each): the depth-6 settings above score +95 Elo
+# against Python's values with 120 s and with 10 s; the slowest move took
+# 68 s and 10.0 s.
+time_limit_s = 10.0
 
 # Static evaluation, by name (see [brains.minimax]).  "pattern_open3" doubles
 # the open-three bonus: vs "pattern", depth 10 at time_limit_s = 0.4, +28 Elo
@@ -264,7 +277,7 @@ probe_threads = 4
 #   node and keeps 12 candidates per node costs the same time as the
 #   default depth-4 search, and beat it 183-117 (+78 Elo, 95% interval
 #   +43 to +114).
-# - A fallback tuned like [brains.alphabeta] (VCF probes, LMR, null-move)
+# - A fallback tuned like Python's [brains.alphabeta] (VCF probes, LMR, null-move)
 #   scored 150-150 against the default while thinking ~43% longer.
 [brains.threat.fallback]
 # This depth takes precedence over [brains.threat].depth.

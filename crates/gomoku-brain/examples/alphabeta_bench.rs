@@ -1,10 +1,11 @@
 //! Time of `alphabeta` decisions that reach the main search, on seeded
 //! middle-game positions: with the `alphabeta` alias of the repository's
-//! `gomoku.toml`, the same at depth 6, and the built-in defaults. Not a CI
-//! gate; run with
+//! `gomoku.toml`, the same with Python's shallower `depth` and deeper
+//! `qs_vcf_depth` (the alias before #82), and the built-in defaults. Not a
+//! CI gate; run with
 //! `cargo run --release -p gomoku-brain --example alphabeta_bench`.
 //! Optional arguments: the number of positions (default 40) and one of
-//! `alias`, `depth6` and `defaults` to run only that, e.g. `-- 10 alias`
+//! `alias`, `depth4` and `defaults` to run only that, e.g. `-- 10 alias`
 //! for a quick profile.
 //!
 //! The alias runs without its time limit and its proof-number search at the
@@ -92,9 +93,10 @@ fn main() {
     let plans = [
         ("alias", alias()),
         (
-            "depth6",
+            "depth4",
             AlphaBetaSettings {
-                depth: 6,
+                depth: 4,
+                qs_vcf_depth: 12,
                 ..alias()
             },
         ),
@@ -103,7 +105,7 @@ fn main() {
     assert!(
         only.iter()
             .all(|name| plans.iter().any(|(plan, _)| plan == name)),
-        "the plans are alias, depth6 and defaults"
+        "the plans are alias, depth4 and defaults"
     );
     for (name, settings) in plans {
         if only.as_deref().is_some_and(|only| only != name) {

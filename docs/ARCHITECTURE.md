@@ -36,8 +36,8 @@ two revisions prove the same answers). Run one with
 `cargo run --release -p gomoku-brain --example threat_bench`; `-- 20 1`
 takes 20 positions and one run, small enough for `valgrind --tool=callgrind`.
 `alphabeta_bench` (#73) does the same for `alphabeta` decisions that reach
-the main search, with the shipped alias, the alias at depth 6 and the
-built-in defaults; its checksum covers the node counts too.
+the main search, with the shipped alias, the alias as it was before #82
+(depth 4) and the built-in defaults; its checksum covers the node counts too.
 
 ## Interfaces
 

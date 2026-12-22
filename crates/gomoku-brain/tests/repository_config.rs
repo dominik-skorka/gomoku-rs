@@ -10,12 +10,35 @@ use gomoku_brain::resolve_spec;
 use gomoku_core::settings::{Settings, find_config_file_with};
 use toml::Value;
 
-/// The brain settings tuned for the Rust engine (#69): alias, key, Python's
-/// value (`None` where its file leaves the default) and ours. Every other
-/// value must equal Python's.
-const TUNED: [(&str, &str, Option<i64>, i64); 2] = [
-    ("threat", "pns_nodes", Some(120_000), 480_000),
-    ("threat", "probe_threads", None, 4),
+/// The brain settings tuned for the Rust engine (#69, #82): alias, key,
+/// Python's value (`None` where its file leaves the default) and ours. Every
+/// other value must equal Python's.
+const TUNED: [(&str, &str, Option<Value>, Value); 5] = [
+    (
+        "alphabeta",
+        "depth",
+        Some(Value::Integer(4)),
+        Value::Integer(6),
+    ),
+    (
+        "alphabeta",
+        "qs_vcf_depth",
+        Some(Value::Integer(12)),
+        Value::Integer(6),
+    ),
+    (
+        "alphabeta",
+        "time_limit_s",
+        Some(Value::Float(120.0)),
+        Value::Float(10.0),
+    ),
+    (
+        "threat",
+        "pns_nodes",
+        Some(Value::Integer(120_000)),
+        Value::Integer(480_000),
+    ),
+    ("threat", "probe_threads", None, Value::Integer(4)),
 ];
 
 /// The repository root (two levels above this crate).
@@ -54,8 +77,8 @@ fn equals_python_config_apart_from_left_out_and_tuned_aliases() {
     );
     for (alias, key, theirs, ours) in TUNED {
         let table = python.brains[alias].as_table_mut().expect("a table");
-        let old = table.insert(key.to_owned(), Value::Integer(ours));
-        assert_eq!(old, theirs.map(Value::Integer), "Python's {alias}.{key}");
+        let old = table.insert(key.to_owned(), ours);
+        assert_eq!(old, theirs, "Python's {alias}.{key}");
     }
     assert_eq!(repository_config(), python);
 }
