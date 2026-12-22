@@ -18,8 +18,9 @@ COPY . .
 RUN rm rust-toolchain.toml
 # The cache of target/ is shared by all checkouts, and cargo goes by the times
 # of files: without `touch` it takes files older than the last build for built.
+# `locked`: a build at the same time must not come between touch and cp.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target \
+    --mount=type=cache,target=/src/target,sharing=locked \
     --mount=type=secret,id=extra_ca,required=false \
     if [ -f /run/secrets/extra_ca ]; then export CARGO_HTTP_CAINFO=/run/secrets/extra_ca; fi; \
     find crates Cargo.toml Cargo.lock -type f -exec touch {} + \
