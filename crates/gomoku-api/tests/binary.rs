@@ -1,0 +1,139 @@
+//! The binary `gomoku-api`: a real port, `gomoku.toml`, stop signals.
+#![cfg(unix)]
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const SEARCH_TIME: Duration = Duration::from_secs(2);
+
+/// A running server, killed when dropped.
+struct Server {
+    child: Child,
+    address: String,
+    config: PathBuf,
+}
+
+impl Server {
+    /// Starts the server on a free port; its searches take `limit`.
+    fn start(name: &str, limit: Duration) -> Self {
+        let file = format!("gomoku-api-{}-{name}.toml", std::process::id());
+        let config = std::env::temp_dir().join(file);
+        let toml = format!(
+            "[api]\nmax_time_limit_s = {}\n[brains.slow]\ntype = \"alphabeta\"\ndepth = 10\n",
+            limit.as_secs_f64()
+        );
+        std::fs::write(&config, toml).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gomoku-api"))
+            .args(["--port", "0"])
+            .env("GOMOKU_CONFIG", &config)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        stdout.read_line(&mut line).unwrap();
+        let address = line
+            .trim()
+            .strip_prefix("Listening on http://")
+            .unwrap_or_else(|| panic!("unexpected output {line:?}"))
+            .to_owned();
+        Self {
+            child,
+            address,
+            config,
+        }
+    }
+
+    /// Sends a move request for the slow brain, without reading the reply.
+    fn request_slow_move(&self) -> TcpStream {
+        let body = r#"{"board":{"size":9,"grid":[]},"side_to_move":1,"brain":"slow"}"#;
+        // Two stones, so that no opening rule answers at once.
+        let mut rows = vec![vec![0; 9]; 9];
+        rows[4][4] = 1;
+        rows[4][5] = 2;
+        let body = body.replace("[]", &format!("{rows:?}").replace(' ', ""));
+        let mut stream = TcpStream::connect(&self.address).unwrap();
+        write!(
+            stream,
+            "POST /v1/move HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        stream
+    }
+
+    fn signal(&self, name: &str) {
+        let status = Command::new("kill")
+            .args([format!("-{name}"), self.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // Both fail only when there is nothing left to clean up.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_file(&self.config);
+    }
+}
+
+#[test]
+fn a_stop_signal_lets_a_running_search_finish() {
+    for signal in ["TERM", "INT"] {
+        let mut server = Server::start(signal, SEARCH_TIME);
+        let mut stream = server.request_slow_move();
+        thread::sleep(SEARCH_TIME / 4);
+        server.signal(signal);
+        thread::sleep(SEARCH_TIME / 4);
+        assert!(
+            TcpStream::connect(&server.address).is_err(),
+            "SIG{signal}: new connections are refused"
+        );
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"), "{reply}");
+        assert!(reply.contains(r#""brain":"alphabeta""#), "{reply}");
+        let status = server.child.wait().unwrap();
+        assert!(status.success(), "SIG{signal}: {status}");
+    }
+}
+
+#[test]
+fn a_second_signal_stops_at_once() {
+    let mut server = Server::start("twice", Duration::from_secs(60));
+    let _stream = server.request_slow_move();
+    thread::sleep(Duration::from_millis(500));
+    let start = Instant::now();
+    server.signal("TERM");
+    thread::sleep(Duration::from_millis(500));
+    assert!(
+        server.child.try_wait().unwrap().is_none(),
+        "still searching"
+    );
+    server.signal("TERM");
+    assert!(server.child.wait().unwrap().success());
+    assert!(start.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+fn an_invalid_config_is_an_error() {
+    let config = std::env::temp_dir().join(format!("gomoku-api-{}-bad.toml", std::process::id()));
+    std::fs::write(&config, "[api]\nmax_time_limit_s = 601\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gomoku-api"))
+        .args(["--port", "0"])
+        .env("GOMOKU_CONFIG", &config)
+        .output()
+        .unwrap();
+    std::fs::remove_file(&config).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("api.max_time_limit_s"), "{stderr}");
+}

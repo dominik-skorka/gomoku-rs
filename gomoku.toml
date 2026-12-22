@@ -1,8 +1,9 @@
 # =============================================================================
 # Gomoku configuration (gomoku-rs)
 # =============================================================================
-# The `gomoku` CLI finds this file, in order:
-#   1. --config PATH (play) or config=PATH in a match/review engine
+# The `gomoku` CLI and the `gomoku-api` server find this file, in order:
+#   1. --config PATH (gomoku play) or config=PATH in a match/review engine;
+#      gomoku-api has no such option
 #   2. the file named by GOMOKU_CONFIG
 #   3. gomoku.toml in the current directory or a parent; the walk-up stops at
 #      a directory that has .git or pyproject.toml but no gomoku.toml
@@ -429,3 +430,13 @@ directory = "recordings"
 # AlphaBeta recording limit after ranking. Search width is controlled separately by max_candidates.
 # Default: 10 | Valid range: 1–50
 top_candidates = 10
+
+# =============================================================================
+# REST API Settings (gomoku-api)
+# =============================================================================
+[api]
+# Upper limit of one move's search time in seconds.  A brain or a request
+# that asks for more time, or for no limit, gets this limit.  Applies to
+# alphabeta and threat; minimax and negamax have no time limit.
+# Default: 10 | Valid range: 0–600 | 0 = no upper limit
+max_time_limit_s = 10
