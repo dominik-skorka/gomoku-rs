@@ -265,6 +265,7 @@ At each gate or handoff, report briefly in Polish: issue and PR links, state, ta
 | `crates/gomoku-api/` | Binary `gomoku-api`: REST API | `packages/gomoku-fastapi/` |
 | `tests/fixtures/parity/` | Golden parity fixtures exported from the Python implementation (created in #3) | none |
 | `tools/parity/` | Fixture generator run against the Python repository (procedure in `docs/PARITY.md`) | none |
+| `tools/e2e/` | Browser check of the web frontend against `gomoku-api`, run by hand (#79) | none |
 | `gomoku.toml` | Repository configuration with the Python brain aliases (#59) | `gomoku.toml` |
 | `docs/` | Architecture, parity verification, ADRs (`docs/adr/`) | `docs/` |
 
@@ -279,7 +280,7 @@ Before changes, read `README.md`, `docs/ARCHITECTURE.md` (created in #5; until t
 | `alphabeta` port | Deterministic core, time limit (#14) | Done |
 | `threat` | Threat detection, VCF/VCT, PNS, probe and defence, `threat` brain, `alphabeta` root VCF/PNS (#27) | Done except the file opening book (#34, deferred) |
 | `match` / `review` | Engine worker, `rev=` cache, `match`, decision paths, `review`, CI workflows (#43) | Done |
-| REST API | The endpoints the existing web frontend uses, compatible with Python's API (#75) | In progress |
+| REST API | The endpoints the existing web frontend uses, compatible with Python's API (#75) | Done |
 | Later | `mcts`, file opening book (#34), quality tooling (bench/perf CI, proptest, coverage, mutants, deny) | Not started |
 
 Do not implement scope outside the accepted issue's phase or parent issue.

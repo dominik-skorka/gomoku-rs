@@ -16,8 +16,8 @@ Two goals:
 The port proceeds in phases. Phase 1 (MVP, issue
 [#1](https://github.com/dominik-skorka/gomoku-rs/issues/1)) covers the core
 rules, the simple brains (`random`, `minimax`, `negamax`), a CLI,
-documentation and CI. The brains `alphabeta` and `threat` followed; a REST
-API compatible with the existing web frontend is in progress (issue
+documentation and CI. The brains `alphabeta` and `threat` followed, then a
+REST API for the existing web frontend (issue
 [#75](https://github.com/dominik-skorka/gomoku-rs/issues/75)); `mcts` comes
 later.
 
@@ -277,6 +277,37 @@ runs on the same machine as the server and sends `X-Forwarded-For`. Web pages
 of other origins cannot call the API until `cors_origins` lists them. The
 server has no authentication: keep it on the local machine. The differences
 from Python's API are listed in [docs/PARITY.md](docs/PARITY.md).
+
+### Play in the browser
+
+The web frontend of the Python repository works with `gomoku-api` unchanged.
+It needs [Node.js](https://nodejs.org/) 22.12 or later and
+[pnpm](https://pnpm.io/installation).
+
+```bash
+# Terminal 1: the server, from this repository
+cargo run --release -p gomoku-api
+
+# Terminal 2: the frontend, from the directory next to this repository
+git clone https://github.com/dominik-skorka/gomoku
+cd gomoku/web
+pnpm install
+pnpm dev
+```
+
+Then open <http://localhost:5173>. The page sends its requests to port 8000;
+for another address start it with `API_TARGET=http://HOST:PORT pnpm dev`. The
+levels are set in the page (the button "Difficulty levels").
+
+`tools/e2e/play_web.mjs` checks the two together. It plays a game on each
+level, changes level settings and runs into the rate limit, in about a
+minute, and saves screenshots in `target/e2e`. It is run by hand, not in CI:
+run it after a change to the API.
+
+```bash
+(cd ../gomoku/web && pnpm install && pnpm exec playwright install chromium)
+node tools/e2e/play_web.mjs ../gomoku/web
+```
 
 ## Build and test
 
