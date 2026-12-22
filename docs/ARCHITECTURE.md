@@ -158,9 +158,10 @@ changed suffix. A `PatternMap` (`pattern_map.rs`, #67) follows the same
 path and holds, for every cell, side and line, the number of its pattern
 (one of 3^8 for the eight neighbours); a move changes at most 32 cells,
 and an expansion reads fives, fours and threes from a table instead of
-scanning the board ([ADR 0007](adr/0007-incremental-threats.md)). It runs on `SearchBudget::child(max_time_s)` of the
-caller's budget and returns `PnsStatus` (`Proved(move)`, `Disproved`,
-`Unknown`). `probe.rs` (#31) runs the defence loop both brains end with:
+scanning the board ([ADR 0007](adr/0007-incremental-threats.md)). It
+runs on `SearchBudget::child(max_time_s)` of the caller's budget and
+returns `PnsStatus` (`Proved(move)`, `Disproved`, `Unknown`). `probe.rs`
+(#31) runs the defence loop both brains end with:
 candidates played in order and handed to a probe closure until one
 leaves the opponent no win in scope. `defence.rs` (#31) chooses among
 the breakers of the opponent's VCF by the `DefencePolicy`, probing them
