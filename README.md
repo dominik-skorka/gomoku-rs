@@ -273,10 +273,43 @@ One client address may send 120 requests per minute to each endpoint
 (`[api] rate_limit_default`) and ask for 30 moves per minute
 (`rate_limit_compute`); beyond that the reply is 429 with the limit and
 `Retry-After`. Clients behind a proxy share one address, unless the proxy
-runs on the same machine as the server and sends `X-Forwarded-For`. Web pages
-of other origins cannot call the API until `cors_origins` lists them. The
+sends `X-Forwarded-For` and runs on the same machine as the server or is
+listed in `trusted_proxies`, e.g. `["172.16.0.0/12"]`. A client in a listed
+network can choose its address and so avoid the limits, if it connects
+directly or if the proxy adds to the client's `X-Forwarded-For` instead of
+replacing it. Web pages of other origins cannot call the API until `cors_origins` lists them. The
 server has no authentication: keep it on the local machine. The differences
 from Python's API are listed in [docs/PARITY.md](docs/PARITY.md).
+
+Environment variables override the settings of `[api]`, with the names of
+Python's server:
+
+| Variable | Example |
+|---|---|
+| `GOMOKU_API__MAX_TIME_LIMIT_S` | `5` |
+| `GOMOKU_API__RATE_LIMIT_DEFAULT` | `240/minute`; empty for no limit |
+| `GOMOKU_API__RATE_LIMIT_COMPUTE` | `60/minute`; empty for no limit |
+| `GOMOKU_API__CORS_ORIGINS` | `["http://localhost:5173"]` (JSON) |
+| `GOMOKU_API__TRUSTED_PROXIES` | `["172.16.0.0/12"]` (JSON) |
+
+The server does not start with an invalid setting and names it, or its
+variable.
+
+### Docker
+
+The image contains `gomoku-api` and the repository's `gomoku.toml`, and
+serves on port 8000 as a user without rights:
+
+```bash
+docker build -t gomoku-api-rust .
+docker run --rm -p 127.0.0.1:8000:8000 -e GOMOKU_API__RATE_LIMIT_COMPUTE=60/minute gomoku-api-rust
+```
+
+For other brain settings mount a file of your own:
+`-v "$PWD/my.toml:/etc/gomoku/gomoku.toml:ro"`. Behind a proxy that
+intercepts TLS, add its CA certificate to the build:
+`--secret id=extra_ca,src=/path/to/ca.pem`. `tools/image/check.sh
+gomoku-api-rust` checks a built image, as CI does.
 
 ### Play in the browser
 
@@ -325,7 +358,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` (CI) | Every pull request and every push to `main` | The four checks above; required by the `main` ruleset |
+| `ci.yml` (CI) | Every pull request and every push to `main` | The four checks above, required by the `main` ruleset, and `image`, which builds and checks the Docker image (not required) |
 | `review.yml` (Blunder review) | Pull requests that change `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, the workflow or `.github/gomoku-ci.toml`; by hand | `gomoku review` of the PR's `threat` against the PR's base (`rev=`), 20 games. FAIL fails the job. The report is in the run's summary, `review.json` in the `review` artifact |
 | `match.yml` (Strength match) | Adding the `match` label to a pull request (remove and re-add it to run again); by hand | The same review as a gate, then `gomoku match --fail-if-weaker` of the PR's `threat` against its base, 1000 games (about 15 min). Fails only when the PR is significantly weaker. Reports in the run's summary, JSON files in the `match` artifact |
 

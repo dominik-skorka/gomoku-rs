@@ -16,6 +16,7 @@
 | `tests/fixtures/parity/` | Golden parity fixtures exported from the Python implementation (created in #3) | none |
 | `tools/parity/` | Fixture generator run against the Python repository (procedure in `docs/PARITY.md`) | none |
 | `tools/e2e/` | Browser check of the web frontend against `gomoku-api`, run by hand (#79) | none |
+| `Dockerfile`, `tools/image/` | Container image of `gomoku-api` and the check that CI runs on it (#94) | `packages/gomoku-fastapi/Dockerfile` |
 | `gomoku.toml` | Repository configuration with the Python brain aliases (#59) | `gomoku.toml` |
 | `docs/` | Architecture, parity verification, ADRs (`docs/adr/`) | `docs/` |
 
@@ -77,7 +78,7 @@ If CI commands change, follow CI. If the pinned toolchain cannot be installed, r
 
 | Workflow | Trigger | Runs |
 |---|---|---|
-| `ci.yml` | PR, push to `main`, manual | `fmt`, `clippy`, `test`, `doc` on Linux |
+| `ci.yml` | PR, push to `main`, manual | `fmt`, `clippy`, `test`, `doc` on Linux; `image` (Docker image, not a required check) |
 | `review.yml` | PR changing `crates/`, `Cargo.*` or the toolchain; manual | `gomoku review`: 20 games, `threat` at the PR base (`rev=`) versus the PR head |
 | `match.yml` | PR label `match`; manual | 20-game review gate, then `gomoku match`: 1000 games with `--fail-if-weaker` |
 

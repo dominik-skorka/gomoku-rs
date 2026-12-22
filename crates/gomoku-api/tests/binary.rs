@@ -160,6 +160,42 @@ fn an_invalid_config_is_an_error() {
     }
 }
 
+/// What the server says when it does not start with this environment.
+fn refusal(variables: &[(&str, &str)]) -> String {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gomoku-api"))
+        .args(["--port", "0"])
+        .env("GOMOKU_CONFIG", "/no/such/file")
+        .envs(variables.iter().copied())
+        .current_dir(std::env::temp_dir())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(20) {
+        thread::sleep(Duration::from_millis(20));
+    }
+    // Fails only when it has ended.
+    let _ = child.kill();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{variables:?}");
+    String::from_utf8(output.stderr).unwrap()
+}
+
+#[test]
+fn an_invalid_variable_is_an_error_that_names_it() {
+    for variable in [
+        ("GOMOKU_API__MAX_TIME_LIMIT_S", "601"),
+        ("GOMOKU_API__RATE_LIMIT_COMPUTE", "often"),
+        ("GOMOKU_API__TRUSTED_PROXIES", "[\"edge\"]"),
+    ] {
+        // A valid one beside it is not blamed.
+        let stderr = refusal(&[("GOMOKU_API__RATE_LIMIT_DEFAULT", "9/minute"), variable]);
+        assert!(stderr.contains(variable.0), "{stderr}");
+        assert!(!stderr.contains("RATE_LIMIT_DEFAULT"), "{stderr}");
+    }
+}
+
 /// The server knows the peer's address, or every client would share a limit.
 #[test]
 fn a_proxy_on_this_machine_names_its_clients() {

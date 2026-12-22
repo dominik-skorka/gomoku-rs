@@ -8,7 +8,8 @@
 #   3. gomoku.toml in the current directory or a parent; the walk-up stops at
 #      a directory that has .git or pyproject.toml but no gomoku.toml
 # Without a file the built-in defaults apply. Command-line values (e.g.
-# --board-size, `--black threat,depth=6`) override this file.
+# --board-size, `--black threat,depth=6`) override this file; so do, for
+# gomoku-api only, the environment variables named in [api].
 #
 # Brain aliases are defined under [brains.<name>]. Each alias names a "type"
 # (brain engine) and optional setting overrides; an alias shadows the brain
@@ -373,6 +374,9 @@ top_candidates = 10
 # =============================================================================
 # REST API Settings (gomoku-api)
 # =============================================================================
+# An environment variable GOMOKU_API__<NAME IN CAPITALS> overrides a setting
+# here, e.g. GOMOKU_API__RATE_LIMIT_DEFAULT=240/minute; a list is JSON, e.g.
+# GOMOKU_API__CORS_ORIGINS='["http://localhost:5173"]'.
 [api]
 # Upper limit of one move's search time in seconds.  A brain or a request
 # that asks for more time, or for no limit, gets this limit.  Applies to
@@ -395,3 +399,13 @@ rate_limit_compute = "30/minute"
 # e.g. ["http://localhost:5173"].  ["*"] allows every page.
 # Default: [] = none
 cors_origins = []
+
+# Proxies in front of the server, as addresses and networks, e.g.
+# ["172.16.0.0/12"].  A listed proxy names the client in X-Forwarded-For, so
+# that each player behind it has limits of their own; from anyone else the
+# header is ignored.  A client in a listed network can choose its address and
+# so avoid the limits, if it connects directly or if the proxy adds to the
+# client's X-Forwarded-For instead of replacing it.
+# A proxy on this machine is always trusted.
+# Default: [] = no others
+trusted_proxies = []

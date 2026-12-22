@@ -1,5 +1,6 @@
 //! Binary `gomoku-api`: serves the REST API until Ctrl-C or SIGTERM.
 
+use std::env;
 use std::error::Error;
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroUsize;
@@ -7,7 +8,7 @@ use std::thread;
 
 use axum::Router;
 use clap::Parser;
-use gomoku_core::settings::Settings;
+use gomoku_core::settings::{Settings, SettingsError, env_name};
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
@@ -16,7 +17,8 @@ use tokio::sync::watch;
 ///
 /// Settings come from gomoku.toml, found like the gomoku command finds it:
 /// the file named by `GOMOKU_CONFIG`, or the first one in the current
-/// directory or a parent.
+/// directory or a parent. Environment variables such as
+/// `GOMOKU_API__RATE_LIMIT_COMPUTE` override its [api] section.
 #[derive(Debug, Parser)]
 #[command(name = "gomoku-api", version)]
 struct Args {
@@ -30,14 +32,38 @@ struct Args {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
-    let settings = Settings::load()?;
+    let mut settings = Settings::load()?;
+    settings.api = settings.api.with_env(variable)?;
     let cores = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
-    let app = gomoku_api::router(settings, cores)?;
+    let app = gomoku_api::router(settings, cores).map_err(name_variable)?;
     let runtime = Runtime::new()?;
     let served = runtime.block_on(serve(&args, app));
     // Searches whose client went away are not worth waiting for.
     runtime.shutdown_background();
     Ok(served?)
+}
+
+/// The value of an environment variable. One that is not Unicode is no valid
+/// setting; replacement characters keep it so.
+fn variable(name: &str) -> Option<String> {
+    env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+}
+
+/// Names the environment variable in an error in a setting that comes from
+/// one.
+fn name_variable(error: SettingsError) -> SettingsError {
+    match error {
+        SettingsError::Invalid { field, reason } => {
+            let name = env_name(&field);
+            let field = if variable(&name).is_some() {
+                name
+            } else {
+                field
+            };
+            SettingsError::Invalid { field, reason }
+        }
+        other => other,
+    }
 }
 
 async fn serve(args: &Args, app: Router) -> std::io::Result<()> {

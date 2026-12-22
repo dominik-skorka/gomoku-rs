@@ -204,6 +204,28 @@ async fn clients_are_limited_by_their_address() {
     assert_eq!(status("127.0.0.1:1003", "192.0.2.4").await, 200);
 }
 
+#[tokio::test]
+async fn clients_behind_a_listed_proxy_are_limited_apart() {
+    let toml = "[api]\nrate_limit_compute = \"1/hour\"\ntrusted_proxies = [\"172.16.0.0/12\"]\n";
+    let app = app_with(toml, 1);
+    let status = async |peer: &str, forwarded: &str| {
+        // An unknown brain: the move limit counts the request, without a search.
+        let mut request =
+            post_move(json!({"board": {}, "side_to_move": 1, "brain": "none"}).to_string());
+        let peer: SocketAddr = peer.parse().unwrap();
+        request.extensions_mut().insert(ConnectInfo(peer));
+        let forwarded = forwarded.parse().unwrap();
+        request.headers_mut().insert("x-forwarded-for", forwarded);
+        send(&app, request).await.status().as_u16()
+    };
+    assert_eq!(status("172.18.0.3:1000", "192.0.2.1").await, 404);
+    assert_eq!(status("172.18.0.3:1001", "192.0.2.1").await, 429);
+    assert_eq!(status("172.18.0.3:1002", "192.0.2.2").await, 404);
+    // Not listed: whatever it says, it is one client.
+    assert_eq!(status("198.51.100.1:1000", "192.0.2.3").await, 404);
+    assert_eq!(status("198.51.100.1:1001", "192.0.2.4").await, 429);
+}
+
 #[test]
 fn invalid_limits_and_origins_are_errors() {
     for (field, value) in [
@@ -213,6 +235,7 @@ fn invalid_limits_and_origins_are_errors() {
         ("cors_origins", "[\"*\", \"localhost\"]"),
         ("cors_origins", "[\"http://a\\nb\"]"),
         ("cors_origins", "[\"\"]"),
+        ("trusted_proxies", "[\"172.16.0.0/12\", \"edge\"]"),
     ] {
         let settings = Settings::from_toml_str(&format!("[api]\n{field} = {value}\n")).unwrap();
         let error = gomoku_api::router(settings, NonZeroUsize::MIN).unwrap_err();
