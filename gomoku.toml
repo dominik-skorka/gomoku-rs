@@ -17,13 +17,14 @@
 # alphabeta_basic (Rust only), alphabeta, threat.
 #
 # The aliases and their values are copied from the Python reference
-# implementation's gomoku.toml (dominik-skorka/gomoku at 9581dce), except
+# implementation's gomoku.toml (dominik-skorka/gomoku at 22e8a0f), except
 # pns_nodes and probe_threads of [brains.threat], tuned in Rust (#69).  The
 # Elo measurements in the comments were made in Python unless they say Rust.
 # Differences from Python's file: no [brains.mcts] (mcts is not ported), no
-# [evaluation] and [bitboard] (Python-only switches; accepted and ignored
-# here). A test (crates/gomoku-brain/tests/repository_config.rs) keeps the
-# rest of the alias tables equal to Python's.
+# [brains.alphabeta_depth_6] (removed in #81; `alphabeta,depth=6` searches
+# as deep), no [evaluation] and [bitboard] (Python-only switches; accepted
+# and ignored here). A test (crates/gomoku-brain/tests/repository_config.rs)
+# keeps the rest of the alias tables equal to Python's.
 # =============================================================================
 
 [game]
@@ -118,7 +119,8 @@ qs_vcf_depth = 12
 # Default: true | Valid values: true, false
 threat_ordering = true
 
-# Max extra plies to search on forcing (threat) moves.
+# Max extra plies to search on forcing moves: the mover's fours, split
+# fours included, and blocks of an unbroken four.
 # Default: 0 (disabled) | Valid range: 0–8 | Typical: 2
 threat_extensions = 2
 
@@ -184,79 +186,6 @@ time_limit_s = 120.0
 # openings), #105.
 # Default: "pattern"
 evaluator = "pattern_open3"
-
-# -----------------------------------------------------------------------------
-# Brain: alphabeta_depth_6 — Deeper alpha-beta variant with more aggressive reductions
-# -----------------------------------------------------------------------------
-[brains.alphabeta_depth_6]
-type = "alphabeta"
-
-# Default: 4 | Overridden here to 6 for deeper search
-depth = 6
-
-# Root-level VCF depth. Default: 0 | Typical: 20
-vcf_depth = 20
-
-# Root VCF can select a defence before the depth-6 search starts.
-# As in [brains.alphabeta], probe multiple breakers for follow-up threats.
-# The node budget applies per breaker and the time budget spans the probes.
-vcf_breaker_pns_nodes = 10_000
-vcf_breaker_time_s = 2.0
-probe_threads = 1
-
-# Use the same open-three bonus as [brains.alphabeta] in the main search.
-evaluator = "pattern_open3"
-
-# Quiescence VCF depth. Default: 0
-# Compromise: 6 gives meaningful tactical vision without blowing the time budget.
-qs_vcf_depth = 6
-
-# Promote threat moves in move ordering. Default: true
-threat_ordering = true
-
-# Extra plies on forcing moves. Default: 0
-# Raised from 1 → 2: effective depth 8 on forcing lines; bounded cost.
-threat_extensions = 2
-
-# Null-move pruning. Default: false
-null_move_pruning = true
-
-# Null-move depth reduction R. Default: 2
-# R=2 is stable; R=3 caused eval instability via too-shallow null probes.
-null_move_reduction = 2
-
-# Late Move Reduction. Default: false
-lmr = true
-
-# LMR move index threshold. Default: 3
-# Lowered from 3 → 2: start reducing earlier to save time budget.
-lmr_threshold = 2
-
-# LMR minimum depth. Default: 3
-# Lowered from 3 → 2: apply LMR at shallower nodes too.
-lmr_min_depth = 2
-
-# Early-game candidate radius. Default: 1
-early_game_radius = 1
-
-# Max occupied cells for reduced radius. Default: 6
-early_game_threshold = 6
-
-# Early-game max candidates per node. Default: 10
-# Lowered from 10 → 8: tighter cap saves time in sparse positions.
-early_game_max_candidates = 8
-
-# Early-game LMR threshold. Default: 2
-early_game_lmr_threshold = 2
-
-# Early-game futility margin. Default: 800
-# Lowered from 800 → 600: narrower window prunes more in opening.
-early_game_futility_margin = 600
-
-# Cooperative decision budget including root VCF and its breaker probes.
-# CLI: 120 s here (0 disables this deadline).
-# Checks are periodic, so the entire move can take longer.
-time_limit_s = 120.0
 
 # -----------------------------------------------------------------------------
 # Brain: threat — VCF/VCT search with PNS or depth-limited VCT fallback,

@@ -73,8 +73,8 @@ Without a file the built-in defaults apply.
 
 The repository's [`gomoku.toml`](gomoku.toml) holds the game defaults and
 the brain aliases of the Python reference implementation (`minimax`,
-`negamax`, `alphabeta`, `alphabeta_depth_6`, `threat`; `mcts` is not
-ported). An alias shadows the brain type of the same name, so inside the
+`negamax`, `alphabeta`, `threat`; without `alphabeta_depth_6`, and `mcts` is
+not ported). An alias shadows the brain type of the same name, so inside the
 repository `--black threat` plays Python's tuned `[brains.threat]` (about
 10 times slower per move than the type's defaults). Elsewhere, or with
 another `--config`, `threat` is the brain type with its defaults:
@@ -103,10 +103,10 @@ gomoku play --black alphabeta,depth=4,lmr=true --white negamax,depth=2
 # A time limit per move: the deepest completed iteration within 0.5 s.
 gomoku play --black alphabeta,depth=10,time_limit_s=0.5 --white negamax,depth=2
 
-# Python's shipped [brains.alphabeta] and [brains.alphabeta_depth_6] aliases
-# (VCF, selective PNS, breaker probes) play as they are; [brains.alphabeta]
-# allows up to 120 s per move.
+# Python's shipped [brains.alphabeta] alias (VCF, selective PNS, breaker
+# probes) plays as it is and allows up to 120 s per move.
 gomoku play --black alphabeta --white threat --board-size 15
+gomoku play --black alphabeta,depth=6 --white threat --board-size 15
 gomoku play --black alphabeta,vcf_depth=20,qs_vcf_depth=6,defence_policy=constrained
 
 # The threat brain with the [brains.threat] alias of gomoku.toml (tuned in

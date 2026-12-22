@@ -32,7 +32,8 @@ writes JSON to `tests/fixtures/parity/`:
 - `manifest.json` pins the reference commit and records the playout seeds;
   the generator refuses another commit, or a Python checkout with
   uncommitted changes, unless `--update-reference` is given in a
-  regeneration issue.
+  regeneration issue. Since #81 `review.json` has a pin of its own
+  (`review_reference_commit`), used with `--only-review`.
 
 ## Consequences
 

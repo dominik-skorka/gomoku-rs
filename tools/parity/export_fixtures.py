@@ -8,7 +8,8 @@ The script imports the Python ``gomoku`` package and writes JSON fixtures to
 ``tests/fixtures/parity/``.  Expected values always come from the Python
 implementation; ``random.Random(seed)`` only chooses the moves of playouts.
 Output is deterministic: rerunning at the reference commit reproduces the
-committed files byte for byte.  See docs/PARITY.md.
+committed files byte for byte.  ``review.json`` comes from an earlier commit
+and is written only with ``--only-review``.  See docs/PARITY.md.
 """
 
 import argparse
@@ -32,7 +33,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 19
+GENERATOR_VERSION = 20
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -2513,7 +2514,7 @@ def alphabeta_vcf_games_fixture() -> list[dict[str, Any]]:
 DIAGNOSTICS_READS = {
     ("alphabeta.py", 358): "if budget.expired():",
     ("alphabeta.py", 364): "if budget.expired():",
-    ("threat.py", 147): "if diag is not None and tactics.expired():",
+    ("threat.py", 152): "if diag is not None and tactics.expired():",
 }
 """Clock reads that Python makes only for its diagnostics (candidate ranking, a note): (file, line) -> source."""
 
@@ -3776,7 +3777,7 @@ def api_brains_fixture() -> list[dict[str, Any]]:
 
 
 def export_engine_fixtures(out: Path) -> None:
-    """Write every fixture except the REST API's."""
+    """Write every fixture except the REST API's and ``review.json``."""
     write_json_rows(out / "rules.json", "cases", rules_fixture()["cases"])
     write_json_rows(out / "notation.json", "cells", notation_fixture()["cells"])
     write_json_rows(out / "config.json", "cases", config_fixture()["cases"])
@@ -3839,8 +3840,26 @@ def export_engine_fixtures(out: Path) -> None:
         decision_paths_fixture(positions, threat_rows, threat_timeout_rows, vcf_rows, vcf_timeout_rows),
         {"plans": decision_path_plans()},
     )
+
+
+def write_review(out: Path) -> None:
+    """Write ``review.json``, the one file with a reference commit of its own."""
     with built_in_settings():
         write_json_rows(out / "review.json", "cases", review_fixture(), {"escalations": review_escalations()})
+
+
+def write_manifest(path: Path, pins: dict[str, str]) -> None:
+    write_json(
+        path,
+        {
+            "generator_version": GENERATOR_VERSION,
+            "playouts": [
+                {"seed": seed, "board_size": size, "win_length": w, "games": 20} for seed, size, w in PLAYOUTS
+            ],
+            **pins,
+            "reference_repository": "https://github.com/dominik-skorka/gomoku",
+        },
+    )
 
 
 def main() -> int:
@@ -3851,10 +3870,16 @@ def main() -> int:
         action="store_true",
         help="accept a Python checkout at a different commit than manifest.json (regeneration issues only)",
     )
-    parser.add_argument(
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument(
         "--only-api",
         action="store_true",
         help="write only the REST API's fixtures and the manifest (seconds instead of most of an hour)",
+    )
+    only.add_argument(
+        "--only-review",
+        action="store_true",
+        help="write only review.json and the manifest, from a checkout at the manifest's review_reference_commit",
     )
     args = parser.parse_args()
     out: Path = args.out
@@ -3862,10 +3887,15 @@ def main() -> int:
     checkout = python_checkout()
     commit = head_commit(checkout)
     manifest_path = out / "manifest.json"
+    # The pins come from the target directory, else from the committed fixtures.
+    pin_source = manifest_path if manifest_path.exists() else DEFAULT_OUT / "manifest.json"
+    # A manifest from before #81 has no pin for review.json; the committed one has.
+    committed = json.loads((DEFAULT_OUT / "manifest.json").read_text(encoding="utf-8"))
+    manifest = committed | json.loads(pin_source.read_text(encoding="utf-8"))
+    pins = {key: manifest[key] for key in ("reference_commit", "review_reference_commit")}
+    pin = "review_reference_commit" if args.only_review else "reference_commit"
     if not args.update_reference:
-        # The pin comes from the target directory, else from the committed fixtures.
-        pin_source = manifest_path if manifest_path.exists() else DEFAULT_OUT / "manifest.json"
-        pinned = json.loads(pin_source.read_text(encoding="utf-8"))["reference_commit"]
+        pinned = pins[pin]
         if pinned != commit:
             print(f"Python checkout is at {commit}, fixtures are pinned to {pinned}.", file=sys.stderr)
             print("Check out the pinned commit, or pass --update-reference in a regeneration issue.", file=sys.stderr)
@@ -3877,22 +3907,20 @@ def main() -> int:
             print(f"Python checkout {checkout} has uncommitted changes:\n{dirty}", file=sys.stderr)
             return 1
 
+    pins[pin] = commit
+
+    if args.only_review:
+        write_review(out)
+        write_manifest(manifest_path, pins)
+        print(f"review.json written to {out} from {commit}")
+        return 0
+
     if not args.only_api:
         export_engine_fixtures(out)
     api_rows = api_move_fixture(brain_positions())
     write_json_rows(out / "api_move.json", "cases", api_rows, {"config": API_CONFIG})
     write_json_rows(out / "api_brains.json", "cases", api_brains_fixture(), {"config": API_BRAINS_CONFIG})
-    write_json(
-        manifest_path,
-        {
-            "generator_version": GENERATOR_VERSION,
-            "playouts": [
-                {"seed": seed, "board_size": size, "win_length": w, "games": 20} for seed, size, w in PLAYOUTS
-            ],
-            "reference_commit": commit,
-            "reference_repository": "https://github.com/dominik-skorka/gomoku",
-        },
-    )
+    write_manifest(manifest_path, pins)
     print(f"Fixtures written to {out} from {commit}")
     return 0
 
