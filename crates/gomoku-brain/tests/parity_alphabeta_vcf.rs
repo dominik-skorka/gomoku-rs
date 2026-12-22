@@ -4,8 +4,8 @@
 //! stages read it also without a time limit).
 //!
 //! The `threats.json` positions with the root VCF pre-check (with and
-//! without breaker probes), the selective PNS, the quiescence VCF and the
-//! shipped `[brains.alphabeta]` and `[brains.alphabeta_depth_6]` aliases;
+//! without breaker probes), the selective PNS, the quiescence VCF and
+//! Python's shipped `[brains.alphabeta]` and `[brains.alphabeta_depth_6]` aliases;
 //! the `defence.json` positions (the opponent has a VCF) with every
 //! defence policy; and every position again with the selective PNS for the
 //! side that is not to move, where it proves attacks.

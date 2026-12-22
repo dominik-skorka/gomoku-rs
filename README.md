@@ -108,7 +108,7 @@ gomoku play --black alphabeta,depth=10,time_limit_s=0.5 --white negamax,depth=2
 # second line plays with Python's values.
 gomoku play --black alphabeta --white threat --board-size 15
 gomoku play --black alphabeta,depth=4,qs_vcf_depth=12,time_limit_s=120 --white threat
-gomoku play --black alphabeta,vcf_depth=20,qs_vcf_depth=6,defence_policy=constrained
+gomoku play --black alphabeta,vcf_depth=12,qs_vcf_depth=4,defence_policy=constrained
 
 # The threat brain with the [brains.threat] alias of gomoku.toml (tuned in
 # Rust); Python's shipped alias plays as it is too. Dotted keys reach nested tables.
