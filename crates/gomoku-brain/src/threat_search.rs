@@ -9,8 +9,9 @@
 //! A [`ThreatSearch`] holds what one decision shares across its searches:
 //! the VCF and VCT caches and the time budget (decision 2026-12-17, #29,
 //! option B). Python passes a scan context with candidates memoised per
-//! ply into the scans; here every scan reads the position afresh, which
-//! gives the same results (see `docs/PARITY.md`).
+//! ply into the scans; here the state answers for the threats, from the
+//! board or from a map it keeps (ADR 0007, #73), with the same results (see
+//! `docs/PARITY.md`).
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -20,9 +21,7 @@ use gomoku_core::{BoardView, Move, SearchBoard, Stone};
 use crate::alphabeta_ordering::check_win;
 use crate::search_budget::{SearchBudget, SearchTimeout};
 use crate::search_state::SearchState;
-use crate::threat_detect::{
-    FoursBefore, find_four_threats, find_three_threats, find_winning_move, scan_cells,
-};
+use crate::threat_detect::{FoursBefore, scan_cells};
 use crate::threat_space::ThreatSpace;
 
 /// What a search learnt about one position (Python's `_CacheEntry`).
@@ -122,7 +121,7 @@ fn three_replies(
     space: &ThreatSpace,
 ) -> Vec<(Move, BTreeSet<Move>)> {
     let mut replies: Vec<(Move, BTreeSet<Move>)> = Vec::new();
-    for (attack, defences) in find_three_threats(state, stone, space.split_threes) {
+    for (attack, defences) in state.three_threats(stone, space.split_threes) {
         let index = if let Some(index) = replies.iter().position(|(m, _)| *m == attack) {
             index
         } else {
@@ -194,7 +193,7 @@ impl<'b> ThreatSearch<'b> {
     /// (Python's `_vcf`).
     ///
     /// The attacker plays only fours (as `space` allows), in
-    /// [`find_four_threats`] order, unblockable first; the defender must
+    /// [`find_four_threats`](crate::threat_detect::find_four_threats) order, unblockable first; the defender must
     /// block, with its one cell. An attack fails when the defender can then
     /// make five; it wins when it makes five, cannot be blocked, or
     /// `space.block_fours` is off. Each attack and block costs 2 plies.
@@ -213,7 +212,9 @@ impl<'b> ThreatSearch<'b> {
         if depth == 0 {
             return Ok(None);
         }
-        self.vcf_at(state, stone, depth, space)
+        let found = self.vcf_at(state, stone, depth, space);
+        state.debug_check_map();
+        found
     }
 
     /// Python's `_vcf_state`: checks the budget before anything else.
@@ -235,13 +236,19 @@ impl<'b> ThreatSearch<'b> {
         if let Some(entry) = cached(&self.vcf_cache, &key, depth) {
             return Ok(entry.mv);
         }
-        for (attack, defence) in find_four_threats(state, stone, space.split_fours) {
+        let fours = state.four_threats(stone, space.split_fours);
+        if !fours.is_empty() {
+            // The search goes on below this node; one that ends here needs
+            // no map.
+            state.track_threats();
+        }
+        for (attack, defence) in fours {
             self.budget.checkpoint()?;
             let won = with_move(state, attack, stone, |state| {
                 if check_win(state, attack) {
                     return Ok(true);
                 }
-                if find_winning_move(state, opp).is_some() {
+                if state.winning_move(opp).is_some() {
                     return Ok(false);
                 }
                 let Some(block) = defence.filter(|_| space.block_fours) else {
@@ -301,7 +308,9 @@ impl<'b> ThreatSearch<'b> {
         if depth == 0 {
             return Ok(None);
         }
-        self.vct_at(state, stone, depth, space)
+        let found = self.vct_at(state, stone, depth, space);
+        state.debug_check_map();
+        found
     }
 
     /// Python's `_vct_state`.
@@ -346,7 +355,7 @@ impl<'b> ThreatSearch<'b> {
                 if check_win(state, attack) {
                     return Ok(true);
                 }
-                if find_winning_move(state, opp).is_some() {
+                if state.winning_move(opp).is_some() {
                     return Ok(false);
                 }
                 let mut all_refuted = !defences.is_empty() || !space.block_threes;
@@ -417,7 +426,9 @@ impl<'b> ThreatSearch<'b> {
         } else {
             BTreeSet::new()
         };
-        self.defence_moves(state, attack, stone, space, cells)
+        let found = self.defence_moves(state, attack, stone, space, cells);
+        state.debug_check_map();
+        found
     }
 
     /// [`vct_defence_moves`](Self::vct_defence_moves) with the three's own
@@ -485,7 +496,9 @@ impl<'b> ThreatSearch<'b> {
         space: &ThreatSpace,
     ) -> Result<Breakers, BreakerTimeout> {
         let mut found = Breakers::default();
-        match self.breakers_into(state, candidates, stone, vcf_depth, space, &mut found) {
+        let outcome = self.breakers_into(state, candidates, stone, vcf_depth, space, &mut found);
+        state.debug_check_map();
+        match outcome {
             Ok(()) => Ok(found),
             Err(SearchTimeout) => Err(BreakerTimeout {
                 confirmed: found.durable.first().or(found.all.first()).copied(),
@@ -516,7 +529,7 @@ impl<'b> ThreatSearch<'b> {
                 }
                 found.all.push(mv);
                 let block = if space.counter_fours {
-                    find_winning_move(state, stone)
+                    state.winning_move(stone)
                 } else {
                     None
                 };
@@ -526,7 +539,7 @@ impl<'b> ThreatSearch<'b> {
                 };
                 with_move(state, block, opp, |state| {
                     if state.stone_count() == state.cells().len()
-                        || find_winning_move(state, stone).is_some()
+                        || state.winning_move(stone).is_some()
                     {
                         found.durable.push(mv);
                         return Ok(());
@@ -560,6 +573,7 @@ mod tests {
 
     use super::*;
     use crate::candidates;
+    use crate::rng::SplitMix64;
 
     /// A board from `(row, col, stone code)` moves, as in the fixtures.
     fn board(size: usize, moves: &[(u8, u8, u8)]) -> Board {
@@ -899,10 +913,26 @@ mod tests {
     /// Runs `run` on a counting clock with a deadline after every number of
     /// reads up to the unlimited run's, checking each time that it times
     /// out and leaves the state as it was.
+    ///
+    /// Runs once on a state that starts without a threat map and once on one
+    /// that has it; debug builds check the map after each search.
     fn times_out_cleanly<T: PartialEq + fmt::Debug, E: fmt::Debug>(
         start: &SearchState,
         run: impl Fn(&mut ThreatSearch<'_>, &mut SearchState) -> Result<T, E>,
-    ) -> usize {
+    ) {
+        let mut tracked = start.clone();
+        tracked.track_threats();
+        assert_eq!(
+            times_out_from(start, &run),
+            times_out_from(&tracked, &run),
+            "the map changes no clock read"
+        );
+    }
+
+    fn times_out_from<T: PartialEq + fmt::Debug, E: fmt::Debug>(
+        start: &SearchState,
+        run: impl Fn(&mut ThreatSearch<'_>, &mut SearchState) -> Result<T, E>,
+    ) -> u32 {
         let reads = Cell::new(0_u32);
         let clock = || {
             reads.set(reads.get() + 1);
@@ -915,6 +945,7 @@ mod tests {
         assert!(total > 2, "the search reads the clock");
         for limit in 1..total {
             reads.set(0);
+            let mut s = start.clone();
             let mut search = ThreatSearch::new(SearchBudget::start(f64::from(limit), &clock));
             assert!(
                 run(&mut search, &mut s).is_err(),
@@ -925,7 +956,7 @@ mod tests {
         reads.set(0);
         let mut search = ThreatSearch::new(SearchBudget::start(f64::from(total), &clock));
         assert_eq!(run(&mut search, &mut s).expect("enough reads"), expected);
-        usize::try_from(total).expect("fits")
+        total
     }
 
     #[test]
@@ -971,5 +1002,96 @@ mod tests {
         }
         assert_eq!(confirmed.first(), Some(&None));
         assert_eq!(confirmed.last(), Some(&Some(Move::new(9, 8))));
+    }
+
+    /// The default space and each of its fields the searches here read,
+    /// switched one at a time.
+    fn spaces() -> Vec<ThreatSpace> {
+        let switches: [fn(&mut ThreatSpace) -> &mut bool; 8] = [
+            |s| &mut s.fours,
+            |s| &mut s.split_fours,
+            |s| &mut s.threes,
+            |s| &mut s.split_threes,
+            |s| &mut s.block_fours,
+            |s| &mut s.block_threes,
+            |s| &mut s.counter_fours,
+            |s| &mut s.split_counter_fours,
+        ];
+        let mut spaces = vec![DEFAULT, RUNS_ONLY_THREAT_SPACE];
+        spaces.extend(switches.map(|field| {
+            let mut space = DEFAULT;
+            *field(&mut space) ^= true;
+            space
+        }));
+        spaces
+    }
+
+    /// Results, caches and clock reads of the searches from `state`; every
+    /// other kind of search starts with what the ones before left in it.
+    fn all_searches(mut state: SearchState, space: &ThreatSpace) -> (Vec<String>, bool) {
+        let start = state.clone();
+        let reads = Cell::new(0_u32);
+        let clock = || {
+            reads.set(reads.get() + 1);
+            f64::from(reads.get())
+        };
+        let mut log = Vec::new();
+        for stone in [Stone::Black, Stone::White] {
+            let mut search = ThreatSearch::new(SearchBudget::start(1e9, &clock));
+            let vcf = search.vcf(&mut state, stone, 10, space);
+            let vct = search.vct(&mut state, stone, 4, space);
+            let defences: Vec<_> = three_replies(&state, stone, space)
+                .into_iter()
+                .map(|(attack, _)| search.vct_defence_moves(&mut state, attack, stone, space))
+                .collect();
+            let candidates = candidates::radius(&state, 1);
+            let breakers = search.classify_vcf_breakers(&mut state, &candidates, stone, 10, space);
+            assert_eq!(state, start, "state restored");
+            let mut entries: Vec<_> = search
+                .vcf_cache
+                .iter()
+                .chain(&search.vct_cache)
+                .map(|entry| format!("{entry:?}"))
+                .collect();
+            entries.sort_unstable();
+            log.push(format!(
+                "{vcf:?} {vct:?} {defences:?} {breakers:?} {} {entries:?}",
+                reads.get()
+            ));
+        }
+        (log, state.tracks_threats())
+    }
+
+    /// The searches give the same results, cache entries and clock reads on
+    /// a state that always scans the board, on one that gets a map when a
+    /// VCF needs it, and on one that has it from the start.
+    #[test]
+    fn searches_with_a_map_equal_searches_that_scan() {
+        let mut rng = SplitMix64::new(73);
+        let spaces = spaces();
+        let (mut wins, mut late_maps) = (0, 0);
+        for size in 5..=25 {
+            for game in 0..2 * spaces.len() {
+                let mut plain = SearchState::random(size, game, &mut rng);
+                let space = &spaces[game % spaces.len()];
+                let context = format!("size {size}, game {game}, {space:?}: {:?}", plain.cells());
+                let (scanned, has_map) = all_searches(plain.scanning(), space);
+                assert!(!has_map);
+                let (on_demand, has_map) = all_searches(plain.clone(), space);
+                assert_eq!(on_demand, scanned, "{context}");
+                late_maps += usize::from(has_map);
+                plain.track_threats();
+                assert_eq!(all_searches(plain, space).0, scanned, "{context}");
+                wins += usize::from(scanned.iter().any(|log| log.contains("Ok(Some")));
+            }
+        }
+        assert!(wins > 100 && late_maps > 100, "{wins} {late_maps}");
+    }
+
+    #[test]
+    fn a_vcf_without_fours_builds_no_map() {
+        let mut s = state(9, &[(4, 4, 1), (0, 0, 2)]);
+        assert_eq!(unlimited().vcf(&mut s, Stone::Black, 8, &DEFAULT), Ok(None));
+        assert!(!s.tracks_threats());
     }
 }

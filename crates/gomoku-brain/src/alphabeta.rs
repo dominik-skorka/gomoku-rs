@@ -489,6 +489,7 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
             search.state == SearchState::from_board(board, stone),
             "the search restores its board and hash"
         );
+        search.state.debug_check_map();
         Some(found.map_or(first, |(mv, _)| mv))
     }
 
@@ -536,6 +537,7 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
             search.state == SearchState::from_board(board, stone),
             "the search restores its board and hash"
         );
+        search.state.debug_check_map();
         let Some((best_move, score)) = found else {
             return Self::timed_out(board, stone, budget, owner_times_out, path).map(|outcome| {
                 SearchOutcome {
@@ -726,10 +728,13 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
         stone: Stone,
         budget: SearchBudget<'b>,
     ) -> Self {
+        let mut state = SearchState::from_board(board, stone);
+        // Quiescence asks for threats at every leaf.
+        state.track_threats();
         Self {
             brain,
             budget,
-            state: SearchState::from_board(board, stone),
+            state,
             tt: TranspositionTable::new(TT_ENTRIES),
             qs: QuiesceCtx {
                 qs_vcf_depth: u32::from(brain.settings.qs_vcf_depth),

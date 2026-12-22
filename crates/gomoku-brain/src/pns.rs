@@ -23,6 +23,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::mem;
 
 use gomoku_core::{BoardView, Move, SearchBoard, Stone};
 
@@ -32,7 +33,7 @@ use crate::pattern_map::PatternMap;
 use crate::search_budget::{SearchBudget, SearchTimeout};
 use crate::search_state::SearchState;
 use crate::threat_detect::{
-    find_four_threats, find_three_threats, find_winning_move, is_unblockable_four_at, scan_cells,
+    find_four_threats, find_three_threats, is_unblockable_four_at, scan_cells,
 };
 use crate::threat_search::ThreatSearch;
 use crate::threat_space::ThreatSpace;
@@ -630,6 +631,15 @@ impl Search<'_, '_> {
         if !check_root_counterattacks || self.vcf_depth == 0 {
             return Ok(None);
         }
+        // The VCF searches play on the state: it has the map meanwhile.
+        state.return_map(mem::take(&mut self.map));
+        let breakers = self.ranked_breakers(state);
+        self.map = state.take_map();
+        breakers
+    }
+
+    /// [`root_breakers`](Self::root_breakers) on a state that has the map.
+    fn ranked_breakers(&self, state: &mut SearchState) -> Result<Option<Vec<Move>>, SearchTimeout> {
         let defender_space = defender_vcf_space(self.space);
         if !defender_space.fours {
             return Ok(None);
@@ -780,6 +790,45 @@ impl Search<'_, '_> {
         }
         Ok(())
     }
+
+    /// Searches from the root; `state` and the map are restored.
+    fn status(&mut self, state: &mut SearchState, limits: &PnsLimits) -> PnsStatus {
+        let win = self.map.winning_move(state, self.attacker);
+        self.evaluate_leaf(0, win.is_some());
+        if self.budget.expired() {
+            return PnsStatus::Unknown;
+        }
+        if self.nodes[0].proof == 0 {
+            return win.map_or(PnsStatus::Unknown, PnsStatus::Proved);
+        }
+        if self.nodes[0].disproof == 0 {
+            return PnsStatus::Disproved;
+        }
+        let entry_ply = state.ply();
+        let outcome = self.run(state, limits);
+        while state.ply() > entry_ply
+            && let Some((mv, stone)) = state.unmake()
+        {
+            self.map.undo(mv, stone);
+        }
+        if outcome.is_err() {
+            // The graph is incomplete: no number in it is a result.
+            return PnsStatus::Unknown;
+        }
+        let root = &self.nodes[0];
+        if root.proof == 0
+            && let Some(&(mv, _)) = root
+                .edges
+                .iter()
+                .find(|&&(_, child)| self.nodes[child].proof == 0)
+        {
+            return PnsStatus::Proved(mv);
+        }
+        if root.disproof == 0 {
+            return PnsStatus::Disproved;
+        }
+        PnsStatus::Unknown
+    }
 }
 
 /// Proof-number search for a forced win of `stone` by threats (Python's
@@ -845,46 +894,11 @@ pub fn pns_threat_status(
         space,
         vcf_depth: limits.vcf_depth,
         budget: own_budget,
-        map: PatternMap::new(state),
+        map: state.take_map(),
     };
-    let wins = search.map.winning_move(state, stone).is_some();
-    search.evaluate_leaf(0, wins);
-    if own_budget.expired() {
-        return PnsStatus::Unknown;
-    }
-    if search.nodes[0].proof == 0 {
-        return find_winning_move(state, stone).map_or(PnsStatus::Unknown, PnsStatus::Proved);
-    }
-    if search.nodes[0].disproof == 0 {
-        return PnsStatus::Disproved;
-    }
-    let entry_ply = state.ply();
-    let outcome = search.run(state, limits);
-    debug_assert_eq!(
-        search.map,
-        PatternMap::new(state),
-        "the map follows the state"
-    );
-    while state.ply() > entry_ply {
-        state.unmake();
-    }
-    if outcome.is_err() {
-        // The graph is incomplete: no number in it is a result.
-        return PnsStatus::Unknown;
-    }
-    let root = &search.nodes[0];
-    if root.proof == 0
-        && let Some(&(mv, _)) = root
-            .edges
-            .iter()
-            .find(|&&(_, child)| search.nodes[child].proof == 0)
-    {
-        return PnsStatus::Proved(mv);
-    }
-    if root.disproof == 0 {
-        return PnsStatus::Disproved;
-    }
-    PnsStatus::Unknown
+    let status = search.status(state, limits);
+    state.return_map(search.map);
+    status
 }
 
 /// The first move of a forced win for `stone` by threats, or `None` for

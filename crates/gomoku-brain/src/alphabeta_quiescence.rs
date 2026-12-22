@@ -18,7 +18,6 @@ use crate::candidates;
 use crate::search_budget::{SearchBudget, SearchTimeout};
 use crate::search_state::SearchState;
 use crate::strategies::Evaluator;
-use crate::threat_detect::{find_winning_move, has_any_four_threat};
 use crate::threat_search::{ThreatCache, ThreatSearch};
 use crate::threat_space::ThreatSpace;
 use crate::zobrist::ZobristMap;
@@ -170,12 +169,12 @@ pub fn quiesce<E: Evaluator + ?Sized>(
     };
 
     // Mandatory defence: own win first, then the opponent's.
-    if find_winning_move(state, stone).is_some() {
+    if state.winning_move(stone).is_some() {
         return Ok(WIN);
     }
-    if let Some(threat) = find_winning_move(state, opponent) {
+    if let Some(threat) = state.winning_move(opponent) {
         play(state, threat, stone);
-        let score = if find_winning_move(state, opponent).is_some() {
+        let score = if state.winning_move(opponent).is_some() {
             Ok(-WIN) // a second winning cell: no single block stops both
         } else if forced_left == 0 {
             Ok(-stand_pat(state, opponent, ctx))
@@ -201,7 +200,7 @@ pub fn quiesce<E: Evaluator + ?Sized>(
     // A multi-move forced win the one-ply loop below would miss. The
     // opponent has no winning cell here, so our VCF may start; it needs a
     // four threat, so the cheap scan goes first.
-    if ctx.qs_vcf_depth > 0 && has_any_four_threat(state, stone, true) {
+    if ctx.qs_vcf_depth > 0 && state.has_any_four_threat(stone, true) {
         if ctx.vcf_cache.len() > VCF_CACHE_MAX {
             ctx.vcf_cache.clear();
         }
@@ -256,9 +255,13 @@ pub fn quiesce<E: Evaluator + ?Sized>(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use gomoku_core::Board;
 
     use super::*;
+    use crate::rng::SplitMix64;
+    use crate::strategies::PatternEvaluator;
 
     /// `value` for Black, `-2 * value` for White, whatever the position:
     /// not symmetric, so a score taken from the wrong side shows.
@@ -504,5 +507,66 @@ mod tests {
     fn empty_stone_scores_zero() {
         let mut s = state(&[], Stone::Black);
         assert_eq!(run(&mut s, Stone::Empty, MAX_QS_DEPTH, 8, 7), (0, 1));
+    }
+
+    /// Score, calls, clock reads and evaluations of a quiescence search
+    /// with a deadline after `limit` reads; the state is restored.
+    fn searched(start: &SearchState, stone: Stone, limit: u32) -> (String, u32) {
+        let reads = Cell::new(0_u32);
+        let clock = || {
+            reads.set(reads.get() + 1);
+            f64::from(reads.get())
+        };
+        let evaluator = PatternEvaluator::default();
+        let mut ctx =
+            QuiesceCtx::with_budget(&evaluator, SearchBudget::start(f64::from(limit), &clock));
+        ctx.qs_vcf_depth = 8;
+        let mut state = start.clone();
+        let score = quiesce(
+            &mut state,
+            -INFINITY,
+            INFINITY,
+            stone,
+            &mut ctx,
+            MAX_QS_DEPTH,
+            MAX_QS_FORCED_PLIES,
+        );
+        assert_eq!(state, *start, "state restored");
+        state.debug_check_map();
+        let log = format!(
+            "{score:?} {} {} {}",
+            ctx.nodes,
+            ctx.eval_cache.len(),
+            ctx.vcf_cache.len()
+        );
+        (log, reads.get())
+    }
+
+    /// The same score, calls and clock reads with and without a threat map,
+    /// whenever the time runs out.
+    #[test]
+    fn quiescence_with_a_map_equals_quiescence_that_scans() {
+        let mut rng = SplitMix64::new(73);
+        let mut timeouts = 0;
+        for size in 5..=25 {
+            for game in 0..6 {
+                let plain = SearchState::random(size, game, &mut rng);
+                let scanning = plain.scanning();
+                let mut tracked = plain.clone();
+                tracked.track_threats();
+                for stone in [Stone::Black, Stone::White] {
+                    let (full, reads) = searched(&scanning, stone, u32::MAX);
+                    let step = usize::try_from(reads / 8 + 1).expect("fits");
+                    for limit in (1..reads).step_by(step).chain([u32::MAX]) {
+                        let expected = searched(&scanning, stone, limit);
+                        timeouts += usize::from(expected.0 != full);
+                        let context = format!("size {size}, game {game}, limit {limit}");
+                        assert_eq!(searched(&plain, stone, limit), expected, "{context}");
+                        assert_eq!(searched(&tracked, stone, limit), expected, "{context}");
+                    }
+                }
+            }
+        }
+        assert!(timeouts > 300, "{timeouts}");
     }
 }
