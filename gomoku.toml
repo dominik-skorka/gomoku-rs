@@ -286,8 +286,8 @@ probe_threads = 4
 # - Python's values with only lmr and null_move_pruning: -13 (-42 to +16),
 #   and with qs_vcf_depth = 12 as well -16 (-41 to +9).
 #
-# Python, where the values above were chosen (300 games each, both colours
-# per opening):
+# Python, where its values depth = 5, eval_ordering_depth = 11 and
+# max_candidates = 12 were chosen (300 games each, both colours per opening):
 # - A depth-5 search that ranks moves by cheap pattern priors at every
 #   node and keeps 12 candidates per node costs the same time as the
 #   default depth-4 search, and beat it 183-117 (+78 Elo, 95% interval
