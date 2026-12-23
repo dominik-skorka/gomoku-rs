@@ -76,7 +76,7 @@ the brain aliases of the Python reference implementation (`minimax`,
 `negamax`, `alphabeta`, `threat`; without `alphabeta_depth_6`, and `mcts` is
 not ported). An alias shadows the brain type of the same name, so inside the
 repository `--black threat` plays the tuned `[brains.threat]` (about
-10 times slower per move than the type's defaults). Elsewhere, or with
+20 times slower per move than the type's defaults). Elsewhere, or with
 another `--config`, `threat` is the brain type with its defaults:
 
 ```bash
