@@ -10,35 +10,38 @@ use gomoku_brain::resolve_spec;
 use gomoku_core::settings::{Settings, find_config_file_with};
 use toml::Value;
 
-/// The brain settings tuned for the Rust engine (#69, #82): alias, key,
-/// Python's value (`None` where its file leaves the default) and ours. Every
-/// other value must equal Python's.
-const TUNED: [(&str, &str, Option<Value>, Value); 5] = [
+const fn int(value: i64) -> Value {
+    Value::Integer(value)
+}
+
+const fn float(value: f64) -> Value {
+    Value::Float(value)
+}
+
+const ON: Value = Value::Boolean(true);
+
+/// The brain settings tuned for the Rust engine (#69, #82, #93): table under
+/// `[brains]`, key, Python's value (`None` where its file leaves the default)
+/// and ours. Every other value must equal Python's.
+const TUNED: [(&str, &str, Option<Value>, Value); 13] = [
+    ("alphabeta", "depth", Some(int(4)), int(6)),
+    ("alphabeta", "qs_vcf_depth", Some(int(12)), int(6)),
+    ("alphabeta", "time_limit_s", Some(float(120.0)), float(10.0)),
+    ("threat", "pns_nodes", Some(int(120_000)), int(480_000)),
+    ("threat", "probe_threads", None, int(4)),
+    ("threat.fallback", "depth", Some(int(5)), int(7)),
     (
-        "alphabeta",
-        "depth",
-        Some(Value::Integer(4)),
-        Value::Integer(6),
+        "threat.fallback",
+        "eval_ordering_depth",
+        Some(int(11)),
+        int(3),
     ),
-    (
-        "alphabeta",
-        "qs_vcf_depth",
-        Some(Value::Integer(12)),
-        Value::Integer(6),
-    ),
-    (
-        "alphabeta",
-        "time_limit_s",
-        Some(Value::Float(120.0)),
-        Value::Float(10.0),
-    ),
-    (
-        "threat",
-        "pns_nodes",
-        Some(Value::Integer(120_000)),
-        Value::Integer(480_000),
-    ),
-    ("threat", "probe_threads", None, Value::Integer(4)),
+    ("threat.fallback", "max_candidates", Some(int(12)), int(20)),
+    ("threat.fallback", "time_limit_s", None, float(10.0)),
+    ("threat.fallback", "qs_vcf_depth", None, int(6)),
+    ("threat.fallback", "threat_extensions", None, int(2)),
+    ("threat.fallback", "null_move_pruning", None, ON),
+    ("threat.fallback", "lmr", None, ON),
 ];
 
 /// The repository root (two levels above this crate).
@@ -75,10 +78,15 @@ fn equals_python_config_apart_from_left_out_and_tuned_aliases() {
         python.brains.remove("alphabeta_depth_6").is_some(),
         "Python ships alphabeta_depth_6"
     );
-    for (alias, key, theirs, ours) in TUNED {
-        let table = python.brains[alias].as_table_mut().expect("a table");
-        let old = table.insert(key.to_owned(), ours);
-        assert_eq!(old, theirs, "Python's {alias}.{key}");
+    for (path, key, theirs, ours) in TUNED {
+        let mut tables = path.split('.');
+        let alias = tables.next().expect("split gives at least one part");
+        let table = tables.fold(&mut python.brains[alias], |table, name| &mut table[name]);
+        let old = table
+            .as_table_mut()
+            .expect("a table")
+            .insert(key.to_owned(), ours);
+        assert_eq!(old, theirs, "Python's {path}.{key}");
     }
     assert_eq!(repository_config(), python);
 }
