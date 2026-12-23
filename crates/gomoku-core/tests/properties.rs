@@ -226,19 +226,13 @@ fn timestamp() -> impl Strategy<Value = Timestamp> {
     })
 }
 
-/// A number with three decimals, as people write settings. One with 16 or 17
-/// digits may change its last digit when it is read (#111).
-fn fraction() -> impl Strategy<Value = f64> {
-    (-1_000_000..1_000_000_i32).prop_map(|thousandths| f64::from(thousandths) / 1000.0)
-}
-
 fn any_json() -> impl Strategy<Value = Value> {
     let scalar = prop_oneof![
         Just(Value::Null),
         any::<bool>().prop_map(Value::from),
         any::<i64>().prop_map(Value::from),
         any::<u64>().prop_map(Value::from),
-        fraction().prop_map(Value::from),
+        any::<f64>().prop_map(Value::from),
         any::<String>().prop_map(Value::from),
     ];
     scalar.prop_recursive(3, 16, 4, |inner| {
