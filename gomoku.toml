@@ -117,6 +117,11 @@ vcf_breaker_time_s = 2.0
 # "baseline": the first one after which PNS finds no win for the opponent,
 # best evaluation first, else the first unclear one.  "constrained": if PNS
 # shows none to be safe, the alpha-beta search compares the unclear ones.
+# Rust, `gomoku match` against "baseline" (#121): "constrained" is +44 Elo (95%
+# interval +33 to +56, 1,000 games) at the same think time (314 vs 324 ms per
+# move with 4 games at once).  A search before the probes, as threat's
+# defence_search_time_s does, was not shown to be better (+15, -7 to +37, 300
+# games) and took longer.
 # Default: "baseline" | Valid values: "baseline", "adaptive", "constrained",
 # "fixed"
 defence_policy = "constrained"
