@@ -363,12 +363,13 @@ cargo install --locked cargo-deny@0.22.2
 cargo deny --all-features check
 ```
 
-To see which lines the tests run, as CI does (about 7 minutes on 4 cores,
+To see which lines the tests run, as CI does (7 to 15 minutes on 4 cores,
 because the counters slow the searches down):
 
 ```bash
 rustup component add llvm-tools
 cargo install --locked cargo-llvm-cov@0.9.4 cargo-nextest@0.9.154
+cargo llvm-cov clean --workspace  # or older runs are counted too
 cargo llvm-cov nextest --profile coverage --workspace --locked --no-report
 cargo llvm-cov report --lcov --output-path target/lcov.info
 python3 tools/coverage/summary.py target/lcov.info
