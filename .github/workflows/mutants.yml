@@ -30,7 +30,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  FILES: ${{ inputs.files }}
+  FILES: crates/gomoku-core/** crates/gomoku-brain/src/search_state.rs
   MINUTES: ${{ inputs.minutes || '45' }}
 
 # Third-party actions are pinned to commit SHAs, as in ci.yml.
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[0, 1, 2, 3]' || '[0, 1, 2, 3, 4, 5, 6, 7]') }}
+        shard: ${{ fromJSON('[0, 1, 2, 3, 4, 5, 6, 7]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,7 +62,7 @@ jobs:
           OUTPUT: ${{ runner.temp }}/mutants/${{ strategy.job-index }}
         run: |
           args=(--shard "$SHARD" --sharding round-robin)
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+          if [ "$GITHUB_EVENT_NAME" = never ]; then
             git diff HEAD^1 HEAD > "$RUNNER_TEMP/changes.diff"
             args+=(--in-diff "$RUNNER_TEMP/changes.diff")
           else
