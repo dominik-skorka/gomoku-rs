@@ -371,9 +371,9 @@ rustup component add llvm-tools
 cargo install --locked cargo-llvm-cov@0.9.4 cargo-nextest@0.9.154
 cargo llvm-cov clean --workspace  # or older runs are counted too
 cargo llvm-cov nextest --profile coverage --workspace --locked --no-report
-cargo llvm-cov report --lcov --output-path target/lcov.info
+cargo llvm-cov report --failure-mode all --lcov --output-path target/lcov.info
 python3 tools/coverage/summary.py target/lcov.info
-cargo llvm-cov report --html --open
+cargo llvm-cov report --failure-mode all --html --open
 ```
 
 ## CI
