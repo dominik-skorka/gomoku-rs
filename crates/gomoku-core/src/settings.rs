@@ -654,7 +654,7 @@ mod tests {
     }
 
     #[test]
-    fn discovery_reads_the_environment() {
+    fn discovery_uses_the_current_environment_and_the_start_directory() {
         let dir = scratch_dir("environment");
         fs::write(dir.join(CONFIG_FILENAME), "").unwrap();
         // Tests cannot set variables, so this compares with the current value.
@@ -667,7 +667,8 @@ mod tests {
 
     #[test]
     fn a_tilde_is_the_home_directory() {
-        let home = PathBuf::from(env::var_os("HOME").expect("HOME is set"));
+        // Without `HOME` a tilde stays as it is.
+        let home = PathBuf::from(env::var_os("HOME").unwrap_or_else(|| "~".into()));
         assert_eq!(expand_home("~"), home);
         assert_eq!(expand_home("~/a/b.toml"), home.join("a/b.toml"));
         for other in ["~a/b.toml", "a/~", "/a/b.toml"] {

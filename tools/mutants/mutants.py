@@ -2,16 +2,17 @@
 """Mutation tests in two passes, with cargo-mutants.
 
     python3 tools/mutants/mutants.py run --output mutants/0 [--minutes N] -- ARGS
-    python3 tools/mutants/mutants.py summary [--shards N] mutants
+    python3 tools/mutants/mutants.py summary [--shards N] [--diff] mutants
 
 `run` changes the code in one place at a time, in this working tree, and runs
 the tests. ARGS choose the changes, as for `cargo mutants`: `--in-diff FILE`,
 `--file GLOB`, `--shard 0/4`. The first pass runs the fast tests of the changed
 crate. The second one tries the changes that nobody noticed again, with every
-test of the workspace.
+test of the workspace. Documentation examples are not run: nextest cannot.
 
 `summary` prints one Markdown table of all runs in a folder. It fails when a
-change is unnoticed or was not tried.
+change is unnoticed or was not tried, or when there was nothing to change. With
+`--diff` that is fine: a diff may hold no such code.
 """
 
 import argparse
@@ -28,8 +29,9 @@ from pathlib import Path
 FAST, ALL = "fast", "all"
 # In .config/nextest.toml.
 FAST_PROFILE, ALL_PROFILE = "mutants", "mutants-all"
-# Bytes of address space for one process.
-MEMORY = 8 * 1024**3
+# Bytes of address space for one process. As many tests as the machine has cores
+# run at once, and a change can make all of them take memory without end.
+MEMORY = 2 * 1024**3
 # What a run leaves in its folder when it ends: "finished", "cut off" or
 # "failed". Without the file the run itself was stopped.
 STATE = "state"
@@ -126,14 +128,17 @@ def results(folder: Path) -> dict[str, str]:
     "does not compile" or "not finished"."""
     found = dict.fromkeys(planned(folder / FAST), "not finished")
     found |= dict.fromkeys(names(folder / FAST, "unviable"), "does not compile")
-    for test_pass in (FAST, ALL):
-        for result in ("caught", "timeout"):
-            found |= dict.fromkeys(names(folder / test_pass, result), "noticed")
-    found |= dict.fromkeys(names(folder / ALL, "missed"), "unnoticed")
+    for result in ("caught", "timeout"):
+        found |= dict.fromkeys(names(folder / FAST, result), "noticed")
+    # When the second pass was cut off early, its folder still holds the list
+    # that `skip_all_but` wrote.
+    tried_again = set(names(folder / FAST, "missed"))
+    for result, meaning in (("caught", "noticed"), ("timeout", "noticed"), ("missed", "unnoticed")):
+        found |= dict.fromkeys(tried_again.intersection(names(folder / ALL, result)), meaning)
     return found
 
 
-def summary(folder: Path, shards: int) -> tuple[str, bool]:
+def summary(folder: Path, shards: int, diff: bool = False) -> tuple[str, bool]:
     """The report, and whether every change was tried and noticed."""
     runs = sorted(path for path in folder.glob("*") if path.is_dir())
     states = Counter(
@@ -154,8 +159,11 @@ def summary(folder: Path, shards: int) -> tuple[str, bool]:
     for name, result in found.items():
         files.setdefault(name.split(":")[0], Counter())[result] += 1
     out = ["### Mutation tests", ""]
-    if not found and states["finished"] == len(runs) == shards:
+    nothing = not found and states["finished"] == len(runs) == shards
+    if nothing and diff:
         out.append("The changed lines hold no code that could be mutated.")
+    elif nothing:
+        out.append("**Nothing was tried:** no file with code to change was found. Check the names.")
     elif found:
         out += ["| File | Noticed | Unnoticed | Not finished | Does not compile |"]
         out += ["|---|---|---|---|---|"]
@@ -163,7 +171,7 @@ def summary(folder: Path, shards: int) -> tuple[str, bool]:
         for file, counts in [*sorted(files.items()), ("**All**", total)]:
             out.append(f"| {file} | " + " | ".join(str(counts[kind]) for kind in kinds) + " |")
     if unnoticed:
-        out += ["", "No test of the workspace notices these changes:", "", "```"]
+        out += ["", "No test of the workspace notices these changes (documentation examples were not run):", "", "```"]
         out += [*unnoticed, "```"]
         out += ["Add a test, or an entry with a reason to `.cargo/mutants.toml`."]
     problems = {
@@ -175,7 +183,7 @@ def summary(folder: Path, shards: int) -> tuple[str, bool]:
     if unfinished or incomplete:
         runs_text = f" Of {max(shards, len(runs))} runs: {', '.join(incomplete)}." if incomplete else ""
         out += ["", f"**Incomplete:** {len(unfinished)} known changes were not finished.{runs_text}"]
-    return "\n".join(out), not (unnoticed or unfinished or incomplete)
+    return "\n".join(out), not (unnoticed or unfinished or incomplete or (nothing and not diff))
 
 
 def main() -> None:
@@ -187,13 +195,14 @@ def main() -> None:
     run_parser.add_argument("args", nargs="*")
     summary_parser = commands.add_parser("summary")
     summary_parser.add_argument("--shards", type=int, default=1)
+    summary_parser.add_argument("--diff", action="store_true")
     summary_parser.add_argument("folder", type=Path)
     options = parser.parse_args()
     if options.command == "run":
         state = run(options.output, options.minutes, options.args)
         print(f"mutation tests: {state}")
         sys.exit(state == "failed")
-    text, good = summary(options.folder, options.shards)
+    text, good = summary(options.folder, options.shards, options.diff)
     print(text)
     sys.exit(not good)
 

@@ -391,18 +391,22 @@ lines that a branch changes, as CI does:
 
 ```bash
 cargo install --locked cargo-mutants@27.1.0 cargo-nextest@0.9.154
+rm -rf target/mutants  # the last result
 git diff origin/main...HEAD > target/changes.diff
-python3 tools/mutants/mutants.py run --output target/mutants/0 -- --in-diff target/changes.diff
-python3 tools/mutants/mutants.py summary target/mutants
+python3 tools/mutants/mutants.py run --output target/mutants/0 -- --in-diff target/changes.diff &&
+  python3 tools/mutants/mutants.py summary --diff target/mutants
 ```
 
 After `--` go arguments of `cargo mutants`: `--file crates/gomoku-core/src/rules.rs`
-tries a whole file. The script edits this working tree while it runs (and puts
+tries a whole file (then without `--diff` in the last command). The script edits this working tree while it runs (and puts
 every file back), so commit first and do not edit or build here meanwhile. It
 makes two passes: the fast tests of the changed crate, then all tests for the
-changes that are still unnoticed (up to about 5 minutes for each of them).
+changes that are still unnoticed (up to about 5 minutes for each of them). Some
+changes make a loop take memory without end; each process may take 2 GiB, and as
+many tests as the machine has cores run at once.
 
-What to do with an unnoticed change:
+What to do with an unnoticed change (documentation examples are not run, so a
+change that only they notice is listed too):
 
 - Usually: add a test that fails with it. `cargo mutants` prints the file, the
   line and the change.

@@ -1,11 +1,15 @@
 """Tests of mutants.py: python3 -m unittest discover tools/mutants"""
 
 import json
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from mutants import ALL, FAST, STATE, all_but, summary
+import mutants
+from mutants import ALL, FAST, STATE, all_but, execute, run, summary
 
 BOARD, RULES = "crates/core/src/board.rs", "crates/core/src/rules.rs"
 CAUGHT, MISSED, SLOW, UNVIABLE = (
@@ -68,15 +72,29 @@ class SummaryTest(unittest.TestCase):
         (self.folder / "0" / STATE).unlink()
         self.assertFalse(summary(self.folder, 1)[1])
 
-    def test_nothing_to_change_is_good(self) -> None:
+    def test_a_diff_with_nothing_to_change_is_good(self) -> None:
         (self.folder / "0").mkdir()
         (self.folder / "0" / STATE).write_text("finished")
-        text, good = summary(self.folder, 1)
+        text, good = summary(self.folder, 1, diff=True)
         self.assertTrue(good)
         self.assertIn("no code that could be mutated", text)
 
+    def test_nothing_to_change_is_an_error_without_a_diff(self) -> None:
+        # For example a file name with a typing mistake.
+        (self.folder / "0").mkdir()
+        (self.folder / "0" / STATE).write_text("finished")
+        text, good = summary(self.folder, 1)
+        self.assertFalse(good)
+        self.assertIn("Nothing was tried", text)
+
+    def test_the_list_of_skipped_changes_is_no_result(self) -> None:
+        self.one_run(state="cut off", second={"caught": [CAUGHT, UNVIABLE, "other.rs:1:1: change"]})
+        text, good = summary(self.folder, 1)
+        self.assertFalse(good)
+        self.assertIn("| **All** | 1 | 0 | 2 | 1 |", text)
+
     def test_no_run_at_all_is_incomplete(self) -> None:
-        self.assertFalse(summary(self.folder, 1)[1])
+        self.assertFalse(summary(self.folder, 1, diff=True)[1])
 
 
 class SelectionTest(unittest.TestCase):
@@ -88,6 +106,53 @@ class SelectionTest(unittest.TestCase):
         # For example when the list has colour codes.
         with self.assertRaises(SystemExit):
             all_but([MISSED], f"\x1b[1m{MISSED}\x1b[0m\n")
+
+
+class RunTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.output = Path(folder.name) / "0"
+
+    def exit_with(self, code: int, *good: int) -> str:
+        command = [sys.executable, "-c", f"raise SystemExit({code})"]
+        return execute(command, "mutants", time.monotonic() + 60, good)
+
+    def test_the_exit_code_decides_the_state(self) -> None:
+        self.assertEqual(self.exit_with(2, 0, 2, 3), "finished")
+        self.assertEqual(self.exit_with(4, 0, 2, 3), "failed")
+
+    def test_a_command_is_interrupted_at_the_deadline(self) -> None:
+        start = time.monotonic()
+        command = [sys.executable, "-c", "import time; time.sleep(60)"]
+        self.assertEqual(execute(command, "mutants", start + 0.3, (0,)), "cut off")
+        self.assertLess(time.monotonic() - start, 30)
+
+    def run_with(self, first: str, second: str = "finished") -> mock.Mock:
+        """`run`, where the first pass ends in this state and misses a change."""
+
+        def first_pass(folder: Path, *_: object) -> str:
+            write_pass(folder, [MISSED], missed=[MISSED])
+            return first
+
+        with (
+            mock.patch.object(mutants, "cargo_mutants", first_pass),
+            mock.patch.object(mutants, "second_pass", return_value=second) as again,
+        ):
+            state = run(self.output, 1, [])
+        self.assertEqual((self.output / STATE).read_text(), state)
+        self.assertFalse(summary(self.output.parent, 1)[1])
+        return again
+
+    def test_unnoticed_changes_go_to_the_second_pass(self) -> None:
+        self.assertEqual(self.run_with("finished").call_args.args[0], [MISSED])
+
+    def test_a_failure_of_either_pass_is_the_state_of_the_run(self) -> None:
+        self.run_with("failed").assert_not_called()
+        self.assertEqual((self.output / STATE).read_text(), "failed")
+        self.output = self.output.parent / "1"
+        self.run_with("finished", "failed").assert_called_once()
+        self.assertEqual((self.output / STATE).read_text(), "failed")
 
 
 if __name__ == "__main__":

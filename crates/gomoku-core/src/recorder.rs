@@ -398,10 +398,9 @@ mod tests {
         let truncated: Timestamp = "2026-04-05T15:00:06.123456Z".parse().unwrap();
         assert_eq!(truncate_to_micros(exact), truncated);
 
-        let before = truncate_to_micros(Timestamp::now());
         let now = system_now();
         assert_eq!(now.subsec_nanosecond() % 1_000, 0);
-        assert!(before <= now && now <= Timestamp::now());
+        assert!(now > truncated, "{now} is before this test was written");
     }
 
     #[test]

@@ -34,7 +34,8 @@ Before changes, read `README.md`, `docs/ARCHITECTURE.md`, the relevant ADRs, roo
 | `threat` | Threat detection, VCF/VCT, PNS, probe and defence, `threat` brain, `alphabeta` root VCF/PNS (#27) | Done except the file opening book (#34, deferred) |
 | `match` / `review` | Engine worker, `rev=` cache, `match`, decision paths, `review`, CI workflows (#43) | Done |
 | REST API | The endpoints the existing web frontend uses, compatible with Python's API (#75) | Done |
-| Later | `mcts`, file opening book (#34), quality tooling (bench/perf CI, mutants) | Not started |
+| Quality | Dependency check, coverage, property tests, mutation tests; speed check in CI (#103); parent #104 | In progress |
+| Later | `mcts`, file opening book (#34) | Not started |
 
 Do not implement scope outside the accepted issue's phase or parent issue.
 
