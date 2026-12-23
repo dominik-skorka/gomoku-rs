@@ -363,6 +363,18 @@ cargo install --locked cargo-deny@0.22.2
 cargo deny --all-features check
 ```
 
+To see which lines the tests run, as CI does (about 7 minutes on 4 cores,
+because the counters slow the searches down):
+
+```bash
+rustup component add llvm-tools
+cargo install --locked cargo-llvm-cov@0.9.4 cargo-nextest@0.9.154
+cargo llvm-cov nextest --profile coverage --workspace --locked --no-report
+cargo llvm-cov report --lcov --output-path target/lcov.info
+python3 tools/coverage/summary.py target/lcov.info
+cargo llvm-cov report --html --open
+```
+
 ## CI
 
 | Workflow | When | What |
@@ -371,11 +383,12 @@ cargo deny --all-features check
 | `review.yml` (Blunder review) | Pull requests that change `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, the workflow or `.github/gomoku-ci.toml`; by hand | `gomoku review` of the PR's `threat` against the PR's base (`rev=`), 20 games. FAIL fails the job. The report is in the run's summary, `review.json` in the `review` artifact |
 | `match.yml` (Strength match) | Adding the `match` label to a pull request (remove and re-add it to run again); by hand | The same review as a gate, then `gomoku match --fail-if-weaker` of the PR's `threat` against its base, 1000 games (about 15 min). Fails only when the PR is significantly weaker. Reports in the run's summary, JSON files in the `match` artifact |
 | `deny.yml` (Dependencies) | Every pull request and every push to `main`; advisories only: every Monday and by hand | `cargo deny check` of the crates in `Cargo.lock` with the rules in `deny.toml` |
+| `coverage.yml` (Coverage) | Pull requests that change Rust code, the parity fixtures or the coverage tools; every push to `main`; by hand | Line coverage per crate and the files with the most uncovered lines, in the run's summary; the HTML report in the `coverage` artifact. No threshold: it fails only when a test fails. The slow parity test files listed in `.config/nextest.toml` are left out |
 
-`review.yml`, `match.yml` and `deny.yml` are not required checks. By hand
-(Actions, Run workflow, on `main` or a branch) `review.yml` and `match.yml`
-take a `base` revision (default `origin/main`) and a game count. Built `rev=` engines are cached by base SHA
-(`actions/cache` of `~/.cache/gomoku-match`, saved also when the review or
+`review.yml`, `match.yml`, `deny.yml` and `coverage.yml` are not required
+checks. By hand (Actions, Run workflow, on `main` or a branch) `review.yml`
+and `match.yml` take a `base` revision (default `origin/main`) and a game
+count. Built `rev=` engines are cached by base SHA (`actions/cache` of `~/.cache/gomoku-match`, saved also when the review or
 match fails). A pull request's cache entry is visible only to that pull
 request, and a new base starts from an empty cache (about 20 s to build).
 These two workflows run the engines with `config=.github/gomoku-ci.toml`, a file

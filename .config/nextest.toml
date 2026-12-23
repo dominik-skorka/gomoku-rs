@@ -1,0 +1,19 @@
+# `cargo test` runs all tests; nextest is used only where every test needs a
+# process of its own (#100).
+
+[profile.coverage]
+fail-fast = false
+# Searches run several times slower with coverage counters, so the slow parity
+# test files are left out. CI's `test` job runs them.
+default-filter = """
+not (package(gomoku-brain) & (
+    binary(parity_alphabeta)
+    | binary(parity_alphabeta_basic)
+    | binary(parity_alphabeta_defence)
+    | binary(parity_alphabeta_vcf)
+    | binary(parity_alphabeta_vcf_games)
+    | binary(parity_brains)
+    | binary(parity_decision_paths)
+    | binary(probe_threads)
+))
+"""
