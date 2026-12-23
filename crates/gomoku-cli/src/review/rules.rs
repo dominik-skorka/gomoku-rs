@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use gomoku_core::{Move, Stone};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 use crate::pyfmt::py_str;
@@ -136,7 +137,93 @@ pub fn nearby(moves: &[Cell], size: usize, radius: usize) -> Vec<Cell> {
 }
 
 /// One retry variant: its name and the settings it overrides.
-pub type Variant = (&'static str, Map<String, Json>);
+pub type Variant = (&'static str, Overrides);
+
+/// Settings changed for a retry; an absent one keeps the brain's value.
+///
+/// The field order is the key order of the retry request (Python's).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Overrides {
+    /// Nodes of the proof-number search (`threat`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pns_nodes: Option<i64>,
+    /// Seconds of the proof-number search (`threat`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pns_time_s: Option<f64>,
+    /// Depth of the VCT search (`threat`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vct_depth: Option<i64>,
+    /// Search depth.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depth: Option<i64>,
+    /// Branching cap (`alphabeta`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_candidates: Option<i64>,
+    /// The alpha-beta fallback of `threat`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<FallbackOverrides>,
+}
+
+/// The `fallback` table of [`Overrides`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct FallbackOverrides {
+    /// Search depth.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depth: Option<i64>,
+    /// Branching cap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_candidates: Option<i64>,
+}
+
+impl Overrides {
+    /// The overrides as the JSON table of a retry request, without the
+    /// absent settings.
+    ///
+    /// # Panics
+    ///
+    /// Never: a struct of numbers serializes to a table.
+    #[must_use]
+    pub fn to_json(&self) -> Map<String, Json> {
+        match serde_json::to_value(self) {
+            Ok(Json::Object(table)) => table,
+            other => unreachable!("overrides are a table, got {other:?}"),
+        }
+    }
+}
+
+/// The settings of `threat` that its variants build on.
+///
+/// Not `gomoku_brain::ThreatSettings`: the engine may be built from another
+/// revision (`rev=`) with other settings, so the rest is ignored.
+#[derive(Deserialize)]
+struct ThreatBase {
+    depth: i64,
+    pns_nodes: i64,
+    pns_time_s: f64,
+    threat_search: String,
+    vct_depth: i64,
+    fallback: Option<FallbackBase>,
+}
+
+#[derive(Deserialize)]
+struct FallbackBase {
+    depth: i64,
+    max_candidates: i64,
+}
+
+/// The settings of the other searches that their variants build on.
+#[derive(Deserialize)]
+struct SearchBase {
+    depth: i64,
+    /// `alphabeta` only.
+    max_candidates: Option<i64>,
+}
+
+/// Why a brain's settings cannot be escalated: a setting that the variants
+/// build on is missing or has the wrong type.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct EscalationError(#[from] serde_json::Error);
 
 /// Larger-budget settings to retry a blunder with, cheapest first
 /// (Python's `escalations`). The overrides merge into the brain's
@@ -145,99 +232,97 @@ pub type Variant = (&'static str, Map<String, Json>);
 ///
 /// # Errors
 ///
-/// A setting the variants build on is missing or not a number.
+/// A setting the variants build on is missing or has the wrong type.
 pub fn escalations(
     brain_type: &str,
     settings: &Map<String, Json>,
 ) -> Result<Vec<Variant>, EscalationError> {
-    let mut variants = Vec::new();
-    match brain_type {
-        "threat" => {
-            let mut threat = Map::new();
-            threat.insert(
-                "pns_nodes".into(),
-                py_min_int(mul(&number(settings, "pns_nodes")?, 10)?, 10_000_000),
-            );
-            threat.insert(
-                "pns_time_s".into(),
-                py_min_float(mul(&number(settings, "pns_time_s")?, 4)?, 60.0),
-            );
-            if settings.get("threat_search").and_then(Json::as_str) == Some("vct") {
-                threat.insert(
-                    "vct_depth".into(),
-                    py_min_int(add(&number(settings, "vct_depth")?, 4)?, 30),
-                );
-            }
-            let (deeper, wider) = match settings.get("fallback").filter(|f| !f.is_null()) {
-                Some(Json::Object(fallback)) => (
-                    table([(
-                        "fallback",
-                        Json::Object(table([(
-                            "depth",
-                            py_min_int(add(&number(fallback, "depth")?, 1)?, 10),
-                        )])),
-                    )]),
-                    table([(
-                        "fallback",
-                        Json::Object(table([(
-                            "max_candidates",
-                            py_min_int(mul(&number(fallback, "max_candidates")?, 2)?, 60),
-                        )])),
-                    )]),
-                ),
-                Some(_) => return Err(EscalationError::FallbackNotTable),
-                // A fallback table replaces the top-level depth, so keep it.
-                None => {
-                    let depth = number(settings, "depth")?;
-                    (
-                        table([("depth", py_min_int(add(&depth, 1)?, 10))]),
-                        table([(
-                            "fallback",
-                            Json::Object(table([
-                                ("depth", depth),
-                                ("max_candidates", Json::from(40)),
-                            ])),
-                        )]),
-                    )
-                }
-            };
-            let mut combined = threat.clone();
-            combined.extend(deeper.clone());
-            let mut fallback = match deeper.get("fallback") {
-                Some(Json::Object(f)) => f.clone(),
-                _ => Map::new(),
-            };
-            if let Some(Json::Object(f)) = wider.get("fallback") {
-                fallback.extend(f.clone());
-            }
-            combined.insert("fallback".into(), Json::Object(fallback));
-            variants = vec![
-                ("more_pns", threat),
-                ("deeper", deeper),
-                ("wider", wider),
-                ("all", combined),
-            ];
-        }
-        "alphabeta" | "negamax" | "minimax" => {
-            let deeper = table([(
-                "depth",
-                py_min_int(add(&number(settings, "depth")?, 1)?, 10),
-            )]);
-            variants.push(("deeper", deeper.clone()));
-            if settings.contains_key("max_candidates") {
-                let wider = table([(
-                    "max_candidates",
-                    py_min_int(mul(&number(settings, "max_candidates")?, 2)?, 60),
-                )]);
-                let mut all = deeper;
-                all.extend(wider.clone());
-                variants.push(("wider", wider));
-                variants.push(("all", all));
-            }
-        }
-        _ => {}
-    }
-    Ok(variants)
+    Ok(match brain_type {
+        "threat" => threat_variants(&ThreatBase::deserialize(settings)?),
+        "alphabeta" | "negamax" | "minimax" => search_variants(&SearchBase::deserialize(settings)?),
+        _ => Vec::new(),
+    })
+}
+
+fn threat_variants(base: &ThreatBase) -> Vec<Variant> {
+    let more_pns = Overrides {
+        pns_nodes: Some(base.pns_nodes.saturating_mul(10).min(10_000_000)),
+        pns_time_s: Some((base.pns_time_s * 4.0).min(60.0)),
+        vct_depth: (base.threat_search == "vct").then(|| base.vct_depth.saturating_add(4).min(30)),
+        ..Overrides::default()
+    };
+    let (deeper, wider, all) = if let Some(fallback) = &base.fallback {
+        let depth = Some(one_deeper(fallback.depth));
+        let max_candidates = Some(twice_as_wide(fallback.max_candidates));
+        let only = |depth, max_candidates| Overrides {
+            fallback: Some(FallbackOverrides {
+                depth,
+                max_candidates,
+            }),
+            ..Overrides::default()
+        };
+        (
+            only(depth, None),
+            only(None, max_candidates),
+            only(depth, max_candidates),
+        )
+    } else {
+        let deeper = Overrides {
+            depth: Some(one_deeper(base.depth)),
+            ..Overrides::default()
+        };
+        let wider = Overrides {
+            // A fallback table replaces the top-level depth, so keep it.
+            fallback: Some(FallbackOverrides {
+                depth: Some(base.depth),
+                max_candidates: Some(40),
+            }),
+            ..Overrides::default()
+        };
+        let all = Overrides {
+            depth: deeper.depth,
+            ..wider.clone()
+        };
+        (deeper, wider, all)
+    };
+    let all = Overrides {
+        depth: all.depth,
+        fallback: all.fallback,
+        ..more_pns.clone()
+    };
+    vec![
+        ("more_pns", more_pns),
+        ("deeper", deeper),
+        ("wider", wider),
+        ("all", all),
+    ]
+}
+
+fn search_variants(base: &SearchBase) -> Vec<Variant> {
+    let deeper = Overrides {
+        depth: Some(one_deeper(base.depth)),
+        ..Overrides::default()
+    };
+    let Some(max_candidates) = base.max_candidates else {
+        return vec![("deeper", deeper)];
+    };
+    let wider = Overrides {
+        max_candidates: Some(twice_as_wide(max_candidates)),
+        ..Overrides::default()
+    };
+    let all = Overrides {
+        depth: deeper.depth,
+        ..wider.clone()
+    };
+    vec![("deeper", deeper), ("wider", wider), ("all", all)]
+}
+
+fn one_deeper(depth: i64) -> i64 {
+    depth.saturating_add(1).min(10)
+}
+
+fn twice_as_wide(max_candidates: i64) -> i64 {
+    max_candidates.saturating_mul(2).min(60)
 }
 
 /// Overrides as `key=value, table.key=value` (Python's `_describe`).
@@ -257,105 +342,10 @@ fn describe_with(overrides: &Map<String, Json>, prefix: &str) -> String {
         .join(", ")
 }
 
-fn table<const N: usize>(items: [(&str, Json); N]) -> Map<String, Json> {
-    items.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
-}
-
-/// Why a brain's settings cannot be escalated.
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
-pub enum EscalationError {
-    /// A setting the variants build on is absent.
-    #[error("setting {0} is missing")]
-    Missing(String),
-    /// A setting the variants build on is not a number.
-    #[error("setting {key} is not a number: {value}")]
-    NotANumber {
-        /// The setting.
-        key: String,
-        /// Its value.
-        value: Json,
-    },
-    /// `fallback` is neither a table nor `null`.
-    #[error("fallback is not a table")]
-    FallbackNotTable,
-    /// An escalated integer does not fit in 64 bits.
-    #[error("{value} {op} {k} overflows")]
-    Overflow {
-        /// The setting's value.
-        value: i64,
-        /// `*` or `+`.
-        op: char,
-        /// The factor or term.
-        k: i64,
-    },
-}
-
-fn number(settings: &Map<String, Json>, key: &str) -> Result<Json, EscalationError> {
-    match settings.get(key) {
-        Some(value @ Json::Number(_)) => Ok(value.clone()),
-        Some(other) => Err(EscalationError::NotANumber {
-            key: key.to_owned(),
-            value: other.clone(),
-        }),
-        None => Err(EscalationError::Missing(key.to_owned())),
-    }
-}
-
-/// Python's `value * k`: an `int` stays an `int`.
-fn mul(value: &Json, k: i64) -> Result<Json, EscalationError> {
-    match value.as_i64() {
-        Some(i) => i
-            .checked_mul(k)
-            .map(Json::from)
-            .ok_or(EscalationError::Overflow {
-                value: i,
-                op: '*',
-                k,
-            }),
-        #[allow(clippy::cast_precision_loss, reason = "small factors")]
-        None => Ok(Json::from(value.as_f64().unwrap_or(f64::NAN) * k as f64)),
-    }
-}
-
-/// Python's `value + k`.
-fn add(value: &Json, k: i64) -> Result<Json, EscalationError> {
-    match value.as_i64() {
-        Some(i) => i
-            .checked_add(k)
-            .map(Json::from)
-            .ok_or(EscalationError::Overflow {
-                value: i,
-                op: '+',
-                k,
-            }),
-        #[allow(clippy::cast_precision_loss, reason = "small terms")]
-        None => Ok(Json::from(value.as_f64().unwrap_or(f64::NAN) + k as f64)),
-    }
-}
-
-/// Python's `min(value, cap)` with an `int` cap: `value` unless the cap
-/// is smaller.
-fn py_min_int(value: Json, cap: i64) -> Json {
-    #[allow(clippy::cast_precision_loss, reason = "caps are small")]
-    let smaller = match value.as_i64() {
-        Some(i) => cap < i,
-        None => (cap as f64) < value.as_f64().unwrap_or(f64::NAN),
-    };
-    if smaller { Json::from(cap) } else { value }
-}
-
-/// Python's `min(value, cap)` with a `float` cap.
-fn py_min_float(value: Json, cap: f64) -> Json {
-    #[allow(clippy::cast_precision_loss, reason = "compared as Python does")]
-    let v = value
-        .as_i64()
-        .map_or_else(|| value.as_f64().unwrap_or(f64::NAN), |i| i as f64);
-    if cap < v { Json::from(cap) } else { value }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::client::EngineError;
 
     const SIZE: usize = 15;
     const FOUR: [Cell; 8] = [
@@ -402,7 +392,7 @@ mod tests {
         let variants = escalations("threat", &settings).unwrap();
         let shown: Vec<(&str, String)> = variants
             .iter()
-            .map(|(n, o)| (*n, Json::Object(o.clone()).to_string()))
+            .map(|(n, o)| (*n, Json::Object(o.to_json()).to_string()))
             .collect();
         assert_eq!(
             shown,
@@ -418,7 +408,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            describe(&variants[3].1),
+            describe(&variants[3].1.to_json()),
             "pns_nodes=100000, pns_time_s=20.0, fallback.depth=6, fallback.max_candidates=24"
         );
     }
@@ -431,15 +421,15 @@ mod tests {
         );
         let variants = escalations("threat", &settings).unwrap();
         assert_eq!(
-            Json::Object(variants[0].1.clone()).to_string(),
+            Json::Object(variants[0].1.to_json()).to_string(),
             r#"{"pns_nodes":100000,"pns_time_s":60.0,"vct_depth":16}"#
         );
         assert_eq!(
-            Json::Object(variants[1].1.clone()).to_string(),
+            Json::Object(variants[1].1.to_json()).to_string(),
             r#"{"depth":5}"#
         );
         assert_eq!(
-            Json::Object(variants[3].1.clone()).to_string(),
+            Json::Object(variants[3].1.to_json()).to_string(),
             r#"{"pns_nodes":100000,"pns_time_s":60.0,"vct_depth":16,"depth":5,"fallback":{"depth":4,"max_candidates":40}}"#
         );
     }
@@ -461,5 +451,33 @@ mod tests {
         assert_eq!(names("random", "{}"), [] as [&str; 0]);
         assert_eq!(names("alphabeta_basic", r#"{"depth": 3}"#), [] as [&str; 0]);
         assert!(escalations("minimax", &json("{}")).is_err());
+    }
+
+    /// An engine of another revision (`rev=`) may have other settings.
+    #[test]
+    fn unknown_settings_are_ignored() {
+        let settings = json(r#"{"depth": 4, "max_candidates": 20, "not_in_this_build": [1]}"#);
+        let variants = escalations("alphabeta", &settings).unwrap();
+        assert_eq!(
+            describe(&variants[2].1.to_json()),
+            "depth=5, max_candidates=40"
+        );
+    }
+
+    #[test]
+    fn a_missing_setting_names_the_brain_and_the_setting() {
+        let message = |brain_type: &str, settings: &str| {
+            let source = escalations(brain_type, &json(settings)).unwrap_err();
+            let brain_type = brain_type.to_owned();
+            EngineError::Escalation { brain_type, source }.to_string()
+        };
+        assert_eq!(
+            message("minimax", "{}"),
+            "Cannot escalate minimax: missing field `depth`"
+        );
+        assert_eq!(
+            message("threat", r#"{"depth": 4, "pns_time_s": 5.0}"#),
+            "Cannot escalate threat: missing field `pns_nodes`"
+        );
     }
 }
