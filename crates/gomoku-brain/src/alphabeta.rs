@@ -27,6 +27,7 @@ use crate::alphabeta_quiescence::{
     INFINITY, MAX_QS_DEPTH, MAX_QS_FORCED_PLIES, QuiesceCtx, WIN, quiesce,
 };
 use crate::alphabeta_root::{RootVcfLimits, root_vcf, selective_pns};
+use crate::alphabeta_settings::AlphaBetaSettings;
 use crate::decision_path::{Choice, Decide, DecisionPath, PathSlot};
 use crate::error::BrainError;
 use crate::opening::{deduplicate_by_symmetry, lookup_opening_book};
@@ -35,7 +36,7 @@ use crate::search::{SearchOutcome, check_depth, check_side};
 use crate::search_budget::{Clock, SearchBudget, SearchTimeout, monotonic_clock};
 use crate::search_state::SearchState;
 use crate::strategies::{
-    Evaluator, EvaluatorName, MoveGenerator, MoveGeneratorName, PatternEvaluator, RadiusGenerator,
+    Evaluator, MoveGenerator, MoveGeneratorName, PatternEvaluator, RadiusGenerator,
 };
 use crate::threat_detect::find_winning_move;
 use crate::zobrist::{Bound, TranspositionTable};
@@ -103,120 +104,6 @@ impl DefencePolicy {
     }
 }
 
-/// Settings of the `alphabeta` brain: Python's `AlphaBetaBrainSettings`,
-/// with Python's defaults.
-///
-/// The search uses every field but `top_candidates` (diagnostics). Python's
-/// `opening_book` path is not stored: only its default `""` is accepted
-/// (#34).
-///
-/// The fields are public; [`crate::resolve_spec`] checks Python's ranges.
-/// Out-of-range values set in code do not panic; [`AlphaBetaBrain::search`]
-/// rejects a depth outside 1-10.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AlphaBetaSettings {
-    /// How the root VCF pre-check chooses among several breakers of the
-    /// opponent's VCF (default `baseline`).
-    pub defence_policy: DefencePolicy,
-    /// Deepest iteration in plies (1-10, default 4).
-    pub depth: u8,
-    /// Candidates a diagnostics ranking records (1-50, default 10;
-    /// diagnostics are not ported yet).
-    pub top_candidates: u8,
-    /// Root VCF search depth (0-40, default 0 = off); also turns on the
-    /// selective PNS.
-    pub vcf_depth: u8,
-    /// VCF depth inside quiescence (0-40, default 0 = off).
-    pub qs_vcf_depth: u8,
-    /// Order deep nodes' threats (fours, blocks, forks) before other moves
-    /// (default true).
-    pub threat_ordering: bool,
-    /// Extra plies allowed along one line for four-threat moves (0-8,
-    /// default 0).
-    pub threat_extensions: u8,
-    /// Null-move pruning (default false).
-    pub null_move_pruning: bool,
-    /// Depth reduction of the null-move search (1-4, default 2).
-    pub null_move_reduction: u8,
-    /// Late move reductions (default false).
-    pub lmr: bool,
-    /// Move index from which late moves are reduced (2-10, default 3).
-    pub lmr_threshold: usize,
-    /// Smallest depth that reduces late moves after the early game (2-10,
-    /// default 3; 2 in the early game).
-    pub lmr_min_depth: u8,
-    /// Candidate radius in the early game (1-2, default 1).
-    pub early_game_radius: usize,
-    /// Stone count up to which the game is early (2-15, default 6).
-    pub early_game_threshold: usize,
-    /// Branching cap in the early game (5-20, default 10).
-    pub early_game_max_candidates: usize,
-    /// [`lmr_threshold`](Self::lmr_threshold) in the early game (1-10,
-    /// default 2).
-    pub early_game_lmr_threshold: usize,
-    /// Futility margin in the early game (200-1500, default 800).
-    pub early_game_futility_margin: i64,
-    /// Branching cap after the early game (5-60, default 20).
-    pub max_candidates: usize,
-    /// Futility margin after the early game (200-5000, default 1500).
-    pub futility_margin: i64,
-    /// Nodes at least this deep order moves by evaluation, shallower ones
-    /// by pattern priors (1-11, default 3).
-    pub eval_ordering_depth: u8,
-    /// Seconds per move (0-600, default 0 = no limit, #20).
-    pub time_limit_s: f64,
-    /// PNS budget for competing live threes (0-1,000,000, default 0 = off;
-    /// needs `vcf_depth > 0`).
-    pub selective_pns_nodes: u32,
-    /// PNS budget per VCF breaker probe (0-1,000,000, default 0 = no
-    /// probes).
-    pub vcf_breaker_pns_nodes: u32,
-    /// Time cap of the breaker probes or comparison in seconds (0.1-60,
-    /// default 2.0).
-    pub vcf_breaker_time_s: f64,
-    /// Threads of the breaker probes (1-64, default 1).
-    pub probe_threads: u8,
-    /// Static evaluation (default `pattern`).
-    pub evaluator: EvaluatorName,
-    /// Candidate moves (default `radius`), made at the early and the
-    /// midgame radius.
-    pub move_generator: MoveGeneratorName,
-}
-
-impl Default for AlphaBetaSettings {
-    fn default() -> Self {
-        Self {
-            defence_policy: DefencePolicy::Baseline,
-            depth: 4,
-            top_candidates: 10,
-            vcf_depth: 0,
-            qs_vcf_depth: 0,
-            threat_ordering: true,
-            threat_extensions: 0,
-            null_move_pruning: false,
-            null_move_reduction: 2,
-            lmr: false,
-            lmr_threshold: 3,
-            lmr_min_depth: 3,
-            early_game_radius: 1,
-            early_game_threshold: 6,
-            early_game_max_candidates: 10,
-            early_game_lmr_threshold: 2,
-            early_game_futility_margin: 800,
-            max_candidates: 20,
-            futility_margin: 1500,
-            eval_ordering_depth: 3,
-            time_limit_s: 0.0,
-            selective_pns_nodes: 0,
-            vcf_breaker_pns_nodes: 0,
-            vcf_breaker_time_s: 2.0,
-            probe_threads: 1,
-            evaluator: EvaluatorName::default(),
-            move_generator: MoveGeneratorName::default(),
-        }
-    }
-}
-
 /// Alpha-beta search with Python's `alphabeta` enhancements.
 ///
 /// `E` scores positions; `midgame` and `early` generate the candidates
@@ -254,7 +141,7 @@ impl AlphaBetaBrain {
             settings,
             evaluator: settings.evaluator.evaluator(),
             midgame: generator(MIDGAME_RADIUS),
-            early: generator(settings.early_game_radius),
+            early: generator(settings.early_game.radius),
         }
     }
 }
@@ -570,9 +457,9 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
         if s.vcf_depth > 0 {
             let limits = RootVcfLimits {
                 vcf_depth: u32::from(s.vcf_depth),
-                breaker_nodes: s.vcf_breaker_pns_nodes as usize,
-                breaker_time_s: s.vcf_breaker_time_s,
-                probe_threads: s.probe_threads,
+                breaker_nodes: s.breaker_probes.pns_nodes as usize,
+                breaker_time_s: s.breaker_probes.time_s,
+                probe_threads: s.breaker_probes.threads,
             };
             let rank = |moves: &[Move], stage: SearchBudget<'_>| {
                 self.search_defence(board, stone, moves, stage)
@@ -882,14 +769,14 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
         }
 
         // Null move: pass, and prune if a reduced search still fails high.
-        if settings.null_move_pruning
+        if settings.null_move.enabled
             && allow_null
             && depth >= 3
             && alpha.checked_add(1) == Some(beta)
             && self.state.stone_count() >= 4
             && self.cached_eval(stone) >= beta
         {
-            let null_depth = (depth - 1 - i32::from(settings.null_move_reduction)).max(0);
+            let null_depth = (depth - 1 - i32::from(settings.null_move.reduction)).max(0);
             self.state.pass_turn();
             let null_child = if null_depth <= 0 {
                 self.quiesce(-beta, -beta + 1, opponent)
@@ -903,7 +790,7 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
             }
         }
 
-        let is_early = self.state.stone_count() <= settings.early_game_threshold;
+        let is_early = self.state.stone_count() <= settings.early_game.max_stones;
         // A constrained root searches its given moves, uncapped and without
         // futility pruning (Python's `root_moves is not None`).
         let root_moves = if root { self.root_moves.clone() } else { None };
@@ -915,16 +802,16 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
         }
         let (futility_margin, lmr_threshold, lmr_min_depth, cap) = if is_early {
             (
-                settings.early_game_futility_margin,
-                settings.early_game_lmr_threshold,
+                settings.early_game.futility_margin,
+                settings.early_game.lmr_threshold,
                 2,
-                settings.early_game_max_candidates,
+                settings.early_game.max_candidates,
             )
         } else {
             (
                 settings.futility_margin,
-                settings.lmr_threshold,
-                i32::from(settings.lmr_min_depth),
+                settings.lmr.threshold,
+                i32::from(settings.lmr.min_depth),
                 settings.max_candidates,
             )
         };
@@ -1001,7 +888,7 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
             let mut child_depth = depth - 1;
             let mut child_ext = ext_left;
             let mut is_threat = false;
-            if (ext_left > 0 || settings.lmr) && depth >= 2 {
+            if (ext_left > 0 || settings.lmr.enabled) && depth >= 2 {
                 is_threat =
                     four_threat.unwrap_or_else(|| is_four_threat_move(&self.state, mv, stone));
                 if (is_threat || own_four) && ext_left > 0 {
@@ -1079,7 +966,8 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
                 .0);
         }
         let settings = self.brain.settings;
-        let reduced = settings.lmr && depth >= lmr_min_depth && i >= lmr_threshold && !is_tactical;
+        let reduced =
+            settings.lmr.enabled && depth >= lmr_min_depth && i >= lmr_threshold && !is_tactical;
         let scout_depth = if reduced {
             (child_depth - 1).max(1)
         } else {
@@ -1232,6 +1120,8 @@ mod tests {
     use gomoku_core::Board;
 
     use super::*;
+    use crate::alphabeta_settings::{EarlyGame, Lmr, NullMove};
+    use crate::strategies::EvaluatorName;
     use crate::zobrist::hash_board;
 
     const X: Stone = Stone::Black;
@@ -1256,24 +1146,24 @@ mod tests {
     fn defaults_are_pythons() {
         let s = AlphaBetaSettings::default();
         assert_eq!(s.depth, 4);
-        assert!(s.threat_ordering && !s.null_move_pruning && !s.lmr);
-        assert_eq!((s.threat_extensions, s.null_move_reduction), (0, 2));
-        assert_eq!((s.lmr_threshold, s.lmr_min_depth), (3, 3));
-        assert_eq!((s.early_game_radius, s.early_game_threshold), (1, 6));
+        assert!(s.threat_ordering && !s.null_move.enabled && !s.lmr.enabled);
+        assert_eq!((s.threat_extensions, s.null_move.reduction), (0, 2));
+        assert_eq!((s.lmr.threshold, s.lmr.min_depth), (3, 3));
+        assert_eq!((s.early_game.radius, s.early_game.max_stones), (1, 6));
         assert_eq!(
-            (s.early_game_max_candidates, s.early_game_lmr_threshold),
+            (s.early_game.max_candidates, s.early_game.lmr_threshold),
             (10, 2)
         );
         assert_eq!(
-            (s.early_game_futility_margin, s.futility_margin),
+            (s.early_game.futility_margin, s.futility_margin),
             (800, 1500)
         );
         assert_eq!((s.max_candidates, s.eval_ordering_depth), (20, 3));
         assert_eq!(s.defence_policy, DefencePolicy::Baseline);
         assert_eq!((s.top_candidates, s.vcf_depth, s.qs_vcf_depth), (10, 0, 0));
-        assert_eq!((s.selective_pns_nodes, s.vcf_breaker_pns_nodes), (0, 0));
-        assert_eq!((s.time_limit_s, s.vcf_breaker_time_s), (0.0, 2.0));
-        assert_eq!(s.probe_threads, 1);
+        assert_eq!((s.selective_pns_nodes, s.breaker_probes.pns_nodes), (0, 0));
+        assert_eq!((s.time_limit_s, s.breaker_probes.time_s), (0.0, 2.0));
+        assert_eq!(s.breaker_probes.threads, 1);
     }
 
     #[test]
@@ -1441,7 +1331,10 @@ mod tests {
             (8, 6, O),
         ]);
         let brain = AlphaBetaBrain::new(AlphaBetaSettings {
-            null_move_pruning: true,
+            null_move: NullMove {
+                enabled: true,
+                ..NullMove::default()
+            },
             ..settings(4)
         });
         let mut s = search_on(&brain, &b, X);
@@ -1513,8 +1406,14 @@ mod tests {
         let brain = AlphaBetaBrain::new(AlphaBetaSettings {
             qs_vcf_depth: 12,
             threat_extensions: 2,
-            null_move_pruning: true,
-            lmr: true,
+            null_move: NullMove {
+                enabled: true,
+                ..NullMove::default()
+            },
+            lmr: Lmr {
+                enabled: true,
+                ..Lmr::default()
+            },
             evaluator: EvaluatorName::PatternOpen3,
             ..settings(4)
         });
@@ -1572,7 +1471,10 @@ mod tests {
         for eval_ordering_depth in [1, 3] {
             let brain = AlphaBetaBrain::new(AlphaBetaSettings {
                 eval_ordering_depth,
-                lmr: true,
+                lmr: Lmr {
+                    enabled: true,
+                    ..Lmr::default()
+                },
                 ..settings(2)
             });
             for (stones, mover, ext_left, expected, name) in cases {
@@ -1618,9 +1520,15 @@ mod tests {
         for eval_ordering_depth in [1, 4] {
             let brain = AlphaBetaBrain::new(AlphaBetaSettings {
                 eval_ordering_depth,
-                lmr: true,
-                lmr_threshold: 1,
-                early_game_threshold: 0,
+                lmr: Lmr {
+                    enabled: true,
+                    threshold: 1,
+                    ..Lmr::default()
+                },
+                early_game: EarlyGame {
+                    max_stones: 0,
+                    ..EarlyGame::default()
+                },
                 ..settings(3)
             });
             for (stones, expected) in [("G6 G7 G8", (2, 1)), ("G5 G6 G7", (3, 1))] {
@@ -1687,8 +1595,14 @@ mod tests {
     fn extreme_windows_do_not_overflow() {
         let b = board(&[(7, 7, X), (7, 8, O), (8, 8, X), (6, 6, O), (9, 9, X)]);
         let brain = AlphaBetaBrain::new(AlphaBetaSettings {
-            lmr: true,
-            null_move_pruning: true,
+            lmr: Lmr {
+                enabled: true,
+                ..Lmr::default()
+            },
+            null_move: NullMove {
+                enabled: true,
+                ..NullMove::default()
+            },
             threat_extensions: 2,
             ..settings(3)
         });
@@ -1743,11 +1657,15 @@ mod tests {
         let all_on = AlphaBetaSettings {
             depth: 4,
             threat_extensions: 2,
-            null_move_pruning: true,
-            null_move_reduction: 1,
-            lmr: true,
-            lmr_threshold: 2,
-            lmr_min_depth: 2,
+            null_move: NullMove {
+                enabled: true,
+                reduction: 1,
+            },
+            lmr: Lmr {
+                enabled: true,
+                threshold: 2,
+                min_depth: 2,
+            },
             eval_ordering_depth: 2,
             ..AlphaBetaSettings::default()
         };
@@ -1983,7 +1901,10 @@ mod tests {
         let b = four_to_block();
         let brain = AlphaBetaBrain::new(AlphaBetaSettings {
             max_candidates: 5,
-            early_game_max_candidates: 5,
+            early_game: EarlyGame {
+                max_candidates: 5,
+                ..EarlyGame::default()
+            },
             ..settings(2)
         });
         let list = [

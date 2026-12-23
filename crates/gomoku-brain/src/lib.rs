@@ -48,6 +48,7 @@ mod alphabeta_basic;
 pub mod alphabeta_ordering;
 pub mod alphabeta_quiescence;
 pub mod alphabeta_root;
+mod alphabeta_settings;
 pub mod candidates;
 pub mod decision_path;
 pub mod defence;
@@ -76,10 +77,9 @@ pub mod threat_search;
 pub mod threat_space;
 pub mod zobrist;
 
-pub use alphabeta::{
-    AlphaBetaBrain, AlphaBetaSettings, DefencePolicy, MIDGAME_RADIUS, emergency_move,
-};
+pub use alphabeta::{AlphaBetaBrain, DefencePolicy, MIDGAME_RADIUS, emergency_move};
 pub use alphabeta_basic::AlphaBetaBasicBrain;
+pub use alphabeta_settings::{AlphaBetaSettings, BreakerProbes, EarlyGame, Lmr, NullMove};
 pub use decision_path::{Choice, Decide, DecisionPath};
 pub use error::BrainError;
 pub use minimax::MinimaxBrain;

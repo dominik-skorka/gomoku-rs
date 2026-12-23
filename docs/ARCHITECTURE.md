@@ -242,6 +242,11 @@ flowchart LR
 
 A new setting is a field of its struct, its default and one line in the list.
 
+The lists hold the names used outside the crate, which are Python's. A Rust
+field may sit elsewhere: `alphabeta_settings.rs` groups related settings
+(`lmr_threshold` is stored in `lmr.threshold`), while the keys in
+`gomoku.toml`, overrides, recordings and the REST API stay flat.
+
 ## Main types
 
 | Type | Crate | Role | Python |
@@ -276,7 +281,7 @@ A new setting is a field of its struct, its default and one line in the list.
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
 | `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
 | `AlphaBetaBasicBrain<E, G>` | brain | Rust only (`alphabeta_basic`): negamax with a fail-soft alpha-beta window, no move ordering or tables; same move and score as negamax, fewer positions | none |
-| `AlphaBetaBrain<E, G>`, `AlphaBetaSettings`, `DefencePolicy`, `emergency_move` | brain | `alphabeta` with its time limit: book, the root stages, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions (the mover's fours, split or not, and blocks of an unbroken four), quiescence (with its VCF probe); Python's moves (`alphabeta.json`, `alphabeta_vcf.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; only the file `opening_book` is not ported (#34). `search_on_budget` (a caller's budget) and `search_defence` (a constrained root) for the `threat` brain; `emergency_move` its last resort | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
+| `AlphaBetaBrain<E, G>`, `AlphaBetaSettings` with `NullMove`, `Lmr`, `EarlyGame` and `BreakerProbes`, `DefencePolicy`, `emergency_move` | brain | `alphabeta` with its time limit: book, the root stages, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions (the mover's fours, split or not, and blocks of an unbroken four), quiescence (with its VCF probe); Python's moves (`alphabeta.json`, `alphabeta_vcf.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; settings that belong together are grouped in types of their own (#97); only the file `opening_book` is not ported (#34). `search_on_budget` (a caller's budget) and `search_defence` (a constrained root) for the `threat` brain; `emergency_move` its last resort | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
 | `ThreatBrain`, `ThreatSettings`, `ThreatSpaces`, `ThreatAttack`, `ThreatDefence`, `ThreatForks`, `ThreatSearchKind` | brain | The `threat` brain and its settings with the nested `threats` tables and the optional `fallback` (`AlphaBetaSettings`); `choose_with_clock` on an injected clock, `decide_move` / `decide_with_clock` with the decision path; Python's moves (`threat.json`) and paths (`decision_paths.json`) | `gomoku_brain.threat`, `gomoku.settings.ThreatBrainSettings` |
 | `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock; `expired()` and `checkpoint()` never read it without a limit, `checkpoint()` returns `Err(SearchTimeout)` once it has passed; `child(seconds)` a shorter deadline within it; `shortened(seconds)` an earlier one without a read; `remaining()` the seconds left; `deadline()` | `gomoku_brain.search_budget` |
 | `SearchOutcome` | brain | `search()` result of negamax, `alphabeta_basic` and `alphabeta`: move, score, positions searched, decision path (`alphabeta` only) | none |

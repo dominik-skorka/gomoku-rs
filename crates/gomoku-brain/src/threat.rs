@@ -33,8 +33,9 @@ use std::mem;
 
 use gomoku_core::{Board, Move, Player, SearchBoard, Stone};
 
-use crate::alphabeta::{AlphaBetaBrain, AlphaBetaSettings, DefencePolicy, emergency_move};
+use crate::alphabeta::{AlphaBetaBrain, DefencePolicy, emergency_move};
 use crate::alphabeta_ordering::{ScoringTimeout, scored_moves};
+use crate::alphabeta_settings::AlphaBetaSettings;
 use crate::candidates::radius;
 use crate::decision_path::{Choice, Decide, DecisionPath, PathSlot};
 use crate::defence::{DefenceLimits, compare_breakers};

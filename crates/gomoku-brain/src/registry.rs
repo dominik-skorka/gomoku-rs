@@ -11,8 +11,9 @@
 use serde_json::{Map, Value as Json};
 use toml::Table;
 
-use crate::alphabeta::{AlphaBetaBrain, AlphaBetaSettings};
+use crate::alphabeta::AlphaBetaBrain;
 use crate::alphabeta_basic::AlphaBetaBasicBrain;
+use crate::alphabeta_settings::AlphaBetaSettings;
 use crate::decision_path::Decide;
 use crate::error::BrainError;
 use crate::minimax::MinimaxBrain;

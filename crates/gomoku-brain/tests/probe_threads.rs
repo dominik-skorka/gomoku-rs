@@ -14,7 +14,8 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use gomoku_brain::{
-    AlphaBetaBrain, AlphaBetaSettings, DecisionPath, DefencePolicy, ThreatBrain, ThreatSettings,
+    AlphaBetaBrain, AlphaBetaSettings, BreakerProbes, DecisionPath, DefencePolicy, ThreatBrain,
+    ThreatSettings,
 };
 use gomoku_core::{Board, Move, Stone};
 use serde_json::Value;
@@ -43,9 +44,11 @@ fn alphabeta(settings: &Value, threads: u8, board: &Board, side: Stone) -> Choic
     let outcome = AlphaBetaBrain::new(AlphaBetaSettings {
         // The other policies compare the breakers on one thread.
         defence_policy: DefencePolicy::Baseline,
-        vcf_breaker_pns_nodes: 10_000,
-        vcf_breaker_time_s: 60.0,
-        probe_threads: threads,
+        breaker_probes: BreakerProbes {
+            pns_nodes: 10_000,
+            time_s: 60.0,
+            threads,
+        },
         ..common::alphabeta_spec(settings)
     })
     .search(board, side)
@@ -196,11 +199,14 @@ fn alphabeta_probes_on_threads() {
         (11, 9),
         (3, 11),
     ]);
-    let run = |probe_threads| {
+    let run = |threads| {
         let settings = AlphaBetaSettings {
             vcf_depth: 20,
-            vcf_breaker_pns_nodes: 10_000,
-            probe_threads,
+            breaker_probes: BreakerProbes {
+                pns_nodes: 10_000,
+                threads,
+                ..BreakerProbes::default()
+            },
             ..AlphaBetaSettings::default()
         };
         count_reads(|clock| {

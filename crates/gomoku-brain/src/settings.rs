@@ -7,7 +7,8 @@
 
 use serde_json::Value as Json;
 
-use crate::alphabeta::{AlphaBetaSettings, DefencePolicy};
+use crate::alphabeta::DefencePolicy;
+use crate::alphabeta_settings::AlphaBetaSettings;
 use crate::error::BrainError;
 use crate::search::{DEPTH_RANGE, SearchSettings};
 use crate::settings_table::{Field, NameSchema, Named, Settings, names, schema, server_only};
@@ -60,23 +61,23 @@ impl Settings for AlphaBetaSettings {
         Field::<Self>::int("qs_vcf_depth", 0..=40, |s| &mut s.qs_vcf_depth),
         Field::<Self>::bool("threat_ordering", |s| &mut s.threat_ordering),
         Field::<Self>::int("threat_extensions", 0..=8, |s| &mut s.threat_extensions),
-        Field::<Self>::bool("null_move_pruning", |s| &mut s.null_move_pruning),
-        Field::<Self>::int("null_move_reduction", 1..=4, |s| &mut s.null_move_reduction),
-        Field::<Self>::bool("lmr", |s| &mut s.lmr),
-        Field::<Self>::int("lmr_threshold", 2..=10, |s| &mut s.lmr_threshold),
-        Field::<Self>::int("lmr_min_depth", 2..=10, |s| &mut s.lmr_min_depth),
-        Field::<Self>::int("early_game_radius", 1..=2, |s| &mut s.early_game_radius),
+        Field::<Self>::bool("null_move_pruning", |s| &mut s.null_move.enabled),
+        Field::<Self>::int("null_move_reduction", 1..=4, |s| &mut s.null_move.reduction),
+        Field::<Self>::bool("lmr", |s| &mut s.lmr.enabled),
+        Field::<Self>::int("lmr_threshold", 2..=10, |s| &mut s.lmr.threshold),
+        Field::<Self>::int("lmr_min_depth", 2..=10, |s| &mut s.lmr.min_depth),
+        Field::<Self>::int("early_game_radius", 1..=2, |s| &mut s.early_game.radius),
         Field::<Self>::int("early_game_threshold", 2..=15, |s| {
-            &mut s.early_game_threshold
+            &mut s.early_game.max_stones
         }),
         Field::<Self>::int("early_game_max_candidates", 5..=20, |s| {
-            &mut s.early_game_max_candidates
+            &mut s.early_game.max_candidates
         }),
         Field::<Self>::int("early_game_lmr_threshold", 1..=10, |s| {
-            &mut s.early_game_lmr_threshold
+            &mut s.early_game.lmr_threshold
         }),
         Field::<Self>::int("early_game_futility_margin", 200..=1500, |s| {
-            &mut s.early_game_futility_margin
+            &mut s.early_game.futility_margin
         }),
         Field::<Self>::int("max_candidates", 5..=60, |s| &mut s.max_candidates)
             .describe("Branching cap after the early game."),
@@ -102,7 +103,7 @@ impl Settings for AlphaBetaSettings {
              0. Zero disables.",
         ),
         Field::<Self>::int("vcf_breaker_pns_nodes", 0..=1_000_000, |s| {
-            &mut s.vcf_breaker_pns_nodes
+            &mut s.breaker_probes.pns_nodes
         })
         .describe(
             "When the opponent has a VCF, PNS budget per breaker for checking it leaves \
@@ -110,10 +111,10 @@ impl Settings for AlphaBetaSettings {
              evaluation only.",
         ),
         Field::<Self>::float("vcf_breaker_time_s", 0.1..=60.0, |s| {
-            &mut s.vcf_breaker_time_s
+            &mut s.breaker_probes.time_s
         })
         .describe("Time cap for all the breaker probes of one move."),
-        Field::<Self>::int("probe_threads", 1..=64, |s| &mut s.probe_threads)
+        Field::<Self>::int("probe_threads", 1..=64, |s| &mut s.breaker_probes.threads)
             .describe(PROBE_THREADS),
         Field::<Self>::name("evaluator", |s| &mut s.evaluator).describe(EVALUATOR),
         Field::<Self>::name("move_generator", |s| &mut s.move_generator).describe(MOVE_GENERATOR),

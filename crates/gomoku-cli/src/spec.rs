@@ -748,7 +748,7 @@ mod tests {
         else {
             panic!("parallel probes are ported (#68)");
         };
-        assert_eq!(alphabeta.probe_threads, 4);
+        assert_eq!(alphabeta.breaker_probes.threads, 4);
         let table = brains("[brains.t]\ntype = \"threat\"\nprobe_threads = 2\n");
         let Ok(Resolved::Brain(BrainSpec::Threat(threat))) =
             resolve_text("t,fallback.probe_threads=64", &table)
@@ -756,7 +756,7 @@ mod tests {
             panic!("parallel probes are ported (#68)");
         };
         assert_eq!(threat.probe_threads, 2);
-        assert_eq!(threat.fallback.map(|f| f.probe_threads), Some(64));
+        assert_eq!(threat.fallback.map(|f| f.breaker_probes.threads), Some(64));
     }
 
     #[test]
