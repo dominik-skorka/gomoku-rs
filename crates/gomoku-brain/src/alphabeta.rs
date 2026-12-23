@@ -108,7 +108,7 @@ impl DefencePolicy {
 ///
 /// `E` scores positions; `midgame` and `early` generate the candidates
 /// after and during the early game (Python makes its generator at radius
-/// 2 and at `early_game.radius`).
+/// 2 and at `early_game_radius`).
 ///
 /// # Examples
 ///

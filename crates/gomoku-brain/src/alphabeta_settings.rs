@@ -15,6 +15,11 @@ use crate::strategies::{EvaluatorName, MoveGeneratorName};
 /// `opening_book` path is not stored: only its default `""` is accepted
 /// (#34).
 ///
+/// Settings that belong together are grouped ([`NullMove`], [`Lmr`],
+/// [`EarlyGame`], [`BreakerProbes`]). The fields of a group name their key
+/// in `gomoku.toml`, overrides and the REST API, where all settings are
+/// flat.
+///
 /// The fields are public; [`crate::resolve_spec`] checks Python's ranges.
 /// Out-of-range values set in code do not panic;
 /// [`AlphaBetaBrain::search`](crate::AlphaBetaBrain::search) rejects a depth
