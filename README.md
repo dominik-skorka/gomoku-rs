@@ -392,6 +392,7 @@ lines that a branch changes, as CI does:
 ```bash
 cargo install --locked cargo-mutants@27.1.0 cargo-nextest@0.9.154
 rm -rf target/mutants  # the last result
+mkdir -p target
 git diff origin/main...HEAD > target/changes.diff
 python3 tools/mutants/mutants.py run --output target/mutants/0 -- --in-diff target/changes.diff &&
   python3 tools/mutants/mutants.py summary --diff target/mutants
