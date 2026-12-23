@@ -8,11 +8,17 @@ targets = ["x86_64-unknown-linux-gnu"]
 all-features = true
 
 [advisories]
-# Vulnerabilities, unsound and unmaintained crates fail by default. Accept one
-# only with a reason: `ignore = [{ id = "RUSTSEC-...", reason = "..." }]`.
+# Vulnerabilities always fail. Unsound and unmaintained crates fail by default
+# only as direct dependencies; "all" covers the whole Cargo.lock. Accept an
+# advisory only with a reason:
+# `ignore = [{ id = "RUSTSEC-...", reason = "..." }]`.
+unmaintained = "all"
+unsound = "all"
 yanked = "deny"
 
 [licenses]
+# Crates used only by tests too.
+include-dev = true
 allow = [
     "Apache-2.0",
     "BSD-3-Clause", # matchit
@@ -24,6 +30,7 @@ allow = [
 [bans]
 # Two versions of one crate need a `skip` entry with a reason.
 multiple-versions = "deny"
+multiple-versions-include-dev = true
 wildcards = "deny"
 # The workspace's own crates depend on each other by path, without a version.
 allow-wildcard-paths = true
