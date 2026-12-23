@@ -607,6 +607,26 @@ exported from Python by `tools/parity/export_fixtures.py` are replayed by the
 tests of each crate; see [PARITY.md](PARITY.md) for the procedure and the
 accepted differences.
 
+## Property tests
+
+`tests/properties.rs` in `gomoku-core`, `gomoku-brain` and `gomoku-api` checks
+rules that hold for every input on inputs made by `proptest`: wins, cell
+notation and recordings; threats of turned and mirrored boards,
+`alphabeta_basic` against `negamax`, brain settings; bodies of `POST /v1/move`.
+Each test also counts its interesting cases (boards with threats, requests that
+get a move), so that it cannot pass by trying only empty ones.
+
+The seed is fixed in `.cargo/config.toml`, so every run tries the same cases,
+here and in CI. To try others, or to repeat a failure found that way, set it:
+
+```bash
+PROPTEST_RNG_SEED=5 cargo test --workspace --locked --test properties
+```
+
+A failure prints the smallest failing input that `proptest` found. Keep that
+input as an ordinary test next to the code that was wrong. `proptest` writes
+no files of failing seeds.
+
 ## Decisions
 
 - [ADR 0001](adr/0001-workspace-layout.md): workspace with three crates.

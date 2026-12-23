@@ -1,0 +1,6 @@
+# The property tests (`crates/*/tests/properties.rs`) try the same cases on
+# every run, so a red test means that the program changed. To try others:
+# `PROPTEST_RNG_SEED=<number> cargo test --test properties`; a variable that is
+# already set is kept.
+[env]
+PROPTEST_RNG_SEED = "101"
