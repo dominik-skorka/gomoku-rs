@@ -105,11 +105,15 @@ selective_pns_nodes = 200_000
 
 # When the opponent has a VCF, PNS budget per VCF breaker for checking it
 # leaves the opponent no other forced win (breakers tried best evaluation
-# first, sharing a vcf_breaker_time_s budget).  0 picks by evaluation only.
+# first, sharing a vcf_breaker_time_s budget).  0 picks by evaluation only,
+# or with defence_policy = "constrained" by the search only.  That policy uses
+# at most 10_000.
 # 10_000 beat 0 by +56 Elo (95% interval +29 to +84, 300 games), with no
 # extra think time; 30_000 ran out of time on a position 10_000 solved.
 # Default: 0 | Valid range: 0–1_000_000
 vcf_breaker_pns_nodes = 10_000
+# Time for the probes, and with defence_policy = "constrained" also for the
+# search after them: the probes then get at most 60%.
 # Default: 2.0 | Valid range: 0.1–60.0
 vcf_breaker_time_s = 2.0
 
@@ -121,13 +125,15 @@ vcf_breaker_time_s = 2.0
 # interval +33 to +56, 1,000 games) at the same think time (314 vs 324 ms per
 # move with 4 games at once).  A search before the probes, as threat's
 # defence_search_time_s does, was not shown to be better (+15, -7 to +37, 300
-# games) and took longer.
+# games) and took longer.  A search cut off by the time can choose another
+# reply on a slower or faster computer.
 # Default: "baseline" | Valid values: "baseline", "adaptive", "constrained",
 # "fixed"
 defence_policy = "constrained"
 
 # Threads that probe candidate moves in parallel for the opponent's forced
-# win (the VCF breaker probes above).  The move is the same as with 1
+# win (the VCF breaker probes above).  Only with defence_policy = "baseline";
+# the other policies probe on one thread.  The move is the same as with 1
 # thread unless a time limit is reached (vcf_breaker_time_s counts too).
 # Use at most the number of cores, and 1 in matches with several --jobs,
 # which already use them.

@@ -39,8 +39,28 @@ const UNCLEAR: Moves = [
     (5, 2),
 ];
 
-/// The best reply by the static evaluation, (4, 4), loses; the probes show
-/// that and find (4, 6) safe.
+/// The search prefers (8, 10), which a probe proves lost; no reply is shown
+/// to be safe.
+const PROVED_LOSS: Moves = [
+    (5, 4),
+    (9, 9),
+    (9, 7),
+    (10, 10),
+    (10, 7),
+    (9, 5),
+    (8, 9),
+    (11, 7),
+    (8, 8),
+    (10, 6),
+    (12, 8),
+    (11, 6),
+    (8, 6),
+    (8, 4),
+    (7, 3),
+];
+
+/// The probes show (4, 6) safe. The best reply by the static evaluation,
+/// (4, 4), loses.
 const SAFE_REPLY: Moves = [
     (9, 4),
     (5, 6),
@@ -59,6 +79,9 @@ const SAFE_REPLY: Moves = [
     (9, 2),
 ];
 
+/// Node limit of each probe.
+const PROBE_NODES: u32 = 2_000;
+
 /// Seconds that the counting clock moves at each read.
 const TICK_S: f64 = 1e-3;
 
@@ -74,27 +97,30 @@ fn board(moves: &Moves) -> Board {
     board
 }
 
-/// The move, which must be a reply to the win by fours, and the seconds it
-/// took on a counting clock.
-fn reply(moves: &Moves, policy: DefencePolicy, pns_nodes: u32, time_limit_s: f64) -> (Move, f64) {
-    let reads = Cell::new(0_u32);
-    let clock = || {
-        reads.set(reads.get() + 1);
-        f64::from(reads.get()) * TICK_S
-    };
-    let settings = AlphaBetaSettings {
+fn settings(policy: DefencePolicy, time_limit_s: f64) -> AlphaBetaSettings {
+    AlphaBetaSettings {
         depth: 3,
         vcf_depth: 12,
         time_limit_s,
         defence_policy: policy,
         breaker_probes: BreakerProbes {
-            pns_nodes,
+            pns_nodes: PROBE_NODES,
             time_s: 60.0,
             threads: 1,
         },
         ..AlphaBetaSettings::default()
+    }
+}
+
+/// The move, which must be a reply to the win by fours, and the seconds it
+/// took on a counting clock.
+fn reply(moves: &Moves, policy: DefencePolicy, time_limit_s: f64) -> (Move, f64) {
+    let reads = Cell::new(0_u32);
+    let clock = || {
+        reads.set(reads.get() + 1);
+        f64::from(reads.get()) * TICK_S
     };
-    let outcome = AlphaBetaBrain::new(settings)
+    let outcome = AlphaBetaBrain::new(settings(policy, time_limit_s))
         .search_with_clock(&board(moves), Stone::White, &clock)
         .expect("a move");
     if time_limit_s == 0.0 {
@@ -103,15 +129,15 @@ fn reply(moves: &Moves, policy: DefencePolicy, pns_nodes: u32, time_limit_s: f64
     (outcome.best_move, f64::from(reads.get()) * TICK_S)
 }
 
-/// Does Black have a proved win after White's `reply`?
-fn loses(moves: &Moves, reply: Move) -> bool {
+/// Does a search of `nodes` nodes prove a win of Black after White's
+/// `reply`?
+fn loses(moves: &Moves, reply: Move, nodes: usize) -> bool {
     let after = board(moves)
         .place_stone(reply, Stone::White)
         .expect("a free cell");
     let limits = PnsLimits {
-        max_nodes: 100_000,
+        max_nodes: nodes,
         max_time_s: 60.0,
-        check_root_counterattacks: true,
         ..PnsLimits::default()
     };
     let status = pns_threat_status(
@@ -126,39 +152,44 @@ fn loses(moves: &Moves, reply: Move) -> bool {
 
 #[test]
 fn an_unclear_reply_is_chosen_by_the_search() {
-    let (baseline, _) = reply(&UNCLEAR, DefencePolicy::Baseline, 2_000, 0.0);
+    let (baseline, _) = reply(&UNCLEAR, DefencePolicy::Baseline, 0.0);
     assert_eq!(baseline, Move::new(7, 4));
-    assert!(loses(&UNCLEAR, baseline));
-    let (searched, _) = reply(&UNCLEAR, DefencePolicy::Constrained, 2_000, 0.0);
+    assert!(loses(&UNCLEAR, baseline, 100_000));
+    let (searched, _) = reply(&UNCLEAR, DefencePolicy::Constrained, 0.0);
     assert_eq!(searched, Move::new(10, 2));
-    assert!(!loses(&UNCLEAR, searched));
+    // Not proved lost; it is not shown to be safe either.
+    assert!(!loses(&UNCLEAR, searched, 100_000));
 }
 
+/// The search does not get a reply that a probe proves lost, although it
+/// would prefer it.
 #[test]
 fn a_reply_with_a_proved_loss_is_not_played() {
-    let by_evaluation = Move::new(4, 4);
-    assert_eq!(
-        reply(&SAFE_REPLY, DefencePolicy::Baseline, 0, 0.0).0,
-        by_evaluation
+    let (lost, played) = (Move::new(8, 10), Move::new(8, 7));
+    assert!(loses(&PROVED_LOSS, lost, PROBE_NODES as usize));
+    let brain = AlphaBetaBrain::new(settings(DefencePolicy::Constrained, 0.0));
+    let preferred = brain.search_defence(
+        &board(&PROVED_LOSS),
+        Stone::White,
+        &[played, lost],
+        SearchBudget::UNLIMITED,
     );
-    assert!(loses(&SAFE_REPLY, by_evaluation));
-    let (played, _) = reply(&SAFE_REPLY, DefencePolicy::Constrained, 2_000, 0.0);
-    assert_eq!(played, Move::new(4, 6));
-    assert!(!loses(&SAFE_REPLY, played));
+    assert_eq!(preferred, Some(lost));
+    let (reply, _) = reply(&PROVED_LOSS, DefencePolicy::Constrained, 0.0);
+    assert_eq!(reply, played);
 }
 
-/// The comparison ends in time, and wherever `baseline` finds the safe
-/// reply, `constrained` finds it too.
+/// In this position the comparison ends in time, and at every limit where
+/// `baseline` avoids the losing reply, `constrained` avoids it too.
 #[test]
 fn a_time_limit_keeps_the_safe_reply() {
     let policies = [DefencePolicy::Baseline, DefencePolicy::Constrained];
     let mut safe = 0;
     for limit in [0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 30.0] {
-        let [baseline, constrained] =
-            policies.map(|policy| reply(&SAFE_REPLY, policy, 2_000, limit));
+        let [baseline, constrained] = policies.map(|policy| reply(&SAFE_REPLY, policy, limit));
         assert!(constrained.1 < limit + 0.1, "{limit} s: {}", constrained.1);
-        if !loses(&SAFE_REPLY, baseline.0) {
-            assert!(!loses(&SAFE_REPLY, constrained.0), "{limit} s");
+        if !loses(&SAFE_REPLY, baseline.0, 100_000) {
+            assert!(!loses(&SAFE_REPLY, constrained.0, 100_000), "{limit} s");
             safe += 1;
         }
     }
