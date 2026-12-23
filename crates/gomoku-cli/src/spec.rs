@@ -796,15 +796,17 @@ mod tests {
     }
 
     #[test]
-    fn threat_recording_settings_are_pythons_model_dump() {
+    fn threat_recording_settings_are_pythons_model_dump_and_the_rust_only_one() {
         let resolved = resolve_text("threat,depth=5", &Table::new()).unwrap();
         let json = serde_json::to_string(&resolved.settings_json()).unwrap();
-        // Python's ThreatBrainSettings(depth=5).model_dump().
+        // Python's ThreatBrainSettings(depth=5).model_dump(), and
+        // `defence_search_time_s`, which only Rust has (#113).
         assert_eq!(
             json,
             concat!(
                 r#"{"defence_policy":"baseline","depth":5,"vcf_depth":20,"vct_depth":12,"#,
                 r#""threat_search":"pns","pns_nodes":10000,"time_limit_s":0.0,"pns_time_s":5.0,"#,
+                r#""defence_search_time_s":0.0,"#,
                 r#""probe_threads":1,"threats":{"own":{"fours":true,"split_fours":true,"#,
                 r#""threes":true,"split_threes":false},"opponent":{"fours":true,"#,
                 r#""split_fours":true,"threes":true,"split_threes":false},"defence":{"#,

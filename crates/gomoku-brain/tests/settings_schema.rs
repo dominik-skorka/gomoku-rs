@@ -125,7 +125,7 @@ fn schemas_state_what_the_parser_accepts() {
         let schema = settings_schema(brain_type).unwrap();
         check(brain_type, &schema, &schema, &mut Vec::new())
     });
-    // Without the server-only settings: 3 of alphabeta, 1 + 3 of threat.
+    // Without the server-only settings: 3 of alphabeta, 2 + 3 of threat.
     // threat has 8 of its own, 16 threat flags and the 25 of its fallback.
     assert_eq!(counts, [25, 3, 3, 3, 0, 49]);
 }
@@ -159,6 +159,7 @@ fn names_and_server_only_settings_follow_the_tables() {
         server_only_settings("threat"),
         [
             vec!["defence_policy"],
+            vec!["defence_search_time_s"],
             vec!["fallback", "defence_policy"],
             vec!["fallback", "top_candidates"],
             vec!["fallback", "opening_book"],

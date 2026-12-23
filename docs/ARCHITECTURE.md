@@ -217,7 +217,11 @@ cells, and otherwise the `alphabeta` fallback on the move's remaining time
 (`search_on_budget`), with `emergency_move` last. When the tactical time
 runs out first, `reserved_defence` looks for the opponent's VCF before the
 fallback, on half of the time left and at most 0.1 s, and plays a breaker
-if it finds one (#66). A private `Decision`
+if it finds one (#66). With `defence_search_time_s` above 0 (#113, Rust
+only) both answers to a forced win first run the fallback's
+`search_defence` over the scored replies, for that time and at most a third
+of the tactical time left, and probe the reply it prefers first; the static
+evaluation alone picks replies that are safe but passive. A private `Decision`
 value holds what one move shares: both sides' `SearchState`s, the VCF
 cache every search of the move reuses, and the two budgets (the tactical
 steps stop 10% of `time_limit_s` early, `SearchBudget::shortened`). The

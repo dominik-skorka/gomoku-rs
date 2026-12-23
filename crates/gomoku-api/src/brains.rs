@@ -400,6 +400,22 @@ mod tests {
     }
 
     #[test]
+    fn the_time_of_the_defence_search_belongs_to_the_server() {
+        let toml = "[own]\ntype = \"threat\"\ndefence_search_time_s = 1.5\n";
+        let Ok(BrainSpec::Threat(settings)) = selected("own", &json!({"depth": 2}), toml, 5.0)
+        else {
+            panic!("the overrides are valid");
+        };
+        assert_eq!((settings.depth, settings.defence_search_time_s), (2, 1.5));
+        assert_eq!(
+            selected("own", &json!({"defence_search_time_s": 9.0}), toml, 5.0),
+            Err(ApiError::ServerOnly(vec![
+                "defence_search_time_s".to_owned()
+            ]))
+        );
+    }
+
+    #[test]
     fn an_opening_book_is_refused_with_the_other_server_settings() {
         // The dot must not be taken for the start of a setting's path.
         let toml = "[\"a.b\"]\ntype = \"threat\"\n";

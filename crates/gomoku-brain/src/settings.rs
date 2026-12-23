@@ -200,6 +200,10 @@ impl Settings for ThreatSettings {
              the CLI limit.",
         ),
         Field::<Self>::float("pns_time_s", 0.1..=60.0, |s| &mut s.pns_time_s),
+        Field::<Self>::float("defence_search_time_s", 0.0..=60.0, |s| {
+            &mut s.defence_search_time_s
+        })
+        .server_only(),
         Field::<Self>::int("probe_threads", 1..=64, |s| &mut s.probe_threads)
             .describe(PROBE_THREADS),
         Field::<Self>::table("threats", |s| &mut s.threats).describe(

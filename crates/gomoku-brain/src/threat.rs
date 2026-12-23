@@ -26,6 +26,9 @@
 //! With `probe_threads` above 1 the replies to the opponent's forced win are
 //! probed in parallel on the real clock (#68), without Python's reserve of
 //! up to 30 ms for garbage collection pauses.
+//! With `defence_search_time_s` above 0 the replies of steps 4 and 5 are not
+//! probed in the order of their static evaluation alone: the fallback
+//! searches them first, and its choice is probed first (#113, Rust only).
 //! Not ported: diagnostics and Logfire.
 
 use std::collections::HashSet;
@@ -75,6 +78,10 @@ const FORK_PNS_NODES: usize = 60_000;
 
 /// Share of the fork budget for the constrained search of alternatives.
 const FORK_SEARCH_SHARE: f64 = 0.6;
+
+/// Most of the tactical time left that the search of the replies may take
+/// (`defence_search_time_s`); the probes after it keep the rest.
+const DEFENCE_SEARCH_SHARE: f64 = 1.0 / 3.0;
 
 /// Share of `time_limit_s` that bounds our own PNS under combined pressure.
 const OWN_PNS_PRESSURE_SHARE: f64 = 0.4;
@@ -255,6 +262,12 @@ pub struct ThreatSettings {
     /// Seconds for each PNS stage and for the reply probes (0.1-60,
     /// default 5).
     pub pns_time_s: f64,
+    /// Seconds for the fallback's search of our replies to the opponent's
+    /// forced win (0-60; 0, the default, means no search). The reply it
+    /// prefers is probed first; a reply shown to lose is still not played.
+    /// Under a time limit the search gets at most a third of the time left
+    /// for the tactical steps. Rust only (#113).
+    pub defence_search_time_s: f64,
     /// Threads that probe our replies to the opponent's forced win (1-64,
     /// default 1). More threads give the same move, sooner, unless a time
     /// limit, `pns_time_s` included, cuts the probes off.
@@ -277,6 +290,7 @@ impl Default for ThreatSettings {
             pns_nodes: 10_000,
             time_limit_s: 0.0,
             pns_time_s: 5.0,
+            defence_search_time_s: 0.0,
             probe_threads: 1,
             threats: ThreatSpaces::default(),
             fallback: None,
@@ -874,6 +888,7 @@ impl<'c> Decision<'_, 'c> {
             Err(ScoringTimeout { .. }) if self.board.is_valid_move(attack) => return Ok(attack),
             Err(ScoringTimeout { .. }) => return Err(Interrupt::Timeout),
         };
+        let scored = self.searched_first(scored);
         let mut eligible = Vec::new();
         let (safe, mut unproven) = self.probe_breakers(&scored, true, Some(&mut eligible));
         if let Some(mv) = safe {
@@ -905,7 +920,30 @@ impl<'c> Decision<'_, 'c> {
             .fallback_move(self.board, stone, self.tactics, &mut self.path)
     }
 
-    /// Probe the scored replies, best first, for the opponent's forced win
+    /// `scored` with the reply that the fallback's search prefers first and
+    /// the others in their order; unchanged when `defence_search_time_s` is
+    /// 0, there is no choice, or no iteration completes in its time.
+    fn searched_first(&self, mut scored: Vec<(i64, Move)>) -> Vec<(i64, Move)> {
+        let limit = self.settings().defence_search_time_s;
+        if limit <= 0.0 || scored.len() < 2 {
+            return scored;
+        }
+        let fallback = &self.brain.fallback;
+        let moves: Vec<Move> = scored
+            .iter()
+            .map(|&(_, mv)| mv)
+            .take(fallback.settings().max_candidates)
+            .collect();
+        let share = self.tactics.remaining() * DEFENCE_SEARCH_SHARE;
+        let budget = self.tactics.child(limit.min(share));
+        let preferred = fallback.search_defence(self.board, self.stone, &moves, budget);
+        if let Some(at) = scored.iter().position(|&(_, mv)| Some(mv) == preferred) {
+            scored[..=at].rotate_right(1);
+        }
+        scored
+    }
+
+    /// Probe the scored replies, in their order, for the opponent's forced win
     /// (Python's `_probe_breakers`): the first reply after which it has
     /// none in its threat space, and the best whose probe ran out of time.
     ///
@@ -1155,6 +1193,7 @@ impl<'c> Decision<'_, 'c> {
             Ok(scored) => scored,
             Err(ScoringTimeout { best }) => return Ok(best.unwrap_or(preferred)),
         };
+        let scored = self.searched_first(scored);
         let (safe, unproven) = self.probe_breakers(&scored, false, None);
         Ok(safe
             .or(unproven)

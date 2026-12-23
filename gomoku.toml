@@ -19,7 +19,8 @@
 #
 # The aliases and their values are copied from the Python reference
 # implementation's gomoku.toml (dominik-skorka/gomoku at 22e8a0f), except
-# pns_nodes and probe_threads of [brains.threat], tuned in Rust (#69),
+# pns_nodes and probe_threads of [brains.threat], tuned in Rust (#69), its
+# defence_search_time_s, which Python does not have (#113),
 # depth, qs_vcf_depth and time_limit_s of [brains.alphabeta] (#82), and
 # [brains.threat.fallback] except its evaluator (#93).  The
 # Elo measurements in the comments were made in Python unless they say Rust.
@@ -258,6 +259,16 @@ pns_nodes = 480_000
 # more in the 1,000 games above.
 # Default: 5.0 | Valid range: 0.1–60.0
 pns_time_s = 5.0
+
+# Rust only (#113).  When the opponent has a forced win, let the alpha-beta
+# fallback search our replies for at most this many seconds and probe the one
+# it prefers first.  0: probe them in the order of their static evaluation,
+# as Python does, which picks safe but passive replies.  A reply shown to
+# lose is not played either way.  Under a time limit the search gets at most a
+# third of the time left for the tactical steps.  A search cut off by the time
+# can choose another reply on a slower or faster computer.
+# Default: 0 (off) | Valid range: 0–60
+defence_search_time_s = 1.0
 
 # Threads that probe candidate moves in parallel for the opponent's forced
 # win (breaker probes after a VCT / VCF threat).  The move is the same as
