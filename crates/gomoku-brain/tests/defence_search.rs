@@ -100,6 +100,26 @@ const LOSING: [Case; 2] = [
     },
 ];
 
+/// The search prefers the first reply by the static evaluation, (5, 6), and
+/// it loses.
+const SAME_FIRST: Case = Case {
+    path: DecisionPath::VcfAwareSearch,
+    moves: &[
+        (6, 9),
+        (9, 5),
+        (4, 4),
+        (9, 7),
+        (6, 7),
+        (7, 6),
+        (4, 7),
+        (9, 6),
+        (9, 8),
+        (6, 6),
+    ],
+    by_evaluation: (8, 6),
+    by_search: (5, 6),
+};
+
 fn at((row, col): (u8, u8)) -> Move {
     Move::new(row, col)
 }
@@ -253,8 +273,8 @@ fn under_a_time_limit_the_probes_keep_their_share() {
 }
 
 /// A probe of a losing reply that does not end in time must not keep the
-/// safe one from being probed: where `threat` finds it without the search,
-/// it finds it with the search too.
+/// safe one from being probed: where `threat` finds it without the search
+/// here, it finds it with the search too.
 #[test]
 fn a_slow_probe_of_the_searched_reply_leaves_time_for_the_others() {
     let mut safe = Vec::new();
@@ -278,6 +298,26 @@ fn a_slow_probe_of_the_searched_reply_leaves_time_for_the_others() {
     let by_fours = [1, 2, 3, 4, 5, 7, 10].map(|limit| (0, limit));
     let with_threes = [3, 4, 5].map(|limit| (1, limit));
     assert_eq!(safe, [&by_fours[..], &with_threes].concat());
+}
+
+/// A search that keeps the order must not add a probe that is cut off and
+/// starts again: it would take the time of the safe reply.
+#[test]
+fn a_search_that_keeps_the_order_costs_no_second_probe() {
+    for limit in [5.0, 7.0] {
+        for defence_search_time_s in [0.0, 60.0] {
+            let limited = ThreatSettings {
+                time_limit_s: limit,
+                pns_time_s: 5.0,
+                ..settings(defence_search_time_s)
+            };
+            let (choice, _) = timed(&SAME_FIRST, limited);
+            assert_eq!(choice.path, Some(SAME_FIRST.path));
+            assert_eq!(choice.mv, at(SAME_FIRST.by_evaluation), "{limit} s");
+        }
+    }
+    assert!(loses(&SAME_FIRST, SAME_FIRST.by_search));
+    assert!(!loses(&SAME_FIRST, SAME_FIRST.by_evaluation));
 }
 
 #[test]

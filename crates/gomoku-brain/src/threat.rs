@@ -936,8 +936,10 @@ impl<'c> Decision<'_, 'c> {
     /// leaves time for the others in their own order: a safe one is returned
     /// to be played, one that loses is left out.
     ///
-    /// Nothing changes when the setting is 0, there is no choice, or no
-    /// iteration completes in time.
+    /// Nothing changes when the setting is 0, there is no choice, no iteration
+    /// completes in time, or the search prefers the reply that is first
+    /// anyway: a probe of it that is cut off here would start again later and
+    /// take the time of the others.
     fn search_replies(&mut self, scored: &mut Vec<(i64, Move)>) -> Option<Move> {
         let s = *self.settings();
         if s.defence_search_time_s <= 0.0 || scored.len() < 2 {
@@ -953,7 +955,7 @@ impl<'c> Decision<'_, 'c> {
         let budget = self.tactics.child(s.defence_search_time_s.min(most));
         let preferred = fallback.search_defence(self.board, self.stone, &moves, budget)?;
         let at = scored.iter().position(|&(_, mv)| mv == preferred)?;
-        if s.time_limit_s == 0.0 {
+        if s.time_limit_s == 0.0 || at == 0 {
             scored[..=at].rotate_right(1);
             return None;
         }
