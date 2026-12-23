@@ -89,13 +89,20 @@ def second_pass(missed: list[str], folder: Path, deadline: float) -> str:
     return cargo_mutants(folder, ALL_PROFILE, args, deadline)
 
 
+def all_but(chosen: list[str], listing: str) -> list[str]:
+    every = set(listing.splitlines())
+    if unknown := set(chosen) - every:
+        sys.exit(f"cargo mutants --list does not name these changes: {sorted(unknown)}")
+    return sorted(every - set(chosen))
+
+
 def skip_all_but(chosen: list[str], folder: Path) -> None:
     """Make `--iterate` try only `chosen`: it skips what an earlier run in the
     folder has caught. (`--re` cannot choose them, because cargo-mutants 27.1.0
     does not apply it to deleted struct fields.)"""
-    command = ["cargo", "mutants", "--list", "--no-config"]
-    every = subprocess.run(command, check=True, capture_output=True, text=True).stdout
-    caught = sorted(set(every.splitlines()) - set(chosen))
+    command = ["cargo", "mutants", "--list", "--no-config", "--colors", "never"]
+    listing = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+    caught = all_but(chosen, listing)
     earlier = folder / "mutants.out"
     earlier.mkdir(parents=True)
     (earlier / "caught.txt").write_text("".join(f"{name}\n" for name in caught), encoding="utf-8")

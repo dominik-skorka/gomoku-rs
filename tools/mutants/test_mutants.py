@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mutants import ALL, FAST, STATE, summary
+from mutants import ALL, FAST, STATE, all_but, summary
 
 BOARD, RULES = "crates/core/src/board.rs", "crates/core/src/rules.rs"
 CAUGHT, MISSED, SLOW, UNVIABLE = (
@@ -77,6 +77,17 @@ class SummaryTest(unittest.TestCase):
 
     def test_no_run_at_all_is_incomplete(self) -> None:
         self.assertFalse(summary(self.folder, 1)[1])
+
+
+class SelectionTest(unittest.TestCase):
+    def test_the_second_pass_skips_all_other_changes(self) -> None:
+        listing = f"{CAUGHT}\n{MISSED}\n{SLOW}\n"
+        self.assertEqual(all_but([MISSED], listing), [CAUGHT, SLOW])
+
+    def test_an_unknown_change_is_an_error(self) -> None:
+        # For example when the list has colour codes.
+        with self.assertRaises(SystemExit):
+            all_but([MISSED], f"\x1b[1m{MISSED}\x1b[0m\n")
 
 
 if __name__ == "__main__":
