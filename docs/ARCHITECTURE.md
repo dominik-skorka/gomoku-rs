@@ -221,7 +221,8 @@ if it finds one (#66). With `defence_search_time_s` above 0 (#113, Rust
 only) both answers to a forced win first run the fallback's
 `search_defence` over the scored replies, for that time and at most a third
 of the tactical time left, and probe the reply it prefers first (under a
-time limit on half of the rest, so that the other replies keep time); the
+time limit on half of the rest, if the order changes, so that the other
+replies keep time); the
 static evaluation alone picks replies that are safe but passive. The answer
 to a VCF does so only with the `baseline` `defence_policy`. A private `Decision`
 value holds what one move shares: both sides' `SearchState`s, the VCF
