@@ -16,6 +16,7 @@
 | `tests/fixtures/parity/` | Golden parity fixtures exported from the Python implementation (created in #3) | none |
 | `tools/parity/` | Fixture generator run against the Python repository (procedure in `docs/PARITY.md`) | none |
 | `tools/e2e/` | Browser check of the web frontend against `gomoku-api`, run by hand (#79) | none |
+| `tools/coverage/` | Summary of the coverage report for CI (#100) | none |
 | `Dockerfile`, `tools/image/` | Container image of `gomoku-api` and the check that CI runs on it (#94) | `packages/gomoku-fastapi/Dockerfile` |
 | `gomoku.toml` | Repository configuration with the Python brain aliases (#59) | `gomoku.toml` |
 | `docs/` | Architecture, parity verification, ADRs (`docs/adr/`) | `docs/` |
@@ -32,7 +33,7 @@ Before changes, read `README.md`, `docs/ARCHITECTURE.md` (created in #5; until t
 | `threat` | Threat detection, VCF/VCT, PNS, probe and defence, `threat` brain, `alphabeta` root VCF/PNS (#27) | Done except the file opening book (#34, deferred) |
 | `match` / `review` | Engine worker, `rev=` cache, `match`, decision paths, `review`, CI workflows (#43) | Done |
 | REST API | The endpoints the existing web frontend uses, compatible with Python's API (#75) | Done |
-| Later | `mcts`, file opening book (#34), quality tooling (bench/perf CI, proptest, coverage, mutants) | Not started |
+| Later | `mcts`, file opening book (#34), quality tooling (bench/perf CI, proptest, mutants) | Not started |
 
 Do not implement scope outside the accepted issue's phase or parent issue.
 
@@ -82,6 +83,7 @@ If CI commands change, follow CI. If the pinned toolchain cannot be installed, r
 | `review.yml` | PR changing `crates/`, `Cargo.*` or the toolchain; manual | `gomoku review`: 20 games, `threat` at the PR base (`rev=`) versus the PR head |
 | `match.yml` | PR label `match`; manual | 20-game review gate, then `gomoku match`: 1000 games with `--fail-if-weaker` |
 | `deny.yml` | PR, push to `main`; advisories only: weekly, manual | `cargo deny check` with the rules in `deny.toml` (not a required check) |
+| `coverage.yml` | PR changing Rust code, fixtures or the coverage tools; push to `main`; manual | Line coverage without the slow parity test files (`.config/nextest.toml`), no threshold (not a required check) |
 
 `review.yml` and `match.yml` pass `config=.github/gomoku-ci.toml` (no aliases) to both engines, so CI runs default brain settings regardless of the root `gomoku.toml`. They are not required checks.
 
