@@ -59,8 +59,10 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p coverage
-          cargo llvm-cov report --lcov --output-path coverage/lcov.info
-          cargo llvm-cov report --html --output-dir coverage
+          # A damaged counter file, probably from a process that a test stopped
+          # while it wrote, gives a warning and the rest is reported (#115).
+          cargo llvm-cov report --failure-mode all --lcov --output-path coverage/lcov.info
+          cargo llvm-cov report --failure-mode all --html --output-dir coverage
           python3 tools/coverage/summary.py coverage/lcov.info | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
