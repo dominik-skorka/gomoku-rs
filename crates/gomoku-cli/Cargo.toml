@@ -18,8 +18,7 @@ crossterm = { version = "0.29.0", default-features = false, features = ["events"
 gomoku-brain = { path = "../gomoku-brain" }
 gomoku-core = { path = "../gomoku-core" }
 serde.workspace = true
-# Exact float parsing: think times from engine workers, as Python reads them.
-serde_json = { workspace = true, features = ["float_roundtrip"] }
+serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 
