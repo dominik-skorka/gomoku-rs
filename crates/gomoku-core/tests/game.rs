@@ -234,3 +234,21 @@ fn recorder_writes_partial_then_finished_file_with_checksum() {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A regression test for #111.
+#[test]
+fn a_number_with_17_digits_is_read_back_exactly() {
+    let dir = scratch_dir("digits");
+    let number = -2.248_859_587_239_09e71;
+    let black = PlayerInfo {
+        stone: Stone::Black,
+        provider: "scripted".into(),
+        settings: serde_json::Map::from_iter([("number".to_owned(), number.into())]),
+    };
+    let clock = ticking_clock("2026-12-23T10:00:00Z", 1_000);
+    let recorder =
+        GameRecorder::with_clock(GameConfig::default(), vec![black], Some(&dir), clock).unwrap();
+    let record = load_record(recorder.path().unwrap()).unwrap();
+    assert_eq!(record.players[0].settings["number"], number);
+    fs::remove_dir_all(&dir).unwrap();
+}
