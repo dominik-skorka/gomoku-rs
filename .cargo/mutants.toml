@@ -1,0 +1,8 @@
+# Changes that the mutation tests skip (see "Mutation tests" in the README).
+# Every entry needs a reason: why no test could or should notice the change.
+exclude_re = [
+    # `sign` is 1 or -1, so `* sign` and `/ sign` are the same.
+    'rules\.rs:.* replace \* with / in check_winner$',
+    # A check for debug builds that itself only fails when other code is wrong.
+    'replace SearchState::debug_check_map with \(\)$',
+]
