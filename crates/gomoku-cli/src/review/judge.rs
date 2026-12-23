@@ -15,8 +15,8 @@ use gomoku_core::Stone;
 use serde_json::{Map, Value as Json};
 
 use super::rules::{
-    Cell, cell_name, claims_win, describe, escalations, five_cells, nearby, opponent, plays_win,
-    stone_at,
+    Cell, Overrides, cell_name, claims_win, describe, escalations, five_cells, nearby, opponent,
+    plays_win, stone_at,
 };
 use super::{Answer, Attempt, Blunder, GameReview, Grade, Kind, Status};
 use crate::engine::client::{Engine, EngineError, Thought, cells};
@@ -735,7 +735,7 @@ fn escalate(
     let history = &moves[..blunder.ply];
     let stone = stone_at(blunder.ply);
     let (brain_type, settings) = slot.settings()?;
-    let mut variants = vec![("repeat", Map::new())];
+    let mut variants = vec![("repeat", Overrides::default())];
     variants.extend(escalations(&brain_type, &settings).map_err(|source| {
         EngineError::Escalation {
             brain_type: brain_type.clone(),
@@ -744,6 +744,7 @@ fn escalate(
     })?);
 
     for (name, overrides) in variants {
+        let overrides = overrides.to_json();
         let Some(reply) = slot.retry(history, &overrides, timeout)? else {
             blunder.attempts.push(Attempt {
                 variant: name.to_owned(),

@@ -313,7 +313,12 @@ fn escalations_equal_python_s() {
         let actual: Vec<(String, String)> = escalations(brain_type, settings)
             .expect("valid settings")
             .into_iter()
-            .map(|(name, overrides)| (name.to_owned(), Json::Object(overrides).to_string()))
+            .map(|(name, overrides)| {
+                (
+                    name.to_owned(),
+                    Json::Object(overrides.to_json()).to_string(),
+                )
+            })
             .collect();
         assert_eq!(actual, expected, "{brain_type} {settings:?}");
         types.insert(brain_type);

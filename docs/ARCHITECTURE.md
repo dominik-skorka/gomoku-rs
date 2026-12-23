@@ -459,9 +459,11 @@ flowchart LR
 ```
 
 - `rules`: pure functions (`five_cells`, `nearby`, `escalations`,
-  `describe`). `escalations` reproduces Python's integer and float
-  arithmetic on the JSON settings (`min(x * 10, cap)` stays an `int`) and
-  its key order, which the retry request carries.
+  `describe`). `escalations` reads the few settings it builds on into
+  private structs and returns typed `Overrides`; other settings are ignored,
+  because an engine of another revision (`rev=`) may have different ones.
+  The field order of `Overrides` is Python's key order, which the retry
+  request carries.
 - `judge`: the review talks to the oracle and the engines through two
   traits, `Oracle` (`status(moves, stone, screen)`) and `Retry`
   (`settings()`, `retry(moves, overrides, timeout)`). `EngineOracle` and
