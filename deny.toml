@@ -1,0 +1,34 @@
+# Rules of `cargo deny check` for the crates in Cargo.lock (#99).
+# CI: .github/workflows/deny.yml. By hand: see "Build and test" in the README.
+
+[graph]
+# The laptop, CI and the container image. Crates that only other platforms
+# use (e.g. windows-sys) are not checked.
+targets = ["x86_64-unknown-linux-gnu"]
+all-features = true
+
+[advisories]
+# Vulnerabilities, unsound and unmaintained crates fail by default. Accept one
+# only with a reason: `ignore = [{ id = "RUSTSEC-...", reason = "..." }]`.
+yanked = "deny"
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause", # matchit
+    "MIT",
+    "Unicode-3.0",  # unicode-ident
+    "Zlib",         # foldhash
+]
+
+[bans]
+# Two versions of one crate need a `skip` entry with a reason.
+multiple-versions = "deny"
+wildcards = "deny"
+# The workspace's own crates depend on each other by path, without a version.
+allow-wildcard-paths = true
+
+[sources]
+# crates.io only (the default `allow-registry`).
+unknown-registry = "deny"
+unknown-git = "deny"
