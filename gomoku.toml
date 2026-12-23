@@ -19,8 +19,9 @@
 #
 # The aliases and their values are copied from the Python reference
 # implementation's gomoku.toml (dominik-skorka/gomoku at 22e8a0f), except
-# pns_nodes and probe_threads of [brains.threat], tuned in Rust (#69), and
-# depth, qs_vcf_depth and time_limit_s of [brains.alphabeta] (#82).  The
+# pns_nodes and probe_threads of [brains.threat], tuned in Rust (#69),
+# depth, qs_vcf_depth and time_limit_s of [brains.alphabeta] (#82), and
+# [brains.threat.fallback] except its evaluator (#93).  The
 # Elo measurements in the comments were made in Python unless they say Rust.
 # Differences from Python's file: no [brains.mcts] (mcts is not ported), no
 # [brains.alphabeta_depth_6] (removed in #81; [brains.alphabeta] now searches
@@ -273,7 +274,20 @@ probe_threads = 4
 # (same keys as [brains.alphabeta]; keys left out take their defaults,
 # and depth here overrides the top-level depth).
 #
-# Measured with `gomoku match` (300 games each, both colours per opening):
+# Rust, `gomoku match`, whole threat brain against the one with Python's
+# values depth = 5, eval_ordering_depth = 11, max_candidates = 12 and
+# defaults for the rest (#93): the values here are +72 Elo (95% interval +56
+# to +89, 1,000 games), 572 vs 255 ms per move with 4 games at once, slowest
+# move 11.9 s.  Screened before that (300 games each):
+# - These values at depth 6 +78 (+48 to +109), 7 +95 (+63 to +128),
+#   8 +92 (+62 to +125) at 944 ms per move.
+# - These values with Python's eval_ordering_depth and max_candidates: +64
+#   (+36 to +94).
+# - Python's values with only lmr and null_move_pruning: -13 (-42 to +16),
+#   and with qs_vcf_depth = 12 as well -16 (-41 to +9).
+#
+# Python, where the values above were chosen (300 games each, both colours
+# per opening):
 # - A depth-5 search that ranks moves by cheap pattern priors at every
 #   node and keeps 12 candidates per node costs the same time as the
 #   default depth-4 search, and beat it 183-117 (+78 Elo, 95% interval
@@ -282,21 +296,29 @@ probe_threads = 4
 #   scored 150-150 against the default while thinking ~43% longer.
 [brains.threat.fallback]
 # This depth takes precedence over [brains.threat].depth.
-# Omitted time_limit_s defaults to 0 (inherit the remaining move time).
-# A positive value can shorten the fallback search.
-depth = 5
+# Default: 4 | Valid range: 1–10
+depth = 7
+# Limit of the fallback search alone: the threat searches before it come on
+# top, so a move can take a few seconds more.
+# Default: 0 (inherit the remaining move time) | Valid range: 0–600
+time_limit_s = 10.0
 # Nodes at least this deep order moves by evaluating each one; shallower
 # nodes use pattern priors.  11 means priors everywhere at this depth.
 # Default: 3 | Valid range: 1–11
-eval_ordering_depth = 11
+eval_ordering_depth = 3
 # Candidate moves kept per node after the early game.
 # Default: 20 | Valid range: 5–60
-max_candidates = 12
+max_candidates = 20
 # Static evaluation of the fallback, as in [brains.alphabeta].  The whole
 # threat brain with it vs "pattern": +8 Elo (95% interval -16 to +33, 300
 # games, #105): no loss, kept for one evaluation across both brains.
 # Default: "pattern"
 evaluator = "pattern_open3"
+# The search switches of [brains.alphabeta], described there.
+qs_vcf_depth = 6
+threat_extensions = 2
+null_move_pruning = true
+lmr = true
 
 # -- Threat spaces ------------------------------------------------------------
 # Which threats the forced-win searches (VCF, PNS / VCT) play and answer.
