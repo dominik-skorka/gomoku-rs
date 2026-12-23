@@ -252,6 +252,50 @@ fn under_a_time_limit_the_probes_keep_their_share() {
     }
 }
 
+/// A probe of a losing reply that does not end in time must not keep the
+/// safe one from being probed: where `threat` finds it without the search,
+/// it finds it with the search too.
+#[test]
+fn a_slow_probe_of_the_searched_reply_leaves_time_for_the_others() {
+    let mut safe = Vec::new();
+    for (index, case) in LOSING.iter().enumerate() {
+        for limit in [1_u8, 2, 3, 4, 5, 7, 10] {
+            let play = |defence_search_time_s| {
+                let limited = ThreatSettings {
+                    time_limit_s: f64::from(limit),
+                    pns_time_s: 5.0,
+                    ..settings(defence_search_time_s)
+                };
+                let (choice, _) = timed(case, limited);
+                loses(case, (choice.mv.row, choice.mv.col))
+            };
+            if !play(0.0) {
+                assert!(!play(60.0), "{:?}, {limit} s", case.path);
+                safe.push((index, limit));
+            }
+        }
+    }
+    let by_fours = [1, 2, 3, 4, 5, 7, 10].map(|limit| (0, limit));
+    let with_threes = [3, 4, 5].map(|limit| (1, limit));
+    assert_eq!(safe, [&by_fours[..], &with_threes].concat());
+}
+
+#[test]
+fn under_a_time_limit_the_searched_reply_is_played_too() {
+    for case in &SAFE {
+        let limited = ThreatSettings {
+            time_limit_s: 600.0,
+            ..settings(60.0)
+        };
+        assert_eq!(
+            decide(case, limited).mv,
+            at(case.by_search),
+            "{:?}",
+            case.path
+        );
+    }
+}
+
 #[test]
 fn every_time_limit_gives_a_legal_reply_in_time() {
     for case in SAFE.iter().chain(&LOSING) {

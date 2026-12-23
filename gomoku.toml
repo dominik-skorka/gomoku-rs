@@ -265,7 +265,9 @@ pns_time_s = 5.0
 # it prefers first.  0: probe them in the order of their static evaluation,
 # as Python does, which picks safe but passive replies.  A reply shown to
 # lose is not played either way.  Under a time limit the search gets at most a
-# third of the time left for the tactical steps.  A search cut off by the time
+# third of the time left for the tactical steps, and the probe of its reply
+# half of the rest.  With a defence_policy other than "baseline" it is not used
+# against a win by fours.  A search cut off by the time
 # can choose another reply on a slower or faster computer.
 # Default: 0 (off) | Valid range: 0–60
 defence_search_time_s = 1.0
