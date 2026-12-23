@@ -266,9 +266,16 @@ pns_time_s = 5.0
 # as Python does, which picks safe but passive replies.  A reply shown to
 # lose is not played either way.  Under a time limit the search gets at most a
 # third of the time left for the tactical steps, and the probe of its reply
-# half of the rest.  With a defence_policy other than "baseline" it is not used
-# against a win by fours.  A search cut off by the time
-# can choose another reply on a slower or faster computer.
+# half of the rest.  With a defence_policy other than "baseline" it is not
+# used against a win by fours.  A search cut off by the time can choose
+# another reply on a slower or faster computer.
+# Rust, `gomoku match` against [brains.alphabeta] (#113): 1.0 is +82 Elo (95%
+# interval +66 to +99, 1,000 games), 775 ms per move with 4 games at once; 0
+# is -8 (-38 to +22, 300 games), 486 ms.  With time_limit_s = 10: +70 (+42 to
+# +100, 300 games).  Screened before that (300 games each): 1.0 +84 (+56 to
+# +113), 2.0 +88 at 852 ms, no limit +106 at 1,144 ms and 16.5 s for the
+# slowest move.  On 300 positions with 4 probe_threads, one at a time: 384 ms
+# per move with 0, 576 ms with 1.0.
 # Default: 0 (off) | Valid range: 0–60
 defence_search_time_s = 1.0
 
