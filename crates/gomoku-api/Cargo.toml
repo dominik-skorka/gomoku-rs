@@ -22,6 +22,7 @@ tower-http = { version = "0.7.1", default-features = false, features = ["cors"] 
 
 [dev-dependencies]
 http-body-util = "0.1"
+proptest.workspace = true
 tokio = { version = "1.55.0", features = ["time"] }
 tower = { version = "0.5", features = ["util"] }
 
