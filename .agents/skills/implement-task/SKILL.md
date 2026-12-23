@@ -18,7 +18,7 @@ Rules: AGENTS.md sections 1, 4, 5, 7 and the Project part.
 4. Implement the smallest coherent change within the accepted scope. Out-of-scope ideas go to a new draft issue, not into this branch.
 5. Add or update unit and contract tests, including boundaries and failure paths. Never weaken existing tests, assertions, seeds or sample sizes.
 6. Update and create every document on the issue's two lists. Add newly discovered documentation needs to the issue.
-7. Run focused tests, format and lint locally. The required CI checks on the Draft PR are the full run; run other Project part commands locally only for what CI does not cover. Report anything not run as `NOT RUN` with the reason.
+7. Run focused tests, format and lint locally. The required CI checks on the Draft PR are the full run; run other Project part commands locally only for what CI does not cover. Report a check that neither CI nor you ran as `NOT RUN` with the reason.
 8. Commit with Conventional Commits. Push and open a Draft PR from the PR template: `Closes #N` (or `Refs #N` for a partial or integration PR), what changed, before/after when behaviour changes, evidence, checklist.
 9. Hand over to `verify-change`.
 
