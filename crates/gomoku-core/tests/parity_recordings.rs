@@ -5,7 +5,7 @@ mod common;
 use std::fs;
 
 use common::fixture_dir;
-use gomoku_core::recorder::{load_record, md5_hex, to_json};
+use gomoku_core::recorder::{GameRecord, load_record, md5_hex, to_json};
 use gomoku_core::{Move, Stone};
 
 #[test]
@@ -36,6 +36,17 @@ fn every_python_recording_loads_and_reserializes_identically() {
         count += 1;
     }
     assert_eq!(count, 3);
+}
+
+#[test]
+fn a_recording_without_a_format_version_has_version_1() {
+    let text = r#"{
+        "started_at": "2026-04-05T15:00:00Z",
+        "game_config": {"board_size": 15, "win_length": 5},
+        "players": []
+    }"#;
+    let record: GameRecord = serde_json::from_str(text).unwrap();
+    assert_eq!(record.format_version, 1);
 }
 
 #[test]

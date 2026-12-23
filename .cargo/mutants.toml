@@ -7,6 +7,10 @@ exclude_re = [
     'view\.rs:\d+:16: replace < with <= in BoardView::get$',
     # Its documentation example is the test; nextest does not run those.
     "gomoku-core/src/lib\\.rs:.* replace version -> &'static str",
+    # Only the capacity of the undo stack: it saves allocations, nothing else.
+    'replace - with \+ in SearchState::from_board$',
+    # Without the map the state scans the board: the same answers, only slower.
+    'replace SearchState::map_for .* with None$',
     # A check for debug builds that itself only fails when other code is wrong.
     'replace SearchState::debug_check_map with \(\)$',
 ]

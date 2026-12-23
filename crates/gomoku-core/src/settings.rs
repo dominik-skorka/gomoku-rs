@@ -654,6 +654,39 @@ mod tests {
     }
 
     #[test]
+    fn discovery_reads_the_environment() {
+        let dir = scratch_dir("environment");
+        fs::write(dir.join(CONFIG_FILENAME), "").unwrap();
+        // Tests cannot set variables, so this compares with the current value.
+        let from_env = env::var(CONFIG_ENV).ok();
+        assert_eq!(
+            find_config_file(Some(&dir)),
+            find_config_file_with(from_env.as_deref(), Some(&dir))
+        );
+    }
+
+    #[test]
+    fn a_tilde_is_the_home_directory() {
+        let home = PathBuf::from(env::var_os("HOME").expect("HOME is set"));
+        assert_eq!(expand_home("~"), home);
+        assert_eq!(expand_home("~/a/b.toml"), home.join("a/b.toml"));
+        for other in ["~a/b.toml", "a/~", "/a/b.toml"] {
+            assert_eq!(expand_home(other), PathBuf::from(other));
+        }
+    }
+
+    #[test]
+    fn the_shortest_win_length_is_accepted() {
+        let read = |length: usize| {
+            Settings::from_toml_str(&format!("[game]\nwin_length = {length}\n"))
+                .map(|settings| settings.game.win_length)
+        };
+        assert_eq!(read(MIN_WIN_LENGTH).unwrap(), MIN_WIN_LENGTH);
+        let err = read(MIN_WIN_LENGTH - 1).unwrap_err();
+        assert_eq!(err.field(), Some("game.win_length"));
+    }
+
+    #[test]
     fn walk_up_finds_parent_config() {
         let dir = scratch_dir("walk");
         fs::write(dir.join(CONFIG_FILENAME), "").unwrap();

@@ -419,10 +419,13 @@ mod tests {
             s.make(Move::new(2, 2), Stone::White),
             Err(MoveError::Occupied(Move::new(2, 2)))
         );
-        assert!(matches!(
-            s.make(Move::new(5, 0), Stone::White),
-            Err(MoveError::OutOfBounds { .. })
-        ));
+        // As an index, the second one would be a cell of the next row.
+        for mv in [Move::new(5, 0), Move::new(0, 5)] {
+            assert!(matches!(
+                s.make(mv, Stone::White),
+                Err(MoveError::OutOfBounds { .. })
+            ));
+        }
         assert_eq!(
             s.make(Move::new(0, 0), Stone::Empty),
             Err(MoveError::EmptyStone)
