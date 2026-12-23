@@ -98,12 +98,6 @@ impl Board {
         self.stones
     }
 
-    /// Temporary: code without a test, for the mutation tests of #102.
-    #[must_use]
-    pub fn empty_count(&self) -> usize {
-        self.cells.len() - self.stones
-    }
-
     /// A new board with `stone` placed at `mv`; `self` is unchanged.
     ///
     /// # Errors
