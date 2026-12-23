@@ -9,7 +9,7 @@ all-features = true
 
 [advisories]
 # Vulnerabilities always fail. Unsound and unmaintained crates fail by default
-# only as direct dependencies; "all" covers the whole Cargo.lock. Accept an
+# only as direct dependencies; "all" covers indirect ones too. Accept an
 # advisory only with a reason:
 # `ignore = [{ id = "RUSTSEC-...", reason = "..." }]`.
 unmaintained = "all"
