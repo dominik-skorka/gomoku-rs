@@ -13,7 +13,7 @@
 | `crates/gomoku-brain/` | Brains, evaluation, move generation | `packages/gomoku-brain/` |
 | `crates/gomoku-cli/` | Binary `gomoku`: `play`, `playback`, `match`, `review`, hidden `engine` worker | `packages/gomoku-cli/` |
 | `crates/gomoku-api/` | Binary `gomoku-api`: REST API | `packages/gomoku-fastapi/` |
-| `tests/fixtures/parity/` | Golden parity fixtures exported from the Python implementation (created in #3) | none |
+| `tests/fixtures/parity/` | Golden parity fixtures exported from the Python implementation | none |
 | `tools/parity/` | Fixture generator run against the Python repository (procedure in `docs/PARITY.md`) | none |
 | `tools/e2e/` | Browser check of the web frontend against `gomoku-api`, run by hand (#79) | none |
 | `tools/coverage/` | Summary of the coverage report for CI (#100) | none |
@@ -21,7 +21,7 @@
 | `gomoku.toml` | Repository configuration with the Python brain aliases (#59) | `gomoku.toml` |
 | `docs/` | Architecture, parity verification, ADRs (`docs/adr/`) | `docs/` |
 
-Before changes, read `README.md`, `docs/ARCHITECTURE.md` (created in #5; until then the ADRs), the relevant ADRs, root `Cargo.toml`, `rust-toolchain.toml` and `.github/workflows/`. For behaviour being ported, read the Python source at the reference commit recorded in `docs/PARITY.md` (created in #3; until then the latest `master`) first; the Python code is the specification unless an issue says otherwise.
+Before changes, read `README.md`, `docs/ARCHITECTURE.md`, the relevant ADRs, root `Cargo.toml`, `rust-toolchain.toml` and `.github/workflows/`. For behaviour being ported, read the Python source at the reference commit recorded in `docs/PARITY.md` first; the Python code is the specification unless an issue says otherwise.
 
 ### Phases
 
@@ -60,7 +60,7 @@ Do not implement scope outside the accepted issue's phase or parent issue.
 
 ## P3. Checks
 
-Run focused tests during implementation (e.g. `cargo test -p gomoku-core`), then the full CI-equivalent sequence in a fresh clone:
+Run focused tests (e.g. `cargo test -p gomoku-core`), `cargo fmt` and `cargo clippy` during implementation. The required CI checks on the PR head are the full run (section 5); do not repeat them in a local fresh clone. Use the commands below when CI cannot run or to reproduce a CI failure:
 
 ```bash
 cargo fmt --all --check
