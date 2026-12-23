@@ -381,6 +381,34 @@ python3 tools/coverage/summary.py target/lcov.info
 cargo llvm-cov report --failure-mode all --html --open
 ```
 
+### Mutation tests
+
+Coverage shows which lines the tests run, not whether a test would notice a
+mistake in them. [cargo-mutants](https://mutants.rs) makes small mistakes in the
+code, one at a time (`<` becomes `<=`, a function returns a constant), and runs
+the tests. A change that no test notices points at a missing test. To try the
+lines that a branch changes, as CI does:
+
+```bash
+cargo install --locked cargo-mutants@27.1.0 cargo-nextest@0.9.154
+git diff origin/main...HEAD > target/changes.diff
+python3 tools/mutants/mutants.py run --output target/mutants/0 -- --in-diff target/changes.diff
+python3 tools/mutants/mutants.py summary target/mutants
+```
+
+After `--` go arguments of `cargo mutants`: `--file crates/gomoku-core/src/rules.rs`
+tries a whole file. The script edits this working tree while it runs (and puts
+every file back), so commit first and do not edit or build here meanwhile. It
+makes two passes: the fast tests of the changed crate, then all tests for the
+changes that are still unnoticed (up to about 5 minutes for each of them).
+
+What to do with an unnoticed change:
+
+- Usually: add a test that fails with it. `cargo mutants` prints the file, the
+  line and the change.
+- If the change makes no difference that a test could or should see: add it to
+  `exclude_re` in `.cargo/mutants.toml`, with a comment that gives the reason.
+
 ## CI
 
 | Workflow | When | What |
@@ -390,9 +418,10 @@ cargo llvm-cov report --failure-mode all --html --open
 | `match.yml` (Strength match) | Adding the `match` label to a pull request (remove and re-add it to run again); by hand | The same review as a gate, then `gomoku match --fail-if-weaker` of the PR's `threat` against its base, 1000 games (about 15 min). Fails only when the PR is significantly weaker. Reports in the run's summary, JSON files in the `match` artifact |
 | `deny.yml` (Dependencies) | Every pull request and every push to `main`; advisories only: every Monday and by hand | `cargo deny check` of the crates in `Cargo.lock` with the rules in `deny.toml` |
 | `coverage.yml` (Coverage) | Pull requests that change Rust code, the parity fixtures or the coverage tools; every push to `main`; by hand | Line coverage per crate and the files with the most uncovered lines, in the run's summary; the HTML report in the `coverage` artifact. No threshold: it fails only when a test fails. The slow parity test files listed in `.config/nextest.toml` are left out |
+| `mutants.yml` (Mutation tests) | Pull requests that change `crates/` or the mutation test tools; by hand | The [mutation tests](#mutation-tests) of the changed lines, or by hand of any files, in parallel jobs of at most 45 minutes. A table per file in the run's summary. Red when a change is unnoticed or was not tried |
 
-`review.yml`, `match.yml`, `deny.yml` and `coverage.yml` are not required
-checks. By hand (Actions, Run workflow, on `main` or a branch) `review.yml`
+`review.yml`, `match.yml`, `deny.yml`, `coverage.yml` and `mutants.yml` are not
+required checks. By hand (Actions, Run workflow, on `main` or a branch) `review.yml`
 and `match.yml` take a `base` revision (default `origin/main`) and a game
 count. Built `rev=` engines are cached by base SHA (`actions/cache` of `~/.cache/gomoku-match`, saved also when the review or
 match fails). A pull request's cache entry is visible only to that pull

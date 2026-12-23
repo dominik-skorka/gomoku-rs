@@ -13,6 +13,7 @@ marked `#[cfg(test)]`. It relies on the layout that rustfmt produces.
 
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -111,8 +112,9 @@ def main() -> None:
     files = read_lcov(Path(sys.argv[1]).read_text(encoding="utf-8"))
     if not files:
         sys.exit(f"{sys.argv[1]} contains no source files")
-    config = (ROOT / ".config/nextest.toml").read_text(encoding="utf-8")
-    print(summary(production_coverage(files), re.findall(r"binary\((\w+)\)", config)))
+    config = tomllib.loads((ROOT / ".config/nextest.toml").read_text(encoding="utf-8"))
+    left_out = re.findall(r"binary\((\w+)\)", config["profile"]["coverage"]["default-filter"])
+    print(summary(production_coverage(files), left_out))
 
 
 if __name__ == "__main__":
