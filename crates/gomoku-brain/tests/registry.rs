@@ -84,8 +84,14 @@ fn alphabeta_aliases_are_validated() {
     let Ok(BrainSpec::AlphaBeta(s)) = resolve_spec("ab", &brains) else {
         panic!("alphabeta alias");
     };
-    assert_eq!((s.depth, s.lmr, s.null_move_pruning), (6, true, true));
-    assert_eq!((s.vcf_breaker_time_s, s.probe_threads), (0.5, 64));
+    assert_eq!(
+        (s.depth, s.lmr.enabled, s.null_move.enabled),
+        (6, true, true)
+    );
+    assert_eq!(
+        (s.breaker_probes.time_s, s.breaker_probes.threads),
+        (0.5, 64)
+    );
     assert_eq!(
         (s.vcf_depth, s.qs_vcf_depth, s.selective_pns_nodes),
         (20, 6, 5),
