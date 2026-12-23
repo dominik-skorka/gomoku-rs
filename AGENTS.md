@@ -282,7 +282,7 @@ Before changes, read `README.md`, `docs/ARCHITECTURE.md` (created in #5; until t
 | `threat` | Threat detection, VCF/VCT, PNS, probe and defence, `threat` brain, `alphabeta` root VCF/PNS (#27) | Done except the file opening book (#34, deferred) |
 | `match` / `review` | Engine worker, `rev=` cache, `match`, decision paths, `review`, CI workflows (#43) | Done |
 | REST API | The endpoints the existing web frontend uses, compatible with Python's API (#75) | Done |
-| Later | `mcts`, file opening book (#34), quality tooling (bench/perf CI, proptest, coverage, mutants, deny) | Not started |
+| Later | `mcts`, file opening book (#34), quality tooling (bench/perf CI, proptest, coverage, mutants) | Not started |
 
 Do not implement scope outside the accepted issue's phase or parent issue.
 
@@ -331,8 +331,11 @@ If CI commands change, follow CI. If the pinned toolchain cannot be installed, r
 | `ci.yml` | PR, push to `main`, manual | `fmt`, `clippy`, `test`, `doc` on Linux; `image` (Docker image, not a required check) |
 | `review.yml` | PR changing `crates/`, `Cargo.*` or the toolchain; manual | `gomoku review`: 20 games, `threat` at the PR base (`rev=`) versus the PR head |
 | `match.yml` | PR label `match`; manual | 20-game review gate, then `gomoku match`: 1000 games with `--fail-if-weaker` |
+| `deny.yml` | PR, push to `main`; advisories only: weekly, manual | `cargo deny check` with the rules in `deny.toml` (not a required check) |
 
 `review.yml` and `match.yml` pass `config=.github/gomoku-ci.toml` (no aliases) to both engines, so CI runs default brain settings regardless of the root `gomoku.toml`. They are not required checks.
+
+When `deny.yml` reports a new advisory, open an issue: update the crate, or, if no fixed version exists or the project is not affected, add an `ignore` entry with the reason to `deny.toml`. Do not add either to an unrelated PR. GitHub switches the weekly run off after 60 days without repository activity; switch it on again under Actions.
 
 Required checks: read them from the live ruleset (`gh api repos/{owner}/{repo}/rulesets`) and `.github/workflows/`; verify them for the exact accepted PR head and for the merge commit.
 
