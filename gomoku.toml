@@ -113,6 +113,14 @@ vcf_breaker_pns_nodes = 10_000
 # Default: 2.0 | Valid range: 0.1–60.0
 vcf_breaker_time_s = 2.0
 
+# How to choose among several replies that break the opponent's VCF.
+# "baseline": the first one after which PNS finds no win for the opponent,
+# best evaluation first, else the first unclear one.  "constrained": if PNS
+# shows none to be safe, the alpha-beta search compares the unclear ones.
+# Default: "baseline" | Valid values: "baseline", "adaptive", "constrained",
+# "fixed"
+defence_policy = "constrained"
+
 # Threads that probe candidate moves in parallel for the opponent's forced
 # win (the VCF breaker probes above).  The move is the same as with 1
 # thread unless a time limit is reached (vcf_breaker_time_s counts too).
