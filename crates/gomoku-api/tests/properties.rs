@@ -57,10 +57,12 @@ fn object(
     vec((key, value), 0..4).prop_map(|fields| Value::Object(fields.into_iter().collect()))
 }
 
+/// A board, sometimes a full one.
 fn grid() -> impl Strategy<Value = Vec<Vec<u8>>> {
     prop_oneof![5..=15_usize, 5..=25_usize].prop_flat_map(|size| {
         let cell = prop_oneof![4 => Just(0), 1 => 1..=2_u8];
-        vec(vec(cell, size), size)
+        let full = vec(vec(1..=2_u8, size), size);
+        prop_oneof![19 => vec(vec(cell, size), size), 1 => full]
     })
 }
 
@@ -165,15 +167,16 @@ impl Damage {
     }
 }
 
-/// A valid request, a request with one thing wrong, or any other JSON.
+/// A request that is mostly valid, one with a field damaged, or any other JSON.
 fn body() -> impl Strategy<Value = Value> {
     let brains = prop_oneof![
         8 => select(vec!["random", "minimax", "negamax", "alphabeta", "threat"]),
         1 => select(vec!["alphabeta_basic", "mcts", ""]),
     ];
+    let side = prop_oneof![19 => 1..=2_u8, 1 => Just(0)];
     let request = (
         grid(),
-        1..=2_u8,
+        side,
         brains,
         overrides(),
         prop::option::weighted(0.3, damage()),

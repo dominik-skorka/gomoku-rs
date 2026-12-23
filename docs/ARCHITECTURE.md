@@ -613,11 +613,12 @@ accepted differences.
 rules that hold for every input on inputs made by `proptest`: wins, cell
 notation and recordings; threats of turned and mirrored boards,
 `alphabeta_basic` against `negamax`, brain settings; bodies of `POST /v1/move`.
-Each test also counts its interesting cases (boards with threats, requests that
-get a move), so that it cannot pass by trying only empty ones.
+Where interesting cases are rare (boards with threats, requests that get a
+move), the test counts them and fails when there are too few.
 
 The seed is fixed in `.cargo/config.toml`, so every run tries the same cases,
-here and in CI. To try others, or to repeat a failure found that way, set it:
+here and in CI. To try others, or to repeat a failure found that way, set it to
+a whole number (anything else is ignored):
 
 ```bash
 PROPTEST_RNG_SEED=5 cargo test --workspace --locked --test properties

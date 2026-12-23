@@ -12,6 +12,7 @@ use gomoku_core::{
 use jiff::Timestamp;
 use proptest::collection::vec;
 use proptest::prelude::*;
+use proptest::sample::select;
 use serde_json::{Map, Value};
 
 /// Failing cases become tests of their own, so no file remembers them.
@@ -69,12 +70,13 @@ impl Position {
 
     /// The rule written down naively: looks at every straight piece of the
     /// board, and takes the longest one of a single colour that holds the
-    /// last move, in the first direction that has a long enough one. Shares
-    /// nothing with `rules.rs`, not even the directions.
-    fn expected(&self) -> Option<GameResult> {
+    /// last move. One result for each direction that has a long enough one,
+    /// in the order right, down, down right, down left. Shares nothing with
+    /// `rules.rs`, not even the directions.
+    fn wins(&self) -> Vec<GameResult> {
         let size = self.size;
         if self.last.0 >= size || self.last.1 >= size || self.stone(self.last) == Stone::Empty {
-            return None;
+            return Vec::new();
         }
         let winner = self.stone(self.last);
         let right = |row: usize, col: usize, i: usize| (row, col + i);
@@ -84,7 +86,7 @@ impl Position {
         let down_left = |row: usize, col: usize, i: usize| (row + i, col.wrapping_sub(i));
         let directions: [&dyn Fn(usize, usize, usize) -> (usize, usize); 4] =
             [&right, &down, &down_right, &down_left];
-        directions.iter().find_map(|cell| {
+        let win = |cell: &&dyn Fn(usize, usize, usize) -> (usize, usize)| {
             let mut longest: Vec<(usize, usize)> = Vec::new();
             for start in 0..size * size {
                 for length in self.win_length..=size {
@@ -107,12 +109,13 @@ impl Position {
                 winner: Some(winner),
                 winning_moves: Some(longest.iter().map(|&(row, col)| at(row, col)).collect()),
             })
-        })
+        };
+        directions.iter().filter_map(win).collect()
     }
 }
 
 /// Scattered stones, and one line about as long as a winning one. The last
-/// move is mostly on that line.
+/// move is mostly on that line, and half the time a second line starts there.
 fn position() -> impl Strategy<Value = Position> {
     (MIN_BOARD_SIZE..=MAX_BOARD_SIZE)
         .prop_flat_map(|size| (Just(size), MIN_WIN_LENGTH..=size))
@@ -126,42 +129,68 @@ fn position() -> impl Strategy<Value = Position> {
                     4 => any::<prop::sample::Index>().prop_map(Ok),
                     1 => (0..=size, 0..=size).prop_map(Err),
                 ],
+                prop::option::of(select(vec![
+                    (0, 1),
+                    (1, 0),
+                    (1, 1),
+                    (1, -1),
+                    (-1, 1),
+                    (-1, -1),
+                ])),
             )
         })
-        .prop_map(|((size, win_length), mut cells, start, length, last)| {
-            let (row, col, direction, stone) = start;
-            // Moved to where the line fits, if it does.
-            let fit = |from: usize| from.min(size.saturating_sub(length));
-            let line: Vec<_> = (0..length.min(size))
-                .map(|i| match direction {
-                    0 => (row, fit(col) + i),
-                    1 => (fit(row) + i, col),
-                    2 => (fit(row) + i, fit(col) + i),
-                    _ => (fit(row) + i, size - 1 - fit(col) - i),
-                })
-                .collect();
-            for &(row, col) in &line {
-                cells[row * size + col] = stone;
-            }
-            Position {
-                size,
-                win_length,
-                cells,
-                last: last.map_or_else(|cell| cell, |index| *index.get(&line)),
-            }
-        })
+        .prop_map(
+            |((size, win_length), mut cells, start, length, last, second)| {
+                let (row, col, direction, stone) = start;
+                // Moved to where the line fits, if it does.
+                let fit = |from: usize| from.min(size.saturating_sub(length));
+                let line: Vec<_> = (0..length.min(size))
+                    .map(|i| match direction {
+                        0 => (row, fit(col) + i),
+                        1 => (fit(row) + i, col),
+                        2 => (fit(row) + i, fit(col) + i),
+                        _ => (fit(row) + i, size - 1 - fit(col) - i),
+                    })
+                    .collect();
+                for &(row, col) in &line {
+                    cells[row * size + col] = stone;
+                }
+                let last = last.map_or_else(|cell| cell, |index| *index.get(&line));
+                if let Some((down, right)) = second {
+                    let (mut row, mut col) = last;
+                    for _ in 0..win_length {
+                        if row >= size || col >= size {
+                            break;
+                        }
+                        cells[row * size + col] = stone;
+                        // Before the first row or column: outside as well.
+                        row = row.wrapping_add_signed(down);
+                        col = col.wrapping_add_signed(right);
+                    }
+                }
+                Position {
+                    size,
+                    win_length,
+                    cells,
+                    last,
+                }
+            },
+        )
 }
 
 #[test]
 fn a_win_is_a_long_enough_line_through_the_last_move() {
-    let (wins, near_misses) = (Cell::new(0), Cell::new(0));
+    let (wins, near_misses, double_wins) = (Cell::new(0), Cell::new(0), Cell::new(0));
     proptest!(config(1000), |(position in position())| {
-        let expected = position.expected();
-        count(&wins, expected.is_some());
-        count(&near_misses, expected.is_none());
+        let expected = position.wins();
+        count(&wins, !expected.is_empty());
+        count(&near_misses, expected.is_empty());
+        count(&double_wins, expected.len() > 1);
         let last = at(position.last.0, position.last.1);
-        prop_assert_eq!(check_winner(&position.board(), last, position.win_length), expected);
+        prop_assert_eq!(check_winner(&position.board(), last, position.win_length), expected.into_iter().next());
     });
+    let double_wins = double_wins.get();
+    assert!(double_wins >= 50, "only {double_wins} with two lines");
     assert!(wins.get() >= 300, "only {} wins", wins.get());
     assert!(
         near_misses.get() >= 200,
@@ -282,6 +311,8 @@ prop_compose! {
 #[test]
 fn a_recording_survives_its_file() {
     let dir = std::env::temp_dir().join(format!("gomoku-rs-properties-{}", std::process::id()));
+    // Left by a failed run whose process had the same number.
+    let _ = fs::remove_dir_all(&dir);
     proptest!(config(500), |(record in record())| {
         let path = save_record(&record, &dir).unwrap();
         prop_assert_eq!(load_record(&path).unwrap(), record);
