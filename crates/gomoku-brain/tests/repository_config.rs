@@ -20,15 +20,16 @@ const fn float(value: f64) -> Value {
 
 const ON: Value = Value::Boolean(true);
 
-/// The brain settings tuned for the Rust engine (#69, #82, #93): table under
+/// The brain settings tuned for the Rust engine (#69, #82, #93, #113): table under
 /// `[brains]`, key, Python's value (`None` where its file leaves the default)
 /// and ours. Every other value must equal Python's.
-const TUNED: [(&str, &str, Option<Value>, Value); 13] = [
+const TUNED: [(&str, &str, Option<Value>, Value); 14] = [
     ("alphabeta", "depth", Some(int(4)), int(6)),
     ("alphabeta", "qs_vcf_depth", Some(int(12)), int(6)),
     ("alphabeta", "time_limit_s", Some(float(120.0)), float(10.0)),
     ("threat", "pns_nodes", Some(int(120_000)), int(480_000)),
     ("threat", "probe_threads", None, int(4)),
+    ("threat", "defence_search_time_s", None, float(1.0)),
     ("threat.fallback", "depth", Some(int(5)), int(7)),
     (
         "threat.fallback",

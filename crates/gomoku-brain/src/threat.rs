@@ -26,6 +26,9 @@
 //! With `probe_threads` above 1 the replies to the opponent's forced win are
 //! probed in parallel on the real clock (#68), without Python's reserve of
 //! up to 30 ms for garbage collection pauses.
+//! With `defence_search_time_s` above 0 the replies of steps 4 and 5 are not
+//! probed in the order of their static evaluation alone: the fallback
+//! searches them first, and its choice is probed first (#113, Rust only).
 //! Not ported: diagnostics and Logfire.
 
 use std::collections::HashSet;
@@ -75,6 +78,15 @@ const FORK_PNS_NODES: usize = 60_000;
 
 /// Share of the fork budget for the constrained search of alternatives.
 const FORK_SEARCH_SHARE: f64 = 0.6;
+
+/// Most of the tactical time left that the search of the replies may take
+/// (`defence_search_time_s`); the probes after it keep the rest.
+const DEFENCE_SEARCH_SHARE: f64 = 1.0 / 3.0;
+
+/// Most of the tactical time left after that search that the probe of the
+/// reply it prefers may take under a time limit; the other replies get the
+/// rest.
+const PREFERRED_PROBE_SHARE: f64 = 0.5;
 
 /// Share of `time_limit_s` that bounds our own PNS under combined pressure.
 const OWN_PNS_PRESSURE_SHARE: f64 = 0.4;
@@ -255,6 +267,14 @@ pub struct ThreatSettings {
     /// Seconds for each PNS stage and for the reply probes (0.1-60,
     /// default 5).
     pub pns_time_s: f64,
+    /// Seconds for the fallback's search of our replies to the opponent's
+    /// forced win (0-60; 0, the default, means no search). The reply it
+    /// prefers is probed first; a reply shown to lose is still not played.
+    /// Under a time limit the search gets at most a third of the time left
+    /// for the tactical steps, and that probe half of the rest. Against a
+    /// win by fours it runs only with the `baseline` `defence_policy`: the
+    /// others choose the reply themselves. Rust only (#113).
+    pub defence_search_time_s: f64,
     /// Threads that probe our replies to the opponent's forced win (1-64,
     /// default 1). More threads give the same move, sooner, unless a time
     /// limit, `pns_time_s` included, cuts the probes off.
@@ -277,6 +297,7 @@ impl Default for ThreatSettings {
             pns_nodes: 10_000,
             time_limit_s: 0.0,
             pns_time_s: 5.0,
+            defence_search_time_s: 0.0,
             probe_threads: 1,
             threats: ThreatSpaces::default(),
             fallback: None,
@@ -869,11 +890,14 @@ impl<'c> Decision<'_, 'c> {
     fn vct_aware(&mut self, attack: Move) -> Result<Move, Interrupt> {
         let stone = self.stone;
         let candidates = radius(&self.state, CANDIDATE_RADIUS);
-        let scored = match scored_moves(&mut self.state, &candidates, stone, self.tactics) {
+        let mut scored = match scored_moves(&mut self.state, &candidates, stone, self.tactics) {
             Ok(scored) => scored,
             Err(ScoringTimeout { .. }) if self.board.is_valid_move(attack) => return Ok(attack),
             Err(ScoringTimeout { .. }) => return Err(Interrupt::Timeout),
         };
+        if let Some(mv) = self.search_replies(&mut scored) {
+            return Ok(mv);
+        }
         let mut eligible = Vec::new();
         let (safe, mut unproven) = self.probe_breakers(&scored, true, Some(&mut eligible));
         if let Some(mv) = safe {
@@ -905,7 +929,70 @@ impl<'c> Decision<'_, 'c> {
             .fallback_move(self.board, stone, self.tactics, &mut self.path)
     }
 
-    /// Probe the scored replies, best first, for the opponent's forced win
+    /// The fallback's search of the `scored` replies for
+    /// `defence_search_time_s`. Without a time limit the reply it prefers
+    /// moves to the front, to be probed first. Under one it is probed here,
+    /// on at most half of the tactical time left, so that a slow probe of it
+    /// leaves time for the others in their own order: a safe one is returned
+    /// to be played, one that loses is left out.
+    ///
+    /// Nothing changes when the setting is 0, there is no choice, no iteration
+    /// completes in time, or the search prefers the reply that is first
+    /// anyway: a probe of it that is cut off here would start again later and
+    /// take the time of the others.
+    fn search_replies(&mut self, scored: &mut Vec<(i64, Move)>) -> Option<Move> {
+        let s = *self.settings();
+        if s.defence_search_time_s <= 0.0 || scored.len() < 2 {
+            return None;
+        }
+        let fallback = &self.brain.fallback;
+        let moves: Vec<Move> = scored
+            .iter()
+            .map(|&(_, mv)| mv)
+            .take(fallback.settings().max_candidates)
+            .collect();
+        let most = self.tactics.remaining() * DEFENCE_SEARCH_SHARE;
+        let budget = self.tactics.child(s.defence_search_time_s.min(most));
+        let preferred = fallback.search_defence(self.board, self.stone, &moves, budget)?;
+        let at = scored.iter().position(|&(_, mv)| mv == preferred)?;
+        if s.time_limit_s == 0.0 || at == 0 {
+            scored[..=at].rotate_right(1);
+            return None;
+        }
+        let half = self.tactics.remaining() * PREFERRED_PROBE_SHARE;
+        let stage = self.tactics.child(half.min(s.pns_time_s));
+        let shape = self.probe_shape();
+        let mut search = self.search(stage);
+        let mut verdict = Ok(Verdict::Unproven);
+        if self.state.make(preferred, self.stone).is_ok() {
+            verdict = shape.probe(&mut search, &mut self.state, s.pns_nodes / 2);
+            self.state.unmake();
+        }
+        self.restore(search);
+        match verdict {
+            Ok(Verdict::NoWinInScope) => return Some(preferred),
+            Ok(Verdict::Lost) => {
+                scored.remove(at);
+            }
+            Ok(Verdict::Unproven) | Err(SearchTimeout) => {}
+        }
+        None
+    }
+
+    /// The probe of a reply with this brain's settings.
+    fn probe_shape(&self) -> ProbeShape {
+        let s = self.settings();
+        ProbeShape {
+            opponent: self.opponent,
+            space: self.brain.opponent_space,
+            vcf_depth: s.vcf_depth,
+            vct_depth: s.vct_depth,
+            kind: s.threat_search,
+            pns_time_s: s.pns_time_s,
+        }
+    }
+
+    /// Probe the scored replies, in their order, for the opponent's forced win
     /// (Python's `_probe_breakers`): the first reply after which it has
     /// none in its threat space, and the best whose probe ran out of time.
     ///
@@ -926,14 +1013,7 @@ impl<'c> Decision<'_, 'c> {
             return (None, None);
         }
         let nodes = s.pns_nodes / 2;
-        let shape = ProbeShape {
-            opponent: self.opponent,
-            space: self.brain.opponent_space,
-            vcf_depth: s.vcf_depth,
-            vct_depth: s.vct_depth,
-            kind: s.threat_search,
-            pns_time_s: s.pns_time_s,
-        };
+        let shape = self.probe_shape();
         // VCT results shared by the probes: replies transpose heavily.
         let mut vct_cache = ThreatCache::new();
         let mut moves: Vec<Move> = scored.iter().map(|&(_, mv)| mv).collect();
@@ -1151,10 +1231,13 @@ impl<'c> Decision<'_, 'c> {
         if effective.len() == 1 {
             return Ok(preferred);
         }
-        let scored = match scored_moves(&mut self.state, effective, stone, self.tactics) {
+        let mut scored = match scored_moves(&mut self.state, effective, stone, self.tactics) {
             Ok(scored) => scored,
             Err(ScoringTimeout { best }) => return Ok(best.unwrap_or(preferred)),
         };
+        if let Some(mv) = self.search_replies(&mut scored) {
+            return Ok(mv);
+        }
         let (safe, unproven) = self.probe_breakers(&scored, false, None);
         Ok(safe
             .or(unproven)

@@ -143,6 +143,8 @@ fn threat_settings_verdicts_match_python() {
                 panic!("{case}: Rust gave {resolved:?}");
             };
             assert_eq!(&dump(settings), valid, "{case}");
+            // Python has no such setting: off, so that both play alike.
+            assert_eq!(settings.defence_search_time_s, 0.0, "{case}");
             accepted += 1;
         }
     }

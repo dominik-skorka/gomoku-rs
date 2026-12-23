@@ -406,10 +406,14 @@ fn python_threat_alias_plays_and_records_pythons_settings() {
     let recorded = &record["players"][0]["settings"];
     let cases = fixture("threat_settings.json");
     let alias = cases["cases"].as_array().unwrap().last().unwrap();
-    assert_eq!(
-        recorded, &alias["valid"],
-        "Python's model_dump() of the alias"
-    );
+    // Python has no `defence_search_time_s` (#113).
+    let mut python = recorded.clone();
+    let rust_only = python
+        .as_object_mut()
+        .unwrap()
+        .remove("defence_search_time_s");
+    assert_eq!(rust_only, Some(Value::from(0.0)));
+    assert_eq!(python, alias["valid"], "Python's model_dump() of the alias");
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
     assert_eq!(
         keys(recorded),
@@ -422,6 +426,7 @@ fn python_threat_alias_plays_and_records_pythons_settings() {
             "pns_nodes",
             "time_limit_s",
             "pns_time_s",
+            "defence_search_time_s",
             "probe_threads",
             "threats",
             "fallback"

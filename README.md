@@ -147,11 +147,15 @@ threads: the move is the same, unless a time limit is reached, and comes
 sooner. The limits of the probes count too (`pns_time_s` of `threat`,
 `vcf_breaker_time_s` of `alphabeta`), also with `time_limit_s = 0`. Use at
 most as many threads as the computer has cores: more slow each probe down.
-The repository's `gomoku.toml` sets 4 for `threat`. In `gomoku match` and
+The repository's `gomoku.toml` sets 4 for `threat`. `defence_search_time_s`
+of `threat` (0-60 s, default 0, Rust only) lets the fallback search the
+replies to the opponent's forced win for that long, and the reply it prefers
+is probed first; the repository's `gomoku.toml` sets 1. In `gomoku match` and
 `gomoku review` with several `--jobs` the games already use the cores, so
-set 1 there: `--a threat,probe_threads=1`. An engine from a revision
-before #74 (`rev=`) starts with this file only with that setting, because
-it accepts no other value. As in Python, `[diagnostics] top_candidates` is
+set 1 there: `--a threat,probe_threads=1`. A `threat` engine from a revision
+before #113 (`rev=`) refuses `defence_search_time_s`: give it the settings
+file of that revision, e.g. `git show REV:gomoku.toml > /tmp/old.toml` and
+`config=/tmp/old.toml`. As in Python, `[diagnostics] top_candidates` is
 recorded as the `alphabeta` setting of that name unless the alias sets it.
 
 ### Match
@@ -267,8 +271,9 @@ repository's `gomoku.toml` may use 4 threads in each search: with several
 players at once set its `probe_threads` to 1. Every reply carries
 `X-Request-ID`, the client's value or a new one, and every reply under `/v1`
 `API-Version: v1`, except answers to CORS preflights. The settings
-`defence_policy`, `top_candidates` and `opening_book` belong to the server's
-`gomoku.toml`: no reply shows their values and no request can change them.
+`defence_policy`, `defence_search_time_s`, `top_candidates` and
+`opening_book` belong to the server's `gomoku.toml`: no reply shows their
+values and no request can change them.
 
 One client address may send 120 requests per minute to each endpoint
 (`[api] rate_limit_default`) and ask for 30 moves per minute
