@@ -3,10 +3,12 @@
 # names its commit, does not run as root, reads its environment and stops at
 # once.
 #
-#   tools/image/check.sh IMAGE
+#   tools/image/check.sh IMAGE [REVISION]
+#
+# With REVISION, the image must be of that commit.
 set -euo pipefail
 
-image=${1:?usage: tools/image/check.sh IMAGE}
+image=${1:?usage: tools/image/check.sh IMAGE [REVISION]}
 
 container=$(docker run --detach --publish 127.0.0.1::8000 \
   --env GOMOKU_API__RATE_LIMIT_COMPUTE=2/hour \
@@ -35,6 +37,7 @@ echo "ok    runs as user $user"
 address=$(docker port "$container" 8000/tcp)
 label='{{index .Config.Labels "org.opencontainers.image.revision"}}'
 revision=$(docker inspect --format "$label" "$image")
+[ "$revision" = "${2:-$revision}" ] || fail "labelled $revision, expected $2"
 reply=$(curl --silent --show-error --max-time 30 "http://$address/v1/brains/threat/settings") ||
   fail "no reply to a request for settings"
 [[ $reply == *"\"revision\":\"$revision\""* ]] || fail "not of the commit $revision: $reply"

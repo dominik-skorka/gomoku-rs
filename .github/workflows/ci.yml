@@ -75,4 +75,4 @@ jobs:
           version=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
           grep -F "FROM rust:$version-slim-" Dockerfile
       - run: docker build --build-arg REVISION="$GITHUB_SHA" --tag gomoku-api-rust .
-      - run: tools/image/check.sh gomoku-api-rust
+      - run: tools/image/check.sh gomoku-api-rust "$GITHUB_SHA"

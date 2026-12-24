@@ -264,7 +264,13 @@ async fn the_openapi_document_describes_the_endpoints_served() {
     // Only Rust says which engine answers.
     let schemas = &mut document["components"]["schemas"];
     let engine = schemas.as_object_mut().unwrap().remove("Engine").unwrap();
-    assert_eq!(engine["required"], json!(["name", "version", "revision"]));
+    let text = json!({"type": "string"});
+    let expected = json!({
+        "type": "object",
+        "properties": {"name": text, "version": text, "revision": text},
+        "required": ["name", "version", "revision"],
+    });
+    assert_eq!(structure(&engine, false), expected);
     let reply = &mut schemas["BrainSettingsResponse"];
     let field = reply["properties"]
         .as_object_mut()
