@@ -10,8 +10,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # Cancel superseded runs of a PR; never cancel runs on main.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  # Cancel superseded runs of a PR. Every commit on main has its own group: in a
+  # shared one a waiting run, maybe of a release, would be cancelled.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
