@@ -1,7 +1,7 @@
 //! Time of the threat searches (VCF depth 20, VCT depth 12, PNS at 10,000
 //! nodes) on about 200 deterministic middle-game positions, for both
-//! sides. Not a CI gate; run with
-//! `cargo run --release -p gomoku-brain --example threat_bench`.
+//! sides. CI counts the instructions of a short run (`tools/speed/`, #103).
+//! Run with `cargo run --release -p gomoku-brain --example threat_bench`.
 //! Optional arguments: the number of positions (default 200) and of timed
 //! runs (default 3, best taken), e.g. `-- 20 1` for a quick profile.
 //!

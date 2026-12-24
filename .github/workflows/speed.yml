@@ -1,0 +1,61 @@
+name: Speed check
+
+# Do the searches need more work than before? Counts the instructions of two
+# benchmarks at the PR's base and at its head (see "Speed check" in the README).
+# Red when the head needs over 5% more for the same results. Not a required check.
+on:
+  pull_request:
+    paths:
+      - "crates/gomoku-core/src/**"
+      - "crates/gomoku-brain/src/**"
+      - "crates/gomoku-brain/examples/**"
+      - "crates/*/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "tools/speed/**"
+      - ".github/workflows/speed.yml"
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Baseline revision"
+        default: "origin/main"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speed-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  LIMIT: "5" # percent
+
+# Third-party actions are pinned to commit SHAs, as in ci.yml.
+jobs:
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # For a pull request the checkout is a merge commit; its first parent is
+      # the base.
+      BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || inputs.base }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the baseline revision comes from history
+          persist-credentials: false
+      - name: Test the script
+        run: python3 -m unittest discover tools/speed
+      - name: Check out the baseline
+        run: git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+      - name: Install valgrind
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends valgrind
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Compare
+        run: |
+          set -o pipefail
+          python3 tools/speed/speed.py --limit "$LIMIT" "$RUNNER_TEMP/base" . 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
