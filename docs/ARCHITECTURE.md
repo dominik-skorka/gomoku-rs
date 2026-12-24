@@ -536,7 +536,7 @@ sequenceDiagram
     R->>R: wait for a search permit
     R->>T: spec.build().get_move(board, side)
     T-->>R: Move, permit released
-    R-->>C: {move, brain, diagnostics: null}
+    R-->>C: {move, brain, diagnostics: null, settings, engine}
 ```
 
 - `request.rs` validates the JSON by hand, so that one reply lists every
@@ -554,7 +554,9 @@ sequenceDiagram
   brain's own `depth`. The settings come with `engine`: program, version and
   commit (#124), so that a saved game can say what played. The commit is read
   at the start from `GOMOKU_BUILD_REVISION`, which the image sets; compiled
-  in, it would rebuild the crate for every commit.
+  in, it would rebuild the crate for every commit. A move's reply has both
+  too (#126), with the settings of its `BrainSpec`: only the server knows them
+  after overrides, defaults and time cap. There the fallback is shown whole.
 - `routes.rs` holds a semaphore with one permit per CPU core. A search runs
   through `spawn_blocking`, so other requests are answered meanwhile. The
   search owns its permit: a client that disconnects does not stop the

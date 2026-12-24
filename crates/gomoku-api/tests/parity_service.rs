@@ -184,9 +184,15 @@ async fn replies_match_python() {
                 continue;
             }
             let mut body = without_messages(reply.body);
-            if path.ends_with("/settings") && reply.status == 200 {
-                // Only Rust says which engine answers (`server.rs`).
-                assert!(body.as_object_mut().unwrap().remove("engine").is_some());
+            // Only Rust says what plays (`server.rs`).
+            let added: &[&str] = match path {
+                _ if reply.status != 200 => &[],
+                "/v1/move" => &["settings", "engine"],
+                _ if path.ends_with("/settings") => &["engine"],
+                _ => &[],
+            };
+            for &field in added {
+                assert!(body.as_object_mut().unwrap().remove(field).is_some());
             }
             assert_eq!(body, expected_body(case), "{context}");
         }
@@ -271,14 +277,21 @@ async fn the_openapi_document_describes_the_endpoints_served() {
         "required": ["name", "version", "revision"],
     });
     assert_eq!(structure(&engine, false), expected);
-    let reply = &mut schemas["BrainSettingsResponse"];
-    let field = reply["properties"]
-        .as_object_mut()
-        .unwrap()
-        .remove("engine");
-    assert_eq!(field.unwrap()["$ref"], "#/components/schemas/Engine");
-    let required = reply["required"].as_array_mut().unwrap();
-    assert_eq!(required.pop(), Some(json!("engine")));
+    // The fields of a reply that Python does not have.
+    let mut take = |schema: &str, fields: &[&str]| -> Vec<Value> {
+        let schema = &mut schemas[schema];
+        let required = schema["required"].as_array_mut().unwrap();
+        required.retain(|name| !fields.contains(&name.as_str().unwrap()));
+        let properties = schema["properties"].as_object_mut().unwrap();
+        let taken = fields.iter().map(|&field| properties.remove(field));
+        taken.map(Option::unwrap).collect()
+    };
+    let engine = "#/components/schemas/Engine";
+    let of_brain = take("BrainSettingsResponse", &["engine"]);
+    assert_eq!(of_brain[0]["$ref"], engine);
+    let of_move = take("MoveResponse", &["settings", "engine"]);
+    assert_eq!(of_move[0]["type"], "object");
+    assert_eq!(of_move[1]["$ref"], engine);
 
     // Every endpoint of Python is in the document exactly if it is served.
     let mut paths = Map::new();

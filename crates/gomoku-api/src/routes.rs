@@ -48,6 +48,10 @@ struct MoveReply {
     brain: &'static str,
     /// Always null: move diagnostics are not ported.
     diagnostics: Option<Value>,
+    /// What the move was played with: after the request's overrides and the
+    /// time cap, without the settings only the server may choose.
+    settings: Map<String, Value>,
+    engine: Engine,
 }
 
 /// The reply to `GET /v1/brains`.
@@ -298,6 +302,8 @@ async fn choose_move(
             mv,
             brain: spec.brain_type(),
             diagnostics: None,
+            settings: brains::played_settings(spec),
+            engine: state.engine,
         })),
         Err(error) => {
             eprintln!(
