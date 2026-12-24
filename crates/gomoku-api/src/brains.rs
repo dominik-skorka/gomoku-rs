@@ -47,15 +47,7 @@ pub fn effective_settings(
     max_time_limit_s: f64,
 ) -> Result<(&'static str, Map<String, Value>), ApiError> {
     let configured = configured(name, brains)?;
-    let brain_type = configured.brain_type();
-    let mut settings = cap_time(configured, max_time_limit_s).settings_json();
-    for path in server_only_settings(brain_type) {
-        if let Some((key, tables)) = path.split_last()
-            && let Some(table) = object_at(&mut settings, tables)
-        {
-            table.shift_remove(*key);
-        }
-    }
+    let mut settings = public_settings(&cap_time(configured, max_time_limit_s));
     // As in Python: such a fallback follows the brain's own depth, also when
     // the player changes it, so only its time limit is a fixed setting.
     if let BrainSpec::Threat(threat) = configured
@@ -64,7 +56,20 @@ pub fn effective_settings(
     {
         fallback.retain(|key, _| key == "time_limit_s");
     }
-    Ok((brain_type, settings))
+    Ok((configured.brain_type(), settings))
+}
+
+/// Every setting `spec` plays with, without those only the server may choose.
+pub fn public_settings(spec: &BrainSpec) -> Map<String, Value> {
+    let mut settings = spec.settings_json();
+    for path in server_only_settings(spec.brain_type()) {
+        if let Some((key, tables)) = path.split_last()
+            && let Some(table) = object_at(&mut settings, tables)
+        {
+            table.shift_remove(*key);
+        }
+    }
+    settings
 }
 
 /// The brain called `name` as `gomoku.toml` describes it.

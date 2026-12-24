@@ -530,11 +530,22 @@
           "move": {
             "description": "The move.",
             "$ref": "#/components/schemas/Move-Output"
+          },
+          "settings": {
+            "description": "Every setting the move was played with, after `brain_overrides` and the server's time limit.",
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "engine": {
+            "description": "The program that played.",
+            "$ref": "#/components/schemas/Engine"
           }
         },
         "required": [
           "move",
-          "brain"
+          "brain",
+          "settings",
+          "engine"
         ],
         "type": "object"
       },

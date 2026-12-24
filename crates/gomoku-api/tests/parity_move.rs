@@ -100,7 +100,12 @@ async fn replies_match_python() {
     assert!(cases.len() > 300, "{} cases", cases.len());
     let mut failures = Vec::new();
     for case in cases {
-        let (status, reply) = reply(&app, case).await;
+        let (status, mut reply) = reply(&app, case).await;
+        // Only Rust says what a move was played with (`server.rs`).
+        for field in ["settings", "engine"] {
+            let value = reply.as_object_mut().unwrap().remove(field);
+            assert_eq!(value.is_some(), status == 200, "{}: {field}", case["name"]);
+        }
         let actual = (status, without_messages(reply));
         let expected = expected(case);
         if actual != expected {
