@@ -27,7 +27,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2 # the version is compared with the one before
           persist-credentials: false
+      - name: Only a release changes the version
+        if: github.event_name == 'pull_request'
+        uses: dominik-skorka/gomoku-deploy/actions/component-release@66f1c5c9a5e8d6f56ae52e04463b13b3506f6ba3 # main
+        with:
+          mode: check
       - run: cargo fmt --all --check
 
   clippy:
@@ -76,3 +82,21 @@ jobs:
           grep -F "FROM rust:$version-slim-" Dockerfile
       - run: docker build --build-arg REVISION="$GITHUB_SHA" --tag gomoku-api-rust .
       - run: tools/image/check.sh gomoku-api-rust "$GITHUB_SHA"
+
+  # Publishes the version of a merged `chore(release): vX.Y.Z`; does nothing
+  # for any other commit.
+  release:
+    name: release
+    needs: [fmt, clippy, test, doc, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the version is compared with the one before
+          persist-credentials: false
+      - uses: dominik-skorka/gomoku-deploy/actions/component-release@66f1c5c9a5e8d6f56ae52e04463b13b3506f6ba3 # main
+        with:
+          mode: publish

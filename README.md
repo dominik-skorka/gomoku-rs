@@ -469,7 +469,7 @@ What it does not see:
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` (CI) | Every pull request and every push to `main` | The first four checks above, required by the `main` ruleset, and `image`, which builds and checks the Docker image (not required) |
+| `ci.yml` (CI) | Every pull request and every push to `main` | The first four checks above, required by the `main` ruleset, and `image`, which builds and checks the Docker image (not required). On a pull request `fmt` also checks that only a release changes the version; on `main` the last job, `release`, publishes a [release](#releases) and skips every other commit |
 | `review.yml` (Blunder review) | Pull requests that change `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, the workflow or `.github/gomoku-ci.toml`; by hand | `gomoku review` of the PR's `threat` against the PR's base (`rev=`), 20 games. FAIL fails the job. The report is in the run's summary, `review.json` in the `review` artifact |
 | `match.yml` (Strength match) | Adding the `match` label to a pull request (remove and re-add it to run again); by hand | The same review as a gate, then `gomoku match --fail-if-weaker` of the PR's `threat` against its base, 1000 games (about 15 min). Fails only when the PR is significantly weaker. Reports in the run's summary, JSON files in the `match` artifact |
 | `deny.yml` (Dependencies) | Every pull request and every push to `main`; advisories only: every Monday and by hand | `cargo deny check` of the crates in `Cargo.lock` with the rules in `deny.toml` |
@@ -487,6 +487,13 @@ request, and a new base starts from an empty cache (about 20 s to build).
 without brain aliases, so `threat` is the brain type with its defaults and
 not the repository `gomoku.toml`'s tuned alias, for which the game counts
 would be far too slow (#59).
+
+## Releases
+
+[CHANGELOG.md](CHANGELOG.md) says what changed in each version. CI publishes a
+version as a tag and a [GitHub Release](https://github.com/dominik-skorka/gomoku-rs/releases)
+when a pull request `chore(release): vX.Y.Z` is merged; no other pull request may
+change the version.
 
 ## Contributing
 
