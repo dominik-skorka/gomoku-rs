@@ -163,7 +163,7 @@ For an L initiative whose outcome is uncertain (e.g. experiments evaluated by me
 - If a test cannot be written or makes no sense (documentation, configuration), state the reason and another verification method in the PR.
 - Never delete, skip or weaken tests, assertions, seeds or sample sizes to make a PR pass without approval.
 - **Final pre-merge tests:** run all checks in a fresh environment (new CI runner, or a fresh clone in a new container) on a branch updated with the latest default branch. If the default branch moves before merge, update and rerun.
-- **Post-merge tests:** run all checks on the merged default branch in a fresh environment (CI on push). The issue is Done only when they pass. On failure: revert via PR, reopen the issue, and continue on a new branch from the current default branch, starting by reverting the revert commit.
+- **Post-merge tests:** run all checks on the merged default branch in a fresh environment (CI on push). The issue is Done only when they pass. On failure: revert via PR, reopen the issue, and continue on a new branch from the current default branch, starting by reverting the revert commit (not for a release PR: see `publish-release`).
 - Record commands, revisions, environment, passed/failed/skipped counts and workflow URLs in the PR or issue. Report a check that could not run as `NOT RUN` with the reason. Never turn an infrastructure failure, skipped or incomplete run into PASS.
 
 ## 6. Independent review
