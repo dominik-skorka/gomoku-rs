@@ -62,8 +62,8 @@ Dominik is the Owner (product owner and tech lead): accountable in every RACI ro
 - Decisions reserved for him: priorities and the roadmap, issue acceptance, plan and ADR acceptance, PR acceptance of a specific head SHA, every action listed under "explicit consent" in section 1, changes to these rules and the skills, and dispositions such as "no change after measurement" or "not planned".
 - He provides: the task or problem (one sentence is enough), answers to blocking questions, and material the agent cannot access.
 - He receives: at each gate a short report in Polish (section 8); for a decision, options in a table with a recommendation and one closing question that can be answered briefly; evidence recorded in GitHub.
-- Work in progress limit: one issue In Progress at a time. Dominik may change the limit; parallel work is out of scope until then.
-- Issue status is recorded as issue comments starting with `Status:` (`In Progress`, `Paused`, `Integrated`, `Done`); Draft, Ready, In Review and Accepted are not written this way. An issue is In Progress when it is open and either its latest `Status:` comment is `In Progress`, or it has an open PR referencing it and its latest `Status:` comment is not `Paused`. Only Dominik decides `Paused` (an agent writes the comment on his instruction); resuming needs a new `Status: In Progress` after a WIP check.
+- Parallel work: there is no limit on issues In Progress. Each accepted issue has its own branch and PR; parallel issues use separate sessions or worktrees. Before starting, check open PRs and issues In Progress for dependencies and overlapping files; if they overlap, say so and agree the order with Dominik. A merge changes the head of other open PRs that must be up to date, so ask for PR acceptance one at a time, in merge order.
+- Issue status is recorded as issue comments starting with `Status:` (`In Progress`, `Paused`, `Integrated`, `Done`); Draft, Ready, In Review and Accepted are not written this way. An issue is In Progress when it is open and either its latest `Status:` comment is `In Progress`, or it has an open PR referencing it and its latest `Status:` comment is not `Paused`. Only Dominik decides `Paused` (an agent writes the comment on his instruction); resuming needs a new `Status: In Progress`.
 - Agents never treat silence as consent, never carry an approval over to another gate or to a newer PR head, and move decisions made in chat into the issue.
 
 ### Roles and skills
@@ -88,11 +88,11 @@ GitHub Issues are the source of truth for scope, assumptions, dependencies, acce
 
 | Size | Required |
 |---|---|
-| S | Goal, testable acceptance criteria, both documentation lists. No plan gate. |
+| S | Goal, testable acceptance criteria, both documentation lists, how to verify. No plan gate. |
 | M | Full template and a short, separately accepted implementation plan. |
 | L | Parent issue split into S/M sub-issues with dependencies, and an ADR where architectural decisions are needed. Each sub-issue goes through its own gates and PR. Never implement a whole parent in one PR. |
 
-Template (S keeps at least the problem, acceptance criteria and documentation):
+Template (S keeps at least the problem, acceptance criteria, documentation and how to verify):
 
 ```markdown
 ## Problem
@@ -119,9 +119,14 @@ OPEN: ...
 
 ### New documents to create
 - [ ] <path>: <purpose>
+
+## How to verify
+Steps and expected results for Dominik to check the change, or `Not Applicable: <reason>`.
 ```
 
 Write `Not Applicable` for an empty documentation list. Add documentation needs discovered during the work to the issue.
+
+**Closing items:** an issue is never closed with unresolved checklist items. Before asking Dominik to accept the PR (`Closes #` closes the issue at merge), tick every item that is done, with the evidence in the PR, and write `How to verify` for the final change. Only Dominik may waive an item; record it as `- [x] ~~<item>~~ Waived by Dominik <date>: <reason>`. If an item can only be checked after merge, use `Refs #` and close the issue after ticking it. The same applies to closing without a PR (parent issue, not planned, duplicate): tick or get the waiver first.
 
 **Definition of Ready:** Dominik explicitly accepted the issue, blocking questions and dependencies are resolved, and the task is actionable. For M/L sub-issues, an accepted plan is also required before implementation. Record acceptance in the issue.
 
@@ -171,6 +176,7 @@ Output: findings ordered by severity (Critical, High, Medium, Low), with file an
 ## 7. Definition of Done
 
 - [ ] Accepted scope and all acceptance criteria met, or explicitly dispositioned by Dominik.
+- [ ] Every checklist item in the issue ticked or waived; `How to verify` filled in.
 - [ ] Tests added and passing; a bug regression shown failing before and passing after the fix.
 - [ ] All documents on both lists updated or created; discovered needs recorded.
 - [ ] Final pre-merge checks passed in a fresh environment on a branch up to date with the default branch.

@@ -11,7 +11,7 @@ Rules: AGENTS.md sections 1, 4, 5, 7 and the Project part.
 
 ## Steps
 
-0. Check the WIP limit using the In Progress definition in AGENTS.md "Owner". If another issue is In Progress, stop and ask Dominik. Otherwise comment `Status: In Progress` with the branch name on the issue.
+0. Check open PRs and issues In Progress for dependencies and overlapping files (AGENTS.md "Owner"); if they overlap, stop and agree the order with Dominik. Comment `Status: In Progress` with the branch name on the issue.
 1. Re-read the live issue, the accepted plan and decisions. Check `git status`, the current branch and recent changes; never overwrite others' work.
 2. Update the default branch and create `<type>/<issue>-<short-description>` from it (from the integration branch only if the issue belongs to an approved one).
 3. Bug: first add a deterministic regression test and show it failing on the unchanged code. Record the command and output.
@@ -19,7 +19,7 @@ Rules: AGENTS.md sections 1, 4, 5, 7 and the Project part.
 5. Add or update unit and contract tests, including boundaries and failure paths. Never weaken existing tests, assertions, seeds or sample sizes.
 6. Update and create every document on the issue's two lists. Add newly discovered documentation needs to the issue.
 7. Run focused tests, format and lint locally. The required CI checks on the Draft PR are the full run; run other Project part commands locally only for what CI does not cover. Report a check that neither CI nor you ran as `NOT RUN` with the reason.
-8. Commit with Conventional Commits. Push and open a Draft PR from the PR template: `Closes #N` (or `Refs #N` for a partial or integration PR), what changed, before/after when behaviour changes, evidence, checklist.
+8. Commit with Conventional Commits. Push and open a Draft PR from the PR template: `Closes #N` (or `Refs #N` for a partial or integration PR, or when an item can only be checked after merge), what changed, before/after when behaviour changes, evidence, checklist.
 9. Hand over to `verify-change`.
 
 ## Output
