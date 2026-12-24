@@ -40,6 +40,19 @@ Before changes, read `README.md`, `docs/ARCHITECTURE.md`, the relevant ADRs, roo
 
 Do not implement scope outside the accepted issue's phase or parent issue.
 
+### Releases
+
+Skills: `prepare-release`, `publish-release`. The parent issue is dominik-skorka/gomoku-deploy#3; nothing can be published until `ci.yml` has a job `release`.
+
+- Version: `version` in `[workspace.package]` of the root `Cargo.toml`, and the four crates in `Cargo.lock` (`cargo update --workspace`).
+- First release: 0.1.0.
+- The highest matching row decides. Before 1.0.0 an incompatible change raises MINOR; Dominik decides on 1.0.0.
+
+| Raises | Changes |
+|---|---|
+| MINOR | New feature or setting; a brain plays differently with the same settings (its own kind in the changelog, "Engines play differently"); incompatible change of the API, the CLI, `gomoku.toml` or the recording format |
+| PATCH | Fix, speed without a change of play, documentation that users read |
+
 ## P2. Engineering conventions
 
 - `unsafe_code = "forbid"` at workspace level. Lints `clippy::all` and `clippy::pedantic` as warnings, treated as errors in CI. Allow a specific lint only locally (`#[allow(...)]` with a reason) or in `[workspace.lints]` with a comment; never disable a lint group.
