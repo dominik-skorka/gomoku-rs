@@ -1,5 +1,5 @@
 Closes #
-<!-- Use "Refs #" instead for a partial PR of a split ticket or a PR to an integration branch. -->
+<!-- Use "Refs #" instead for a partial PR of a split ticket, a PR to an integration branch, or when an issue item can only be checked after merge. -->
 
 ## What changed
 
@@ -8,6 +8,7 @@ Commands, revisions and results, or screenshot. Workflow URLs.
 
 ## Checklist
 - [ ] Acceptance criteria met
+- [ ] Issue checklist items ticked or waived, `How to verify` filled in
 - [ ] Unit tests added or updated (or the reason for none is given above)
 - [ ] Bug fix: regression test shown failing before and passing after the fix
 - [ ] Tests pass

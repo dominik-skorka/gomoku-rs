@@ -27,6 +27,7 @@ Rules: AGENTS.md sections 2 (gate 3), 4, 5, 7.
 6. If all post-merge checks pass, comment in the issue: merge commit, accepted head, post-merge check results, remaining limitations. Start the comment with:
    - `Status: Done` when the PR used `Closes #N` and merged into the default branch;
    - `Status: Integrated` when it merged into an integration branch;
+   - `Status: Done` when the PR used `Refs #N` only because an item could be checked only after merge: run that check, tick the item and close the issue;
    - `Status: In Progress` when it was a partial PR (`Refs #N`) and work on the issue continues;
    - no status for a revert PR: `revert-change` step 4 sets it.
 

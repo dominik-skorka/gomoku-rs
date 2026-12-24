@@ -14,7 +14,7 @@ Rules: AGENTS.md sections 4 and 5.
 1. Confirm the failure on the merge commit: failing check, log excerpt, whether it also fails on a rerun of the previous commit (to rule out an unrelated or flaky cause). Report what you found before acting.
 2. Create `revert/<issue>-<short-description>` from the current default branch and revert the squash commit (`git revert <merge-commit>`).
 3. Open a PR titled `fix: revert "<original PR title>"` (Conventional Commits; the squash commit takes this title) with `Refs #N`, the failure evidence and the reason. It goes through all normal gates: `verify-change`, `independent-review` and Dominik's acceptance before `merge-pr`. There is no exception for reverts.
-4. After the revert is merged and post-merge checks pass, reopen the issue with a comment that links the failure and the revert. Start the comment with `Status: In Progress`.
+4. After the revert is merged and post-merge checks pass, reopen the issue with a comment that links the failure and the revert. Untick the items the revert invalidates (keep Dominik's waivers) and reset `How to verify`. Start the comment with `Status: In Progress`.
 5. Continue the fix on a new branch from the current default branch. Its first commit reverts the revert commit; then fix the cause and add a test that would have caught it.
 
 ## Output
