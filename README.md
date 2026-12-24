@@ -107,8 +107,8 @@ gomoku play --black alphabeta,depth=10,time_limit_s=0.5 --white negamax,depth=2
 # probes; tuned in Rust) searches 6 plies deep, up to 10 s per move. The
 # second line plays with Python's values.
 gomoku play --black alphabeta --white threat --board-size 15
-gomoku play --black alphabeta,depth=4,qs_vcf_depth=12,time_limit_s=120 --white threat
-gomoku play --black alphabeta,vcf_depth=12,qs_vcf_depth=4,defence_policy=constrained
+gomoku play --black alphabeta,depth=4,qs_vcf_depth=12,time_limit_s=120,defence_policy=baseline --white threat
+gomoku play --black alphabeta,vcf_depth=12,qs_vcf_depth=4,defence_policy=adaptive
 
 # The threat brain with the [brains.threat] alias of gomoku.toml (tuned in
 # Rust); Python's shipped alias plays as it is too. Dotted keys reach nested tables.
@@ -147,6 +147,8 @@ threads: the move is the same, unless a time limit is reached, and comes
 sooner. The limits of the probes count too (`pns_time_s` of `threat`,
 `vcf_breaker_time_s` of `alphabeta`), also with `time_limit_s = 0`. Use at
 most as many threads as the computer has cores: more slow each probe down.
+`alphabeta` uses them only with `defence_policy = "baseline"`, so not with the
+repository's `[brains.alphabeta]`.
 The repository's `gomoku.toml` sets 4 for `threat`. `defence_search_time_s`
 of `threat` (0-60 s, default 0, Rust only) lets the fallback search the
 replies to the opponent's forced win for that long, and the reply it prefers
