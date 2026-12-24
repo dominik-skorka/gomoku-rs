@@ -32,7 +32,7 @@ For a release that failed, was not finished or turned out faulty, go to "When so
 
 ## When something fails
 
-- **Checks fail after the merge:** look whether the tag exists; checks of another workflow may fail after `release` ran. If it exists, treat the version as a faulty published release. If not, nothing was published: follow `revert-change` steps 1-3; there is no issue to reopen, so record it in the release PR. Never revert the revert: fix the cause in its own issue and PR, then prepare the release again.
+- **Checks fail after the merge:** look whether the tag exists; checks of another workflow may fail after `release` ran. If it exists, treat the version as a faulty published release. If not, no release was published: follow `revert-change` steps 1-3; there is no issue to reopen, so record it in the release PR. Never revert the revert: fix the cause in its own issue and PR, then prepare the release again. If the project publishes a versioned image, look whether that image already has the number: images are never replaced, so the number is then used up and the release takes the next one.
 - **The job `release` failed or was cancelled:** find the cause, then rerun that job on the same commit. Do not publish from a later commit and do not create the tag by hand.
 - **A published release is faulty:** never move, delete or reuse its tag. Propose to Dominik a warning at the top of its release text and a PATCH release with the fix or the revert. Edit the text only after Dominik agrees.
 
