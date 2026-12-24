@@ -420,12 +420,12 @@ change that only they notice is listed too):
 
 Counts the instructions that two benchmarks execute, at a base and in this
 working tree, and compares them. Times vary from run to run; instruction counts
-of the same code differ by about 0.01%. To compare with `main`, as CI does
-(Linux with `valgrind`, about 2 minutes):
+of the same code differ by less than 0.1%. To compare a branch with the commit of
+`main` that it starts from (Linux with `valgrind`, about 2 minutes):
 
 ```bash
 git fetch origin main
-git worktree add --detach ../gomoku-rs-base origin/main
+git worktree add --detach ../gomoku-rs-base "$(git merge-base origin/main HEAD)"
 python3 tools/speed/speed.py ../gomoku-rs-base .
 git worktree remove --force ../gomoku-rs-base
 ```
@@ -437,9 +437,16 @@ git worktree remove --force ../gomoku-rs-base
   search is better.
 - **Not comparable**: the pull request changes the benchmark program.
 
-`threat_bench` runs the VCF, VCT and proof-number searches, `alphabeta_bench`
-whole `alphabeta` decisions with the default settings. Whole decisions of
-`threat` are not measured: more work in its defence search can go unnoticed.
+What it does not see:
+
+- The limit applies to a whole benchmark. `threat_bench` spends about 83% of its
+  instructions in the VCT search and 17% in the proof-number search, so the
+  latter alone must get about 30% slower before the check fails.
+- `alphabeta_bench` runs whole `alphabeta` decisions with the default settings.
+  What they switch off, such as null moves or the proof-number search at the
+  root, is not measured.
+- Whole decisions of `threat` (its defence search, for example) and the brains
+  `minimax`, `negamax` and `alphabeta_basic` are not measured either.
 
 ## CI
 

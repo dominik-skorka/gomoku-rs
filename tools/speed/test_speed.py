@@ -1,5 +1,7 @@
 """Tests of speed.py: python3 -m unittest discover tools/speed"""
 
+import argparse
+import json
 import sys
 import tempfile
 import unittest
@@ -9,9 +11,12 @@ from speed import (
     BENCHMARKS,
     SOURCES,
     Measurement,
+    checkouts,
     checksum,
+    executable,
     execute,
     instructions,
+    percent,
     report,
     same_benchmark,
     seconds,
@@ -51,6 +56,28 @@ class OutputTest(unittest.TestCase):
         self.assertIn("why", str(error.exception))
 
 
+class InputTest(unittest.TestCase):
+    def test_finds_the_built_program(self) -> None:
+        other = {"executable": None, "target": {"name": "threat_bench"}}
+        built = {"executable": "/t/threat_bench", "target": {"name": "threat_bench"}}
+        output = f"   Compiling x\n{json.dumps(other)}\n{json.dumps(built)}\n"
+        self.assertEqual(executable(output, "threat_bench"), "/t/threat_bench")
+        with self.assertRaises(SystemExit):
+            executable(output, "alphabeta_bench")
+
+    def test_wrong_folders_are_errors(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        for base in (root, root / "missing", root / "tools"):
+            with self.assertRaises(SystemExit):
+                checkouts(base, root)
+
+    def test_the_limit_is_a_percentage(self) -> None:
+        self.assertEqual(percent("2.5"), 2.5)
+        for text in ("nan", "inf", "-1"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                percent(text)
+
+
 class SameBenchmarkTest(unittest.TestCase):
     def test_compares_the_sources(self) -> None:
         with tempfile.TemporaryDirectory() as name:
@@ -80,6 +107,11 @@ class ReportTest(unittest.TestCase):
         text, good = one(BASE, Measurement(1_050_100, BASE.checksum, 0.4))
         self.assertFalse(good)
         self.assertIn("| +5.01% | FAIL |", text)
+
+    def test_a_failure_never_shows_the_limit_itself(self) -> None:
+        text, good = one(BASE, Measurement(1_050_040, BASE.checksum, 0.4))
+        self.assertFalse(good)
+        self.assertIn("| just over +5.00% | FAIL |", text)
 
     def test_less_work_passes(self) -> None:
         text, good = one(BASE, Measurement(500_000, BASE.checksum, 0.4))

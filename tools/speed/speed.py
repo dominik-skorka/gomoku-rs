@@ -11,6 +11,8 @@ same results.
 """
 
 import argparse
+import json
+import math
 import os
 import re
 import subprocess
@@ -84,27 +86,35 @@ def same_benchmark(name: str, base: Path, head: Path) -> bool:
     return old.exists() and code(old) == code(new)
 
 
-def build(folder: Path, names: list[str]) -> None:
-    examples = [arg for name in names for arg in ("--example", name)]
-    if examples:
-        execute(["cargo", "build", "--release", "--locked", "-p", "gomoku-brain", *examples], folder)
+def executable(messages: str, name: str) -> str:
+    """The program that cargo built, from its `--message-format=json` output:
+    settings outside the checkout can move the target folder."""
+    for line in messages.splitlines():
+        if not line.startswith("{"):
+            continue
+        message = json.loads(line)
+        if message.get("executable") and message["target"]["name"] == name:
+            return message["executable"]
+    sys.exit(f"cargo did not name the program {name}")
 
 
-def program(name: str) -> list[str]:
-    return [f"target/release/examples/{name}", *BENCHMARKS[name]]
+def build(name: str, folder: Path) -> list[str]:
+    """Builds a benchmark. Returns the command to run it."""
+    command = ["cargo", "build", "--quiet", "--release", "--locked", "--message-format=json"]
+    messages = execute([*command, "-p", "gomoku-brain", "--example", name], folder)
+    return [executable(messages, name), *BENCHMARKS[name]]
 
 
-def measure(runs: list[tuple[str, Path]]) -> list[Measurement]:
-    """One measurement for each benchmark and folder. Other programs do not
-    change instruction counts, so those run at the same time. The timed runs
-    take turns."""
+def measure(commands: list[list[str]], folder: Path) -> list[Measurement]:
+    """One measurement for each command. Other programs do not change
+    instruction counts, so those run at the same time. The timed runs take turns."""
     callgrind = ["valgrind", "--tool=callgrind", f"--callgrind-out-file={os.devnull}"]
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        counted = list(pool.map(lambda run: execute([*callgrind, *program(run[0])], run[1]), runs))
-    best = [float("inf")] * len(runs)
+        counted = list(pool.map(lambda command: execute([*callgrind, *command], folder), commands))
+    best = [float("inf")] * len(commands)
     for _ in range(TIMED_RUNS):
-        for index, (name, folder) in enumerate(runs):
-            best[index] = min(best[index], seconds(execute(program(name), folder)))
+        for index, command in enumerate(commands):
+            best[index] = min(best[index], seconds(execute(command, folder)))
     return [
         Measurement(instructions(output), checksum(output), time)
         for output, time in zip(counted, best, strict=True)
@@ -117,6 +127,8 @@ def verdict(base: Measurement | None, head: Measurement, limit: float) -> tuple[
         return "", "Not comparable: the benchmark changed"
     change = 100 * (head.instructions - base.instructions) / base.instructions
     text = f"{change:+.2f}%"
+    if change > limit and text == f"{limit:+.2f}%":
+        text = f"just over {text}"
     if base.checksum != head.checksum:
         return text, "Warning: other results"
     return text, "FAIL" if change > limit else "Pass"
@@ -159,19 +171,37 @@ def report(
     return "\n".join(out), not failed
 
 
+def percent(text: str) -> float:
+    value = float(text)
+    if not (math.isfinite(value) and value >= 0):
+        raise argparse.ArgumentTypeError(f"{text} is not a percentage of 0 or more")
+    return value
+
+
+def checkouts(base: Path, head: Path) -> tuple[Path, Path]:
+    base, head = base.resolve(), head.resolve()
+    for folder in (base, head):
+        if not (folder / "crates/gomoku-brain/Cargo.toml").exists():
+            sys.exit(f"{folder} is not a checkout of this repository")
+    if base == head:
+        sys.exit("base and head are the same folder")
+    return base, head
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Compares the work of the searches.")
-    parser.add_argument("--limit", type=float, default=5.0)
+    parser.add_argument("--limit", type=percent, default=5.0)
     parser.add_argument("base", type=Path)
     parser.add_argument("head", type=Path)
     options = parser.parse_args()
-    base, head = options.base.resolve(), options.head.resolve()
+    base, head = checkouts(options.base, options.head)
 
     comparable = [name for name in BENCHMARKS if same_benchmark(name, base, head)]
-    build(base, comparable)
-    build(head, list(BENCHMARKS))
     runs = [(name, base) for name in comparable] + [(name, head) for name in BENCHMARKS]
-    measured = dict(zip(runs, measure(runs), strict=True))
+    commands = [build(name, folder) for name, folder in runs]
+    if len({command[0] for command in commands}) != len(runs):
+        sys.exit("both checkouts build into the same folder; unset CARGO_TARGET_DIR")
+    measured = dict(zip(runs, measure(commands, head), strict=True))
     results = {name: (measured.get((name, base)), measured[name, head]) for name in BENCHMARKS}
     text, good = report(results, options.limit)
     print(text)

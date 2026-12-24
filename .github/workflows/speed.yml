@@ -13,6 +13,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
+      - ".cargo/config.toml"
       - "tools/speed/**"
       - ".github/workflows/speed.yml"
   workflow_dispatch:
