@@ -236,6 +236,10 @@
             "additionalProperties": true,
             "type": "object"
           },
+          "engine": {
+            "description": "The program that plays; the same for every brain of the server.",
+            "$ref": "#/components/schemas/Engine"
+          },
           "type": {
             "description": "The brain type, also when `name` is an alias.",
             "type": "string"
@@ -244,7 +248,8 @@
         "required": [
           "name",
           "type",
-          "settings"
+          "settings",
+          "engine"
         ],
         "type": "object"
       },
@@ -280,6 +285,29 @@
         "required": [
           "move",
           "score"
+        ],
+        "type": "object"
+      },
+      "Engine": {
+        "description": "The program that answers. Other programs have brains of the same names, and the commit gives the settings of a brain their meaning.",
+        "properties": {
+          "name": {
+            "description": "The program: `gomoku-rs`.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version of the program.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "The commit the server was built from, or `unknown`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "revision"
         ],
         "type": "object"
       },

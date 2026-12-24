@@ -260,7 +260,7 @@ curl -s http://127.0.0.1:8000/v1/move -H 'Content-Type: application/json' -d '{
 |---|---|---|
 | `POST /v1/move` | `board` (`size` 5-25, default 15; `grid` of rows with 0 empty, 1 black, 2 white; no grid is an empty board), `side_to_move` (1 or 2), `brain` (a brain type or an alias), optional `brain_overrides` and `diagnostics` | 200 with `move`, `brain` (its type) and `diagnostics` (always `null`); 404 for an unknown brain; 422 for an invalid request |
 | `GET /v1/brains` | | 200 with `brains`: the brain types, each with `name` and `settings_schema`, the JSON Schema of its settings (limits, defaults, descriptions), from which a client can build a form |
-| `GET /v1/brains/{name}/settings` | `name`: a brain type or an alias | 200 with `name`, `type` and `settings`: what a move without `brain_overrides` plays with, `gomoku.toml` and the time cap included; 404 for an unknown brain; 422 for an invalid alias |
+| `GET /v1/brains/{name}/settings` | `name`: a brain type or an alias | 200 with `name`, `type`, `settings` (what a move without `brain_overrides` plays with, `gomoku.toml` and the time cap included) and `engine` (`name` `gomoku-rs`, `version` and `revision`, the commit the server was built from or `unknown`); 404 for an unknown brain; 422 for an invalid alias |
 | `POST /v1/evaluate` | `board` and `side_to_move` as for a move | 200 with `score`, the static score of the position for that side (no search); 422 for an invalid request |
 | `GET /v1` and `GET /versions` | | The API version with its path, status and release date; the list of versions |
 | `GET /v1/openapi.json` | | The OpenAPI document of these `/v1` endpoints |
@@ -312,6 +312,11 @@ serves on port 8000 as a user without rights:
 docker build -t gomoku-api-rust .
 docker run --rm -p 127.0.0.1:8000:8000 -e GOMOKU_API__RATE_LIMIT_COMPUTE=60/minute gomoku-api-rust
 ```
+
+Add `--build-arg REVISION="$(git rev-parse HEAD)"` to the build and the server
+names this commit as the `revision` of its `engine`; the image passes it in
+the variable `GOMOKU_BUILD_REVISION`. Without it, and for a server started
+with `cargo run`, the revision is `unknown`.
 
 For other brain settings mount a file of your own:
 `-v "$PWD/my.toml:/etc/gomoku/gomoku.toml:ro"`. Behind a proxy that

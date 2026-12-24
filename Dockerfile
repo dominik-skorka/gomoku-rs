@@ -3,6 +3,8 @@
 # The REST API server `gomoku-api`.
 #
 # Build:   docker build -t gomoku-api-rust .
+# With its commit, which the server tells its clients:
+#          docker build --build-arg REVISION="$(git rev-parse HEAD)" -t gomoku-api-rust .
 # Run:     docker run --rm -p 127.0.0.1:8000:8000 gomoku-api-rust
 #
 # Behind a proxy that intercepts TLS, pass its CA certificate to the build:
@@ -41,7 +43,8 @@ COPY --from=builder /usr/local/bin/gomoku-api /usr/local/bin/gomoku-api
 # Mount another file over it to change the settings of the brains; the [api]
 # section also reads environment variables (README.md, "Docker").
 COPY gomoku.toml /etc/gomoku/gomoku.toml
-ENV GOMOKU_CONFIG=/etc/gomoku/gomoku.toml
+ENV GOMOKU_CONFIG=/etc/gomoku/gomoku.toml \
+    GOMOKU_BUILD_REVISION=${REVISION}
 
 USER app
 EXPOSE 8000

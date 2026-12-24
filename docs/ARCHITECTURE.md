@@ -551,7 +551,10 @@ sequenceDiagram
   the same lookup and time cap as a move, `BrainSpec::settings_json`, both
   without the server-only settings. A `threat` brain without a `fallback`
   table shows only that table's time limit, because the rest follows the
-  brain's own `depth`.
+  brain's own `depth`. The settings come with `engine`: program, version and
+  commit (#124), so that a saved game can say what played. The commit is read
+  at the start from `GOMOKU_BUILD_REVISION`, which the image sets; compiled
+  in, it would rebuild the crate for every commit.
 - `routes.rs` holds a semaphore with one permit per CPU core. A search runs
   through `spawn_blocking`, so other requests are answered meanwhile. The
   search owns its permit: a client that disconnects does not stop the

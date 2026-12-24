@@ -232,7 +232,7 @@ fn any_body_gives_a_legal_move_or_a_client_error() {
         .build()
         .unwrap();
     let settings = Settings::from_toml_str(SETTINGS).unwrap();
-    let app = gomoku_api::router(settings, NonZeroUsize::MIN).unwrap();
+    let app = gomoku_api::router(settings, NonZeroUsize::MIN, None).unwrap();
     let (moves, refused) = (Cell::new(0), Cell::new(0));
     // A failing case becomes a test of its own, so no file remembers it.
     let config = ProptestConfig {

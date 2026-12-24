@@ -28,6 +28,7 @@ fn app_with(settings: &str, parallel_searches: usize) -> Router {
     gomoku_api::router(
         Settings::from_toml_str(settings).unwrap(),
         NonZeroUsize::new(parallel_searches).unwrap(),
+        None,
     )
     .unwrap()
 }
@@ -184,6 +185,29 @@ async fn brain_names_in_a_path_are_decoded() {
 }
 
 #[tokio::test]
+async fn the_settings_of_a_brain_name_the_engine() {
+    let toml = "[brains.quick]\ntype = \"alphabeta\"\ndepth = 2\n";
+    for (given, shown) in [
+        (Some("0123abc"), "0123abc"),
+        (Some(""), "unknown"),
+        (None, "unknown"),
+    ] {
+        let settings = Settings::from_toml_str(toml).unwrap();
+        let app = gomoku_api::router(settings, NonZeroUsize::MIN, given).unwrap();
+        let brains = json_of(send(&app, get("/v1/brains")).await).await;
+        let brains = brains["brains"].as_array().unwrap().iter();
+        let names = brains.map(|brain| brain["name"].as_str().unwrap());
+        for name in names.chain(["quick"]) {
+            let path = format!("/v1/brains/{name}/settings");
+            let reply = json_of(send(&app, get(&path)).await).await;
+            let version = env!("CARGO_PKG_VERSION");
+            let engine = json!({"name": "gomoku-rs", "version": version, "revision": shown});
+            assert_eq!(reply["engine"], engine, "{name}, {given:?}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn clients_are_limited_by_their_address() {
     let app = app_with("[api]\nrate_limit_default = \"1/hour\"\n", 1);
     let status = async |peer: &str, forwarded: &str| {
@@ -238,7 +262,7 @@ fn invalid_limits_and_origins_are_errors() {
         ("trusted_proxies", "[\"172.16.0.0/12\", \"edge\"]"),
     ] {
         let settings = Settings::from_toml_str(&format!("[api]\n{field} = {value}\n")).unwrap();
-        let error = gomoku_api::router(settings, NonZeroUsize::MIN).unwrap_err();
+        let error = gomoku_api::router(settings, NonZeroUsize::MIN, None).unwrap_err();
         let expected = format!("api.{field}");
         assert_eq!(error.field(), Some(expected.as_str()), "{value}");
     }
