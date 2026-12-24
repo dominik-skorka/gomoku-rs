@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks a built image of the REST API: it becomes healthy, answers a move,
-# does not run as root, reads its environment and stops at once.
+# names its commit, does not run as root, reads its environment and stops at
+# once.
 #
 #   tools/image/check.sh IMAGE
 set -euo pipefail
@@ -32,6 +33,13 @@ user=$(docker exec "$container" id -u)
 echo "ok    runs as user $user"
 
 address=$(docker port "$container" 8000/tcp)
+label='{{index .Config.Labels "org.opencontainers.image.revision"}}'
+revision=$(docker inspect --format "$label" "$image")
+reply=$(curl --silent --show-error --max-time 30 "http://$address/v1/brains/threat/settings") ||
+  fail "no reply to a request for settings"
+[[ $reply == *"\"revision\":\"$revision\""* ]] || fail "not of the commit $revision: $reply"
+echo "ok    names the commit $revision"
+
 body='{"board": {"size": 9}, "side_to_move": 1, "brain": "alphabeta"}'
 # Asks for a move as the client $1 and expects the status $2.
 move() {

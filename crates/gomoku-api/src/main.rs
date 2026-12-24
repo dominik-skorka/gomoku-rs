@@ -35,7 +35,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut settings = Settings::load()?;
     settings.api = settings.api.with_env(variable)?;
     let cores = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
-    let app = gomoku_api::router(settings, cores).map_err(name_variable)?;
+    let revision = variable("GOMOKU_BUILD_REVISION");
+    let app = gomoku_api::router(settings, cores, revision.as_deref()).map_err(name_variable)?;
     let runtime = Runtime::new()?;
     let served = runtime.block_on(serve(&args, app));
     // Searches whose client went away are not worth waiting for.

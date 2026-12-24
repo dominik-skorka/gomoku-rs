@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const SEARCH_TIME: Duration = Duration::from_secs(2);
+const REVISION: &str = "0123abc";
 
 /// A running server, killed when dropped.
 struct Server {
@@ -31,6 +32,7 @@ impl Server {
         let mut child = Command::new(env!("CARGO_BIN_EXE_gomoku-api"))
             .args(["--port", "0"])
             .env("GOMOKU_CONFIG", &config)
+            .env("GOMOKU_BUILD_REVISION", REVISION)
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -66,6 +68,20 @@ impl Server {
         )
         .unwrap();
         stream
+    }
+
+    /// The whole reply to a GET request that comes through a proxy.
+    fn get(&self, path: &str, client: &str) -> String {
+        let mut stream = TcpStream::connect(&self.address).unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+             X-Forwarded-For: {client}\r\n\r\n"
+        )
+        .unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        reply
     }
 
     fn signal(&self, name: &str) {
@@ -201,15 +217,7 @@ fn an_invalid_variable_is_an_error_that_names_it() {
 fn a_proxy_on_this_machine_names_its_clients() {
     let server = Server::start("proxy", SEARCH_TIME);
     let status = |client: &str| {
-        let mut stream = TcpStream::connect(&server.address).unwrap();
-        write!(
-            stream,
-            "GET /healthz HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
-             X-Forwarded-For: {client}\r\n\r\n"
-        )
-        .unwrap();
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply).unwrap();
+        let reply = server.get("/healthz", client);
         reply.split(' ').nth(1).unwrap().to_owned()
     };
     for _ in 0..3 {
@@ -217,4 +225,12 @@ fn a_proxy_on_this_machine_names_its_clients() {
     }
     assert_eq!(status("192.0.2.1"), "429");
     assert_eq!(status("192.0.2.2"), "200");
+}
+
+#[test]
+fn the_commit_comes_from_the_environment() {
+    let server = Server::start("revision", SEARCH_TIME);
+    let reply = server.get("/v1/brains/slow/settings", "192.0.2.1");
+    let revision = format!(r#""revision":"{REVISION}""#);
+    assert!(reply.contains(&revision), "{reply}");
 }

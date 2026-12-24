@@ -32,6 +32,7 @@ const MAX_BODY: usize = 256 * 1024;
 #[derive(Debug, Clone)]
 struct AppState {
     settings: Arc<Settings>,
+    engine: Engine,
     /// One permit per search that may run at the same time.
     searches: Arc<Semaphore>,
     /// `[api] rate_limit_compute`.
@@ -70,6 +71,30 @@ struct BrainSettingsReply {
     #[serde(rename = "type")]
     brain_type: &'static str,
     settings: Map<String, Value>,
+    engine: Engine,
+}
+
+/// Which program answers. Python's API has brains of the same names, and the
+/// commit gives their settings a meaning.
+#[derive(Debug, Clone, Serialize)]
+struct Engine {
+    name: &'static str,
+    version: &'static str,
+    /// The commit, or `unknown`.
+    revision: String,
+}
+
+impl Engine {
+    fn new(revision: Option<&str>) -> Self {
+        Self {
+            name: "gomoku-rs",
+            version: env!("CARGO_PKG_VERSION"),
+            revision: revision
+                .filter(|text| !text.is_empty())
+                .unwrap_or("unknown")
+                .to_owned(),
+        }
+    }
 }
 
 /// The reply to `POST /v1/evaluate`.
@@ -81,7 +106,9 @@ struct EvaluateReply {
 
 /// The API with `settings` from `gomoku.toml`. At most `parallel_searches`
 /// moves are searched at the same time; further requests wait their turn,
-/// and a search's time limit starts when the search does.
+/// and a search's time limit starts when the search does. `revision` is the
+/// commit the server was built from, if known; clients see it with the
+/// settings of a brain.
 ///
 /// Requests are limited per client address, which the server must pass on
 /// with `into_make_service_with_connect_info`, as below. Without it all
@@ -101,7 +128,7 @@ struct EvaluateReply {
 ///
 /// use gomoku_core::settings::Settings;
 ///
-/// let app = gomoku_api::router(Settings::default(), NonZeroUsize::MIN)?;
+/// let app = gomoku_api::router(Settings::default(), NonZeroUsize::MIN, None)?;
 /// let app = app.into_make_service_with_connect_info::<SocketAddr>();
 /// let listener = tokio::net::TcpListener::bind("127.0.0.1:8000").await?;
 /// axum::serve(listener, app).await?;
@@ -111,6 +138,7 @@ struct EvaluateReply {
 pub fn router(
     settings: Settings,
     parallel_searches: NonZeroUsize,
+    revision: Option<&str>,
 ) -> Result<Router, SettingsError> {
     let api = &settings.api;
     let default_limits = limits("api.rate_limit_default", &api.rate_limit_default)?;
@@ -149,6 +177,7 @@ pub fn router(
         .layer(middleware::from_fn(versions::mark))
         .with_state(AppState {
             settings: Arc::new(settings),
+            engine: Engine::new(revision),
             searches: Arc::new(Semaphore::new(permits)),
             move_limit: Arc::new(RateLimiter::new(move_limits)),
         });
@@ -207,6 +236,7 @@ async fn brain_settings(
             name,
             brain_type,
             settings,
+            engine: state.engine,
         })
     })
     .into_response()

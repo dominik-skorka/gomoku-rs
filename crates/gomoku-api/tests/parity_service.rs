@@ -31,7 +31,7 @@ fn app(api: &Value) -> Router {
         .map(|(key, value)| format!("{key} = {value}"))
         .collect();
     let settings = Settings::from_toml_str(&format!("[api]\n{}\n", lines.join("\n"))).unwrap();
-    gomoku_api::router(settings, NonZeroUsize::MIN).unwrap()
+    gomoku_api::router(settings, NonZeroUsize::MIN, None).unwrap()
 }
 
 struct Reply {
@@ -183,11 +183,12 @@ async fn replies_match_python() {
             if redirected || (reply.status == 200 && elsewhere) {
                 continue;
             }
-            assert_eq!(
-                without_messages(reply.body),
-                expected_body(case),
-                "{context}"
-            );
+            let mut body = without_messages(reply.body);
+            if path.ends_with("/settings") && reply.status == 200 {
+                // Only Rust says which engine answers (`server.rs`).
+                assert!(body.as_object_mut().unwrap().remove("engine").is_some());
+            }
+            assert_eq!(body, expected_body(case), "{context}");
         }
     }
 }
@@ -249,7 +250,7 @@ async fn the_openapi_document_describes_the_endpoints_served() {
     let request = json!({"method": "GET", "path": "/v1/openapi.json"});
     let document = send(&app, &request).await;
     assert_eq!(document.headers["content-type"], "application/json");
-    let document = document.body;
+    let mut document = document.body;
 
     let fixture = fixture();
     let mut requests = fixture["scenarios"]
@@ -259,6 +260,19 @@ async fn the_openapi_document_describes_the_endpoints_served() {
         .flat_map(|scenario| scenario["requests"].as_array().unwrap());
     let is_document = |case: &&Value| case["path"] == request["path"] && case["status"] == 200;
     let python = &requests.find(is_document).unwrap()["reply"];
+
+    // Only Rust says which engine answers.
+    let schemas = &mut document["components"]["schemas"];
+    let engine = schemas.as_object_mut().unwrap().remove("Engine").unwrap();
+    assert_eq!(engine["required"], json!(["name", "version", "revision"]));
+    let reply = &mut schemas["BrainSettingsResponse"];
+    let field = reply["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("engine");
+    assert_eq!(field.unwrap()["$ref"], "#/components/schemas/Engine");
+    let required = reply["required"].as_array_mut().unwrap();
+    assert_eq!(required.pop(), Some(json!("engine")));
 
     // Every endpoint of Python is in the document exactly if it is served.
     let mut paths = Map::new();

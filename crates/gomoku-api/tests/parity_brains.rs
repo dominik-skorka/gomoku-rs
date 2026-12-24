@@ -25,7 +25,7 @@ fn fixture() -> Value {
 
 async fn get(config: &str, path: &str) -> (u64, String) {
     let settings = Settings::from_toml_str(config).unwrap();
-    let app = gomoku_api::router(settings, NonZeroUsize::MIN).unwrap();
+    let app = gomoku_api::router(settings, NonZeroUsize::MIN, None).unwrap();
     let request = Request::get(path).body(Body::empty()).unwrap();
     let response = app.oneshot(request).await.unwrap();
     let status = response.status().as_u16().into();
@@ -69,13 +69,17 @@ async fn replies_match_python() {
         for name in ["defence_policy", "top_candidates", "opening_book"] {
             assert!(!text.contains(name), "{path} shows {name}");
         }
-        let actual = without_message(serde_json::from_str(&text).unwrap());
+        let mut actual = without_message(serde_json::from_str(&text).unwrap());
         if path == "/v1/brains/mcts/settings" {
             assert_eq!((status, &actual["detail"]["name"]), (404, &json!("mcts")));
             continue;
         }
         let (expected_status, expected) = expected(case);
         assert_eq!(status, expected_status, "{path}, {cap}");
+        // Only Rust says which engine answers (`server.rs`).
+        let engine = actual.as_object_mut().unwrap().shift_remove("engine");
+        let has_settings = path.ends_with("/settings") && status == 200;
+        assert_eq!(engine.is_some(), has_settings, "{path}, {cap}");
         // As text: the order of the settings is the order in the form.
         assert_eq!(actual.to_string(), expected.to_string(), "{path}, {cap}");
     }
