@@ -1,0 +1,16 @@
+# Changes that the mutation tests skip (see "Mutation tests" in the README).
+# Every entry needs a reason: why no test could or should notice the change.
+exclude_re = [
+    # `sign` is 1 or -1, so `* sign` and `/ sign` are the same.
+    'rules\.rs:.* replace \* with / in check_winner$',
+    # With `row == size` the cell is behind the last one, so the answer is `None` too.
+    'view\.rs:\d+:16: replace < with <= in BoardView::get$',
+    # Its documentation example is the test; nextest does not run those.
+    "gomoku-(core|brain)/src/lib\\.rs:.* replace version -> &'static str",
+    # Only the capacity of the undo stack: it saves allocations, nothing else.
+    'search_state\.rs:\d+:33: replace - with \+ in SearchState::from_board$',
+    # Without the map the state scans the board: the same answers, only slower.
+    'replace SearchState::map_for .* with None$',
+    # A check for debug builds that itself only fails when other code is wrong.
+    'replace SearchState::debug_check_map with \(\)$',
+]

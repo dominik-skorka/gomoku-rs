@@ -4,7 +4,7 @@
 mod common;
 
 use common::{coord, load, num};
-use gomoku_core::{GameConfig, Move};
+use gomoku_core::{GameConfig, Move, Stone};
 
 #[test]
 fn notation_matches_python_for_every_cell() {
@@ -30,4 +30,11 @@ fn config_validation_matches_python() {
             "{case}: {result:?}"
         );
     }
+}
+
+#[test]
+fn stones_have_the_codes_of_the_recordings() {
+    let codes = [Stone::Empty, Stone::Black, Stone::White].map(Some);
+    assert_eq!([0, 1, 2].map(Stone::from_code), codes);
+    assert_eq!(Stone::from_code(3), None);
 }

@@ -68,8 +68,11 @@ fn black_wins_and_observers_are_told_in_order() {
         &mut white,
         vec![&mut log],
     );
+    assert_eq!(game.result(), None);
     let result = game.play().expect("game finishes");
     assert_eq!(result.winner, Some(Stone::Black));
+    assert!(!result.is_draw());
+    assert_eq!(game.result(), Some(&result));
     assert_eq!(game.history().len(), 9);
     assert_eq!(
         events.borrow().first().map(String::as_str),

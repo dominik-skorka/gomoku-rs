@@ -361,6 +361,25 @@ mod tests {
     }
 
     #[test]
+    fn states_that_differ_in_one_field_are_not_equal() {
+        let mut s = state(9);
+        s.make(Move::new(4, 4), Stone::Black).unwrap();
+        s.make(Move::new(4, 5), Stone::White).unwrap();
+        let changes: [fn(&mut SearchState); 5] = [
+            |s| s.size = 10,
+            |s| s.cells[0] = Stone::Black,
+            |s| s.stones += 1,
+            |s| s.zobrist ^= 1,
+            |s| s.undo.swap(0, 1),
+        ];
+        for (field, change) in changes.iter().enumerate() {
+            let mut other = s.clone();
+            change(&mut other);
+            assert_ne!(s, other, "field {field}");
+        }
+    }
+
+    #[test]
     fn starts_at_ply_zero_without_a_last_move() {
         let s = state(9);
         assert_eq!((s.ply(), s.last_move(), s.stone_count()), (0, None, 0));
@@ -400,10 +419,13 @@ mod tests {
             s.make(Move::new(2, 2), Stone::White),
             Err(MoveError::Occupied(Move::new(2, 2)))
         );
-        assert!(matches!(
-            s.make(Move::new(5, 0), Stone::White),
-            Err(MoveError::OutOfBounds { .. })
-        ));
+        // As an index, the second one would be a cell of the next row.
+        for mv in [Move::new(5, 0), Move::new(0, 5)] {
+            assert!(matches!(
+                s.make(mv, Stone::White),
+                Err(MoveError::OutOfBounds { .. })
+            ));
+        }
         assert_eq!(
             s.make(Move::new(0, 0), Stone::Empty),
             Err(MoveError::EmptyStone)
