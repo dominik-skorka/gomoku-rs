@@ -327,34 +327,45 @@ gomoku-api-rust` checks a built image, as CI does.
 
 ### Play in the browser
 
-The web frontend of the Python repository works with `gomoku-api` unchanged.
-It needs [Node.js](https://nodejs.org/) 22.12 or later and
-[pnpm](https://pnpm.io/installation).
+The page of the website, [gomoku-web](https://github.com/dominik-skorka/gomoku-web),
+plays on `gomoku-api` and on the Python server. The whole site, with both
+servers, is run by [gomoku-deploy](https://github.com/dominik-skorka/gomoku-deploy).
+
+To try the page with a server from this repository, you need
+[Node.js](https://nodejs.org/) 22.12 or later and
+[pnpm](https://pnpm.io/installation):
 
 ```bash
 # Terminal 1: the server, from this repository
-cargo run --release -p gomoku-api
+cargo run --release -p gomoku-api -- --port 8001
 
-# Terminal 2: the frontend, from the directory next to this repository
-git clone https://github.com/dominik-skorka/gomoku
-cd gomoku/web
+# Terminal 2: the page, from the directory next to this repository
+git clone https://github.com/dominik-skorka/gomoku-web
+cd gomoku-web
 pnpm install
 pnpm dev
 ```
 
-Then open <http://localhost:5173>. The page sends its requests to port 8000;
-for another address start it with `API_TARGET=http://HOST:PORT pnpm dev`. The
-levels are set in the page (the button "Difficulty levels").
+Then open <http://localhost:5173> and choose an algorithm of the server "Rust"
+in the settings of a level (the button "Difficulty levels"). Without the
+Python server, levels that stay on its algorithms, as all shipped ones do,
+cannot play. For another address of the Rust server start the page with
+`API_RUST_TARGET=http://HOST:PORT pnpm dev`.
 
-`tools/e2e/play_web.mjs` checks the two together. It plays a game on each
-level, changes level settings and runs into the rate limit, in about a
-minute, and saves screenshots in `target/e2e`. It is run by hand, not in CI:
-run it after a change to the API.
+After a change to the API, check it with the page in a checkout of
+gomoku-deploy next to this one:
 
 ```bash
-(cd ../gomoku/web && pnpm install && pnpm exec playwright install chromium)
-node tools/e2e/play_web.mjs ../gomoku/web
+export GOMOKU_RS_CONTEXT=../gomoku-rs
+docker compose build
+scripts/check_site.sh
+scripts/check_contract.sh
+scripts/check_play.sh
 ```
+
+They compare the API with what the page expects and play a game on each level
+in a browser. They need Docker, and the last one a browser, installed once
+([details](https://github.com/dominik-skorka/gomoku-deploy#take-a-newer-version-of-a-component)).
 
 ## Build and test
 

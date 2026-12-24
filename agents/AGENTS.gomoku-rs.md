@@ -15,7 +15,6 @@
 | `crates/gomoku-api/` | Binary `gomoku-api`: REST API | `packages/gomoku-fastapi/` |
 | `tests/fixtures/parity/` | Golden parity fixtures exported from the Python implementation | none |
 | `tools/parity/` | Fixture generator run against the Python repository (procedure in `docs/PARITY.md`) | none |
-| `tools/e2e/` | Browser check of the web frontend against `gomoku-api`, run by hand (#79) | none |
 | `tools/coverage/` | Summary of the coverage report for CI (#100) | none |
 | `tools/mutants/` | Two-pass mutation tests and their summary for CI (#102) | none |
 | `tools/speed/` | Comparison of the instruction counts of two checkouts for CI (#103) | `gomoku bench` |
