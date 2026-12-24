@@ -348,8 +348,8 @@ pnpm dev
 
 Then open <http://localhost:5173> and choose an algorithm of the server "Rust"
 in the settings of a level (the button "Difficulty levels"). Without the
-Python server the page only lacks its algorithms. Another address:
-`API_RUST_TARGET=http://HOST:PORT pnpm dev`.
+Python server, levels that stay on its algorithms cannot play; all
+shipped levels are on them. Another address: `API_RUST_TARGET=http://HOST:PORT pnpm dev`.
 
 After a change to the API, check it with the page in a checkout of
 gomoku-deploy next to this one:
@@ -363,7 +363,8 @@ scripts/check_play.sh
 ```
 
 They compare the API with what the page expects and play a game on each level
-in a browser
+in a browser. They need Docker, and the last one a browser to be installed
+once
 ([details](https://github.com/dominik-skorka/gomoku-deploy#take-a-newer-version-of-a-component)).
 
 ## Build and test
