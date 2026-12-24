@@ -45,6 +45,7 @@ Do not implement scope outside the accepted issue's phase or parent issue.
 Skills: `prepare-release`, `publish-release`. The parent issue is dominik-skorka/gomoku-deploy#3. `release` waits only for the jobs of `ci.yml`: before accepting a release PR, look at the other workflows too.
 
 - Version: `version` in `[workspace.package]` of the root `Cargo.toml`, and the four crates in `Cargo.lock` (`cargo update --workspace`); `scripts/version.sh` prints it. CI rejects a change of it in any other PR.
+- Image: a release names the image of its commit `X.Y.Z` as well. Images are never replaced or deleted. If a release fails after that, rerun its job on the same commit; after a revert the number is used up.
 - First release: 0.1.0.
 - The highest matching row decides. Before 1.0.0 an incompatible change raises MINOR; Dominik decides on 1.0.0.
 
@@ -95,7 +96,7 @@ If CI commands change, follow CI. If the pinned toolchain cannot be installed, r
 
 | Workflow | Trigger | Runs |
 |---|---|---|
-| `ci.yml` | PR, push to `main`, manual | `fmt` (on a PR also: only a release changes the version), `clippy`, `test`, `doc` on Linux; `image` (Docker image, not a required check); `release` (push to `main` only, after the others): publishes a merged `chore(release): vX.Y.Z`, skips other commits |
+| `ci.yml` | PR, push to `main`, manual | `fmt` (on a PR also: only a release changes the version), `clippy`, `test`, `doc` on Linux; `image` (Docker image, not a required check); on a push to `main` only, after the others: `publish-image` publishes the checked image as `ghcr.io/dominik-skorka/gomoku-api-rust:sha-<commit>`, `release` publishes a merged `chore(release): vX.Y.Z` and skips other commits |
 | `review.yml` | PR changing `crates/`, `Cargo.*` or the toolchain; manual | `gomoku review`: 20 games, `threat` at the PR base (`rev=`) versus the PR head |
 | `match.yml` | PR label `match`; manual | 20-game review gate, then `gomoku match`: 1000 games with `--fail-if-weaker` |
 | `deny.yml` | PR, push to `main`; advisories only: weekly, manual | `cargo deny check` with the rules in `deny.toml` (not a required check) |
