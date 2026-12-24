@@ -356,6 +356,7 @@ After a change to the API, check it with the page in a checkout of
 gomoku-deploy next to this one:
 
 ```bash
+export COMPOSE_FILE=compose.yaml:compose.build.yaml
 export GOMOKU_RS_CONTEXT=../gomoku-rs
 docker compose build
 scripts/check_site.sh
