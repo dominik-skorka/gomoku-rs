@@ -469,7 +469,7 @@ What it does not see:
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` (CI) | Every pull request and every push to `main` | The first four checks above, required by the `main` ruleset, and `image`, which builds and checks the Docker image (not required). On a pull request `fmt` also checks that only a release changes the version; on `main` the last job, `release`, publishes a [release](#releases) and skips every other commit |
+| `ci.yml` (CI) | Every pull request and every push to `main` | The first four checks above, required by the `main` ruleset, and `image`, which builds and checks the Docker image (not required). On a pull request `fmt` also checks that only a release changes the version; on `main` `publish-image` then publishes the image and `release` a [release](#releases), skipping every other commit |
 | `review.yml` (Blunder review) | Pull requests that change `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, the workflow or `.github/gomoku-ci.toml`; by hand | `gomoku review` of the PR's `threat` against the PR's base (`rev=`), 20 games. FAIL fails the job. The report is in the run's summary, `review.json` in the `review` artifact |
 | `match.yml` (Strength match) | Adding the `match` label to a pull request (remove and re-add it to run again); by hand | The same review as a gate, then `gomoku match --fail-if-weaker` of the PR's `threat` against its base, 1000 games (about 15 min). Fails only when the PR is significantly weaker. Reports in the run's summary, JSON files in the `match` artifact |
 | `deny.yml` (Dependencies) | Every pull request and every push to `main`; advisories only: every Monday and by hand | `cargo deny check` of the crates in `Cargo.lock` with the rules in `deny.toml` |
@@ -495,8 +495,8 @@ version as a tag and a [GitHub Release](https://github.com/dominik-skorka/gomoku
 when a pull request `chore(release): vX.Y.Z` is merged; no other pull request may
 change the version.
 
-CI also publishes the container image of every commit on `main`, once all
-checks have passed, as `ghcr.io/dominik-skorka/gomoku-api-rust:sha-<commit>`. A
+CI also publishes the container image of every commit on `main`, once the
+other jobs of `ci.yml` have passed, as `ghcr.io/dominik-skorka/gomoku-api-rust:sha-<commit>`. A
 release gives that same image its version as a second name.
 
 ## Contributing
