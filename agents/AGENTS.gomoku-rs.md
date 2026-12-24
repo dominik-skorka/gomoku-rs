@@ -19,6 +19,7 @@
 | `tools/mutants/` | Two-pass mutation tests and their summary for CI (#102) | none |
 | `tools/speed/` | Comparison of the instruction counts of two checkouts for CI (#103) | `gomoku bench` |
 | `Dockerfile`, `tools/image/` | Container image of `gomoku-api` and the check that CI runs on it (#94) | `packages/gomoku-fastapi/Dockerfile` |
+| `CHANGELOG.md`, `scripts/version.sh` | News of each version; the version of the checkout | none |
 | `gomoku.toml` | Repository configuration with the Python brain aliases (#59) | `gomoku.toml` |
 | `docs/` | Architecture, parity verification, ADRs (`docs/adr/`) | `docs/` |
 
@@ -41,9 +42,9 @@ Do not implement scope outside the accepted issue's phase or parent issue.
 
 ### Releases
 
-Skills: `prepare-release`, `publish-release`. The parent issue is dominik-skorka/gomoku-deploy#3; nothing can be published until `ci.yml` has a job `release`.
+Skills: `prepare-release`, `publish-release`. The parent issue is dominik-skorka/gomoku-deploy#3. `release` waits only for the jobs of `ci.yml`: before accepting a release PR, look at the other workflows too.
 
-- Version: `version` in `[workspace.package]` of the root `Cargo.toml`, and the four crates in `Cargo.lock` (`cargo update --workspace`).
+- Version: `version` in `[workspace.package]` of the root `Cargo.toml`, and the four crates in `Cargo.lock` (`cargo update --workspace`); `scripts/version.sh` prints it. CI rejects a change of it in any other PR.
 - First release: 0.1.0.
 - The highest matching row decides. Before 1.0.0 an incompatible change raises MINOR; Dominik decides on 1.0.0.
 
@@ -94,7 +95,7 @@ If CI commands change, follow CI. If the pinned toolchain cannot be installed, r
 
 | Workflow | Trigger | Runs |
 |---|---|---|
-| `ci.yml` | PR, push to `main`, manual | `fmt`, `clippy`, `test`, `doc` on Linux; `image` (Docker image, not a required check) |
+| `ci.yml` | PR, push to `main`, manual | `fmt` (on a PR also: only a release changes the version), `clippy`, `test`, `doc` on Linux; `image` (Docker image, not a required check); `release` (push to `main` only, after the others): publishes a merged `chore(release): vX.Y.Z`, skips other commits |
 | `review.yml` | PR changing `crates/`, `Cargo.*` or the toolchain; manual | `gomoku review`: 20 games, `threat` at the PR base (`rev=`) versus the PR head |
 | `match.yml` | PR label `match`; manual | 20-game review gate, then `gomoku match`: 1000 games with `--fail-if-weaker` |
 | `deny.yml` | PR, push to `main`; advisories only: weekly, manual | `cargo deny check` with the rules in `deny.toml` (not a required check) |
