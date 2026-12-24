@@ -80,7 +80,8 @@ Agents act in the roles below. Each skill is a step-by-step procedure in `.agent
 | Tester | `verify-change` | Evidence recorded; PR marked ready after review |
 | Reviewer | `independent-review` (fresh session only) | Review verdict |
 | Integrator | `merge-pr`, `revert-change` | Post-merge checks; revert PR acceptance |
-| Release manager, DevOps, Security officer | planned; until then follow sections 1 and 4 and ask Dominik | - |
+| Release manager | `prepare-release`, `publish-release` and, where the project has it, `compose-release` | Release PR acceptance |
+| DevOps, Security officer | planned; until then follow sections 1 and 4 and ask Dominik | - |
 
 ## 3. Issues and Definition of Ready
 
@@ -140,7 +141,7 @@ Status vocabulary: Draft, Ready, In Progress, Paused (set by Dominik), In Review
 - Before editing, inspect `git status`, the current branch, upstream and recent changes. Preserve Dominik's and other agents' work. Never use destructive reset, force push or branch deletion to resolve an unexpected state.
 - Open a Draft PR while verification or review is pending. Include the issue link, scope, approach, risks, evidence, documentation and open blockers. Use `Closes #<number>`; for a ticket split over several PRs use `Refs #<number>` and `Closes #<number>` only in the last one.
 - Merge only the accepted head revision, with all required checks passing and no unresolved blocking findings. Squash merge, verify the merge commit, confirm the task branch was deleted. Auto-merge is not a substitute for acceptance.
-- Releases are tagged `vMAJOR.MINOR.PATCH`.
+- Releases are tagged `vMAJOR.MINOR.PATCH`, pre-releases with the suffix `-beta.N` or `-rc.N`. A release PR (`chore(release): vX.Y.Z`, branch `chore/release-X.Y.Z`) needs no issue. It contains only what `prepare-release` or `compose-release` lists; any other change needs its own issue and PR first. No other PR changes the project's version, except to set a `-dev` version where the Project part says so, or to revert a release PR whose version was not published. Dominik's acceptance of its head revision is also the consent to publish that version, not to deploy it. CI creates the tag; published tags are never moved, deleted or reused.
 
 ### Default branch protection
 
@@ -162,12 +163,14 @@ For an L initiative whose outcome is uncertain (e.g. experiments evaluated by me
 - If a test cannot be written or makes no sense (documentation, configuration), state the reason and another verification method in the PR.
 - Never delete, skip or weaken tests, assertions, seeds or sample sizes to make a PR pass without approval.
 - **Final pre-merge tests:** run all checks in a fresh environment (new CI runner, or a fresh clone in a new container) on a branch updated with the latest default branch. If the default branch moves before merge, update and rerun.
-- **Post-merge tests:** run all checks on the merged default branch in a fresh environment (CI on push). The issue is Done only when they pass. On failure: revert via PR, reopen the issue, and continue on a new branch from the current default branch, starting by reverting the revert commit.
+- **Post-merge tests:** run all checks on the merged default branch in a fresh environment (CI on push). The issue is Done only when they pass. On failure: revert via PR, reopen the issue, and continue on a new branch from the current default branch, starting by reverting the revert commit (not for a release PR: see `publish-release`).
 - Record commands, revisions, environment, passed/failed/skipped counts and workflow URLs in the PR or issue. Report a check that could not run as `NOT RUN` with the reason. Never turn an infrastructure failure, skipped or incomplete run into PASS.
 
 ## 6. Independent review
 
 Self-review is not the review gate. The independent review runs in a fresh agent session (any agent) or a separate review agent with no implementation history. Give it the issue and PR numbers, target and head revisions, the accepted plan, these instructions and the test evidence. The reviewer reads the diff and surrounding code itself and does not rely on the implementer's conclusions.
+
+Exception: a release PR made by `prepare-release` needs no independent review if it changes only the project's own version (in the files the Project part lists, and its own packages in lock files) and the changelog; before the merge, `publish-release` checks that its diff has nothing else. A release PR made by `compose-release` always needs the review.
 
 Review correctness, interfaces, state and concurrency, security, regressions, test quality, performance risks, documentation and acceptance criteria. Flag actionable defects introduced by the change, not speculation or unrelated pre-existing issues. Flag weakened tests and claims not backed by reproducible evidence.
 
@@ -180,7 +183,7 @@ Output: findings ordered by severity (Critical, High, Medium, Low), with file an
 - [ ] Tests added and passing; a bug regression shown failing before and passing after the fix.
 - [ ] All documents on both lists updated or created; discovered needs recorded.
 - [ ] Final pre-merge checks passed in a fresh environment on a branch up to date with the default branch.
-- [ ] Independent review done; correctness findings resolved.
+- [ ] Independent review done (exception for release PRs: section 6); correctness findings resolved.
 - [ ] No secrets, unintended files, unrelated changes, weakened checks or unapproved dependencies.
 - [ ] Dominik accepted the final PR revision.
 - [ ] Squash merge done, task branch deleted, merge commit verified.
@@ -236,6 +239,19 @@ Before changes, read `README.md`, `docs/ARCHITECTURE.md`, the relevant ADRs, roo
 | Later | `mcts`, file opening book (#34) | Not started |
 
 Do not implement scope outside the accepted issue's phase or parent issue.
+
+### Releases
+
+Skills: `prepare-release`, `publish-release`. The parent issue is dominik-skorka/gomoku-deploy#3; nothing can be published until `ci.yml` has a job `release`.
+
+- Version: `version` in `[workspace.package]` of the root `Cargo.toml`, and the four crates in `Cargo.lock` (`cargo update --workspace`).
+- First release: 0.1.0.
+- The highest matching row decides. Before 1.0.0 an incompatible change raises MINOR; Dominik decides on 1.0.0.
+
+| Raises | Changes |
+|---|---|
+| MINOR | New feature or setting; a brain plays differently with the same settings (its own kind in the changelog, "Engines play differently"); incompatible change of the API, the CLI, `gomoku.toml` or the recording format |
+| PATCH | Fix, speed without a change of play, documentation that users read |
 
 ## P2. Engineering conventions
 
