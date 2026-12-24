@@ -46,12 +46,21 @@ pub enum ApiError {
     #[error("{0}")]
     BrainResolution(String),
     /// The request's `brain_overrides` are invalid.
-    #[error("{0}")]
-    InvalidOverrides(String),
+    #[error("{message}")]
+    InvalidOverrides {
+        /// The first setting that is, as a dotted path.
+        field: String,
+        /// What is wrong with it.
+        message: String,
+    },
     /// Overrides that change settings only the server may choose (dotted
     /// paths).
     #[error("server-only settings cannot be overridden: {}", .0.join(", "))]
     ServerOnly(Vec<String>),
+    /// The answer to a client that asked whether settings are valid: the
+    /// error of a move with them, and which settings it is about.
+    #[error("{0}")]
+    SettingsRefused(Box<Self>),
     /// The client has sent more requests than this limit allows.
     #[error("more than {0}")]
     RateLimited(String),
@@ -63,6 +72,7 @@ pub enum ApiError {
 impl ApiError {
     fn status(&self) -> StatusCode {
         match self {
+            Self::SettingsRefused(error) => error.status(),
             Self::UnknownBrain { .. } => StatusCode::NOT_FOUND,
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
@@ -82,10 +92,19 @@ impl ApiError {
                 json!({"error": "unknown_brain", "name": name, "available": available})
             }
             Self::BrainResolution(_) => coded("brain_resolution_failed"),
-            Self::InvalidOverrides(_) => coded("invalid_brain_overrides"),
+            Self::InvalidOverrides { .. } => coded("invalid_brain_overrides"),
             Self::ServerOnly(settings) => {
                 let mut detail = coded("invalid_brain_overrides");
                 detail["server_only"] = json!(settings);
+                detail
+            }
+            Self::SettingsRefused(error) => {
+                let mut detail = error.detail();
+                match &**error {
+                    Self::InvalidOverrides { field, .. } => detail["fields"] = json!([field]),
+                    Self::ServerOnly(settings) => detail["fields"] = json!(settings),
+                    _ => {}
+                }
                 detail
             }
             Self::RateLimited(limit) => json!({"error": "rate_limit_exceeded", "limit": limit}),

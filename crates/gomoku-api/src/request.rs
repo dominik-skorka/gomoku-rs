@@ -1,5 +1,6 @@
-//! The bodies of `POST /v1/move` and `POST /v1/evaluate`, validated like
-//! Python's `MoveRequest` and `EvaluateRequest`.
+//! The bodies of `POST /v1/move`, `POST /v1/evaluate` and
+//! `POST /v1/brains/{name}/settings`, validated like Python's `MoveRequest`,
+//! `EvaluateRequest` and `BrainSettingsRequest`.
 //!
 //! The reply to an invalid body lists every problem with pydantic's error
 //! type and location, in Python's field order. A `serde` derive stops at the
@@ -52,18 +53,7 @@ impl MoveRequest {
             }
             name.map(str::to_owned)
         });
-        let overrides = match fields.get_mut("brain_overrides").map(Value::take) {
-            None | Some(Value::Null) => Map::new(),
-            Some(Value::Object(overrides)) => overrides,
-            Some(_) => {
-                issues.add(
-                    "dict_type",
-                    &["brain_overrides".into()],
-                    "expected an object",
-                );
-                Map::new()
-            }
-        };
+        let overrides = issues.overrides(&mut fields);
         // Move diagnostics are not ported: the flag is checked and ignored.
         if let Some(kind) = fields.get("diagnostics").and_then(bool_issue) {
             issues.add(kind, &["diagnostics".into()], "expected a boolean");
@@ -88,6 +78,28 @@ impl MoveRequest {
             brain,
             overrides,
         })
+    }
+}
+
+/// The body of `POST /v1/brains/{name}/settings`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsRequest {
+    /// The settings to check, as in a [`MoveRequest`].
+    pub overrides: Map<String, Value>,
+}
+
+impl SettingsRequest {
+    /// The request in `body`, sent with the header `content_type`.
+    pub fn parse(content_type: Option<&str>, body: &[u8]) -> Result<Self, ApiError> {
+        let mut fields = json_object(content_type, body)?;
+        let mut issues = Issues::default();
+        let overrides = issues.overrides(&mut fields);
+        issues.unknown_fields(&fields, &["brain_overrides"]);
+        if issues.0.is_empty() {
+            Ok(Self { overrides })
+        } else {
+            Err(ApiError::InvalidBody(issues.0))
+        }
     }
 }
 
@@ -158,6 +170,20 @@ impl Issues {
             stone
         });
         (board, side)
+    }
+
+    /// The field `brain_overrides`, taken out of `fields`; empty when it is
+    /// absent, null or left an issue.
+    fn overrides(&mut self, fields: &mut Map<String, Value>) -> Map<String, Value> {
+        match fields.get_mut("brain_overrides").map(Value::take) {
+            None | Some(Value::Null) => Map::new(),
+            Some(Value::Object(overrides)) => overrides,
+            Some(_) => {
+                let path = ["brain_overrides".into()];
+                self.add("dict_type", &path, "expected an object");
+                Map::new()
+            }
+        }
     }
 
     /// An issue for every field that is not in `known`.

@@ -140,7 +140,10 @@ fn apply_overrides(
         changed_book = Some(path.join("."));
         requested = resolve_table(name, &table);
     }
-    let invalid = |error: BrainError| ApiError::InvalidOverrides(error.to_string());
+    let invalid = |error: BrainError| ApiError::InvalidOverrides {
+        field: invalid_field(name, brain_type, &error),
+        message: error.to_string(),
+    };
     let requested = requested.map_err(invalid)?;
 
     let server_only = server_only_settings(brain_type);
@@ -167,6 +170,26 @@ fn apply_overrides(
     }
 }
 
+/// The setting of the brain `name` that `error` is about, as a dotted path.
+fn invalid_field(name: &str, brain_type: &str, error: &BrainError) -> String {
+    let strategy = match error {
+        BrainError::UnknownEvaluator { .. } => "evaluator",
+        BrainError::UnknownMoveGenerator { .. } => "move_generator",
+        BrainError::InvalidSetting { field, .. } => {
+            let path = field.strip_prefix(&format!("brains.{name}."));
+            return path.unwrap_or(field).to_owned();
+        }
+        // The other errors are not about a setting.
+        _ => return String::new(),
+    };
+    // Only the fallback of a threat brain has them.
+    if brain_type == "threat" {
+        format!("fallback.{strategy}")
+    } else {
+        strategy.to_owned()
+    }
+}
+
 /// The alias's table with `overrides` written over it. As in Python, a
 /// nested table (`threats`, `fallback`) is replaced whole.
 fn merge(
@@ -180,15 +203,19 @@ fn merge(
         match (key.as_str(), value) {
             // Otherwise it would switch the brain.
             ("type", _) => {
-                return Err(ApiError::InvalidOverrides("type: unknown setting".into()));
+                return Err(ApiError::InvalidOverrides {
+                    field: key.clone(),
+                    message: "type: unknown setting".to_owned(),
+                });
             }
             // Python's only setting that takes null: no fallback of its own.
             ("fallback", Value::Null) if brain_type == "threat" => {
                 table.remove(key);
             }
             _ => {
-                let value = to_toml(value).ok_or_else(|| {
-                    ApiError::InvalidOverrides(format!("{key}: null is not a value"))
+                let value = to_toml(value).ok_or_else(|| ApiError::InvalidOverrides {
+                    field: key.clone(),
+                    message: format!("{key}: null is not a value"),
                 })?;
                 table.insert(key.clone(), value);
             }

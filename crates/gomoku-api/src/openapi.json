@@ -84,6 +84,53 @@
             "description": "The alias in the server's `gomoku.toml` is invalid."
           }
         }
+      },
+      "post": {
+        "summary": "Whether a brain can play with given settings",
+        "description": "Asks what a move with these `brain_overrides` would be played with, for example with the settings of a saved game. No move is searched, and nothing is changed or stored on the server. Unlike `GET`, the reply always writes out the whole `fallback` of a `threat` brain, as `POST /v1/move` does.",
+        "operationId": "post_brain_settings_v1_brains__name__settings_post",
+        "tags": [
+          "brains"
+        ],
+        "parameters": [
+          {
+            "description": "A brain type or an alias.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrainSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainSettingsResponse"
+                }
+              }
+            },
+            "description": "The reply."
+          },
+          "404": {
+            "description": "No brain has this name."
+          },
+          "422": {
+            "description": "The settings are not valid here: `detail.fields` names them, with dots for nested ones. Not every invalid setting has to be listed. Also for an invalid body or alias, without `fields`."
+          }
+        }
       }
     },
     "/v1/move": {
@@ -222,6 +269,25 @@
           "name",
           "settings_schema"
         ],
+        "type": "object"
+      },
+      "BrainSettingsRequest": {
+        "additionalProperties": false,
+        "description": "Settings to check.",
+        "properties": {
+          "brain_overrides": {
+            "description": "The settings to check; the others keep the server's values. A nested table is replaced whole.",
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "BrainSettingsResponse": {
