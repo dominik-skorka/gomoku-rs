@@ -214,7 +214,7 @@ fn merge(
             }
             _ => {
                 let value = to_toml(value).ok_or_else(|| ApiError::InvalidOverrides {
-                    field: key.clone(),
+                    field: null_in(key, value),
                     message: format!("{key}: null is not a value"),
                 })?;
                 table.insert(key.clone(), value);
@@ -268,6 +268,16 @@ fn set(table: &mut Table, path: &[&str], value: Option<toml::Value>) {
             table.remove(*key);
         }
         (None, _) => {}
+    }
+}
+
+/// The dotted path of the first null in the table `value` of the setting
+/// `path`; `path` itself when it is null or holds the null in a list.
+fn null_in(path: &str, value: &Value) -> String {
+    let mut fields = value.as_object().into_iter().flatten();
+    match fields.find(|(_, value)| to_toml(value).is_none()) {
+        Some((key, value)) => null_in(&format!("{path}.{key}"), value),
+        None => path.to_owned(),
     }
 }
 

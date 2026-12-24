@@ -1,6 +1,7 @@
 //! REST API of the Gomoku engine, compatible with Python's
 //! `gomoku-fastapi` for the endpoints it has: `POST /v1/move`,
-//! `POST /v1/evaluate`, `GET /v1/brains`, `GET /v1/brains/{name}/settings`,
+//! `POST /v1/evaluate`, `GET /v1/brains`, `GET` and `POST`
+//! `/v1/brains/{name}/settings`,
 //! `GET /v1/openapi.json`, `GET /v1`, `GET /versions` and `GET /healthz`.
 //!
 //! [`router`] builds the application; the binary `gomoku-api` serves it.

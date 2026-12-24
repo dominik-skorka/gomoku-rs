@@ -345,6 +345,16 @@ async fn settings_that_do_not_fit_are_named() {
         ("quick", json!({"depth": null}), json!(["depth"])),
         ("alphabeta", json!({"evaluator": "x"}), json!(["evaluator"])),
         (
+            "threat",
+            json!({"depth": 2, "threats": {"defence": {}, "own": {"threes": true, "fours": null}}}),
+            json!(["threats.own.fours"]),
+        ),
+        (
+            "threat",
+            json!({"threats": {"own": null}}),
+            json!(["threats.own"]),
+        ),
+        (
             "alphabeta",
             json!({"move_generator": "x"}),
             json!(["move_generator"]),
