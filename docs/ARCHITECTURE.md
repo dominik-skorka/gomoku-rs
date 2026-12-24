@@ -25,7 +25,7 @@ flowchart TD
 | `crates/gomoku-core` | `Board`, rules and win detection, `Game` loop, `Settings` from `gomoku.toml`, `GameRecorder` and recordings | `packages/gomoku` |
 | `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only), `alphabeta` (search core, #18), `threat` (#32); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
 | `crates/gomoku-cli` | `gomoku play`, `gomoku playback`, `gomoku match` (#45), `gomoku review` (#47); the engine worker for `match` and `review` (`gomoku engine`, #44) | `packages/gomoku-cli` |
-| `crates/gomoku-api` | `POST /v1/move`, `GET /healthz` (#76); `GET /v1/brains`, `GET /v1/brains/{name}/settings` (#77); `POST /v1/evaluate`, versions, OpenAPI, rate limits, CORS (#78) | `packages/gomoku-fastapi` |
+| `crates/gomoku-api` | `POST /v1/move`, `GET /healthz` (#76); `GET /v1/brains`, `GET /v1/brains/{name}/settings` (#77); `POST /v1/evaluate`, versions, OpenAPI, rate limits, CORS (#78); `POST /v1/brains/{name}/settings` (#130) | `packages/gomoku-fastapi` |
 
 Benchmarks are examples of `gomoku-brain` (no `cargo bench`). The speed check in
 CI counts the instructions of `threat_bench` and `alphabeta_bench` at the base and
@@ -557,6 +557,11 @@ sequenceDiagram
   in, it would rebuild the crate for every commit. A move's reply has both
   too (#126), with the settings of its `BrainSpec`: only the server knows them
   after overrides, defaults and time cap. There the fallback is shown whole.
+- `POST /v1/brains/{name}/settings` (#130) answers whether the settings of
+  an old game are still valid: the lookup of a move with these overrides, up
+  to the settings its reply would show, without the search. A refusal is the
+  move's (`ApiError::SettingsRefused`) with `fields` added, the settings it
+  is about.
 - `routes.rs` holds a semaphore with one permit per CPU core. A search runs
   through `spawn_blocking`, so other requests are answered meanwhile. The
   search owns its permit: a client that disconnects does not stop the

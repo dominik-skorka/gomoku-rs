@@ -21,7 +21,7 @@ use tokio::sync::Semaphore;
 use crate::error::ApiError;
 use crate::proxies::TrustedProxies;
 use crate::rate_limit::{self, Client, Limit, RateLimiter};
-use crate::request::{EvaluateRequest, MoveRequest};
+use crate::request::{EvaluateRequest, MoveRequest, SettingsRequest};
 use crate::{brains, cors, request_id, versions};
 
 /// Largest request body in bytes. A full 25x25 board, indented and with
@@ -67,7 +67,7 @@ struct BrainInfo {
     settings_schema: Value,
 }
 
-/// The reply to `GET /v1/brains/{name}/settings`.
+/// The reply to `GET` and `POST /v1/brains/{name}/settings`.
 #[derive(Debug, Serialize)]
 struct BrainSettingsReply {
     name: String,
@@ -167,7 +167,10 @@ pub fn router(
         .route("/v1/move", limited(post(choose_move)))
         .route("/v1/evaluate", limited(post(evaluate_board)))
         .route("/v1/brains", limited(get(list_brains)))
-        .route("/v1/brains/{name}/settings", limited(get(brain_settings)))
+        .route(
+            "/v1/brains/{name}/settings",
+            limited(get(brain_settings)).merge(limited(post(check_settings))),
+        )
         .fallback(not_found)
         .method_not_allowed_fallback(async || {
             detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
@@ -244,6 +247,39 @@ async fn brain_settings(
         })
     })
     .into_response()
+}
+
+/// What a move with the overrides in `body` would be played with. No search
+/// runs and nothing is stored.
+async fn check_settings(
+    State(state): State<AppState>,
+    name: Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let Ok(Path(name)) = name else {
+        return detail(StatusCode::NOT_FOUND, "Not Found").into_response();
+    };
+    body.map_err(|_| ApiError::BodyTooLarge)
+        .and_then(|body| SettingsRequest::parse(content_type(&headers), &body))
+        .and_then(|request| {
+            brains::select(
+                &name,
+                &request.overrides,
+                &state.settings.brains,
+                state.settings.api.max_time_limit_s,
+            )
+            .map_err(|error| ApiError::SettingsRefused(Box::new(error)))
+        })
+        .map(|spec| {
+            Json(BrainSettingsReply {
+                name,
+                brain_type: spec.brain_type(),
+                settings: brains::played_settings(spec),
+                engine: state.engine,
+            })
+        })
+        .into_response()
 }
 
 fn content_type(headers: &HeaderMap) -> Option<&str> {

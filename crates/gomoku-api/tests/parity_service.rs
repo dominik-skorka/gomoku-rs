@@ -287,11 +287,33 @@ async fn the_openapi_document_describes_the_endpoints_served() {
         taken.map(Option::unwrap).collect()
     };
     let engine = "#/components/schemas/Engine";
+    let request = json!({"$ref": "#/components/schemas/BrainSettingsRequest"});
     let of_brain = take("BrainSettingsResponse", &["engine"]);
     assert_eq!(of_brain[0]["$ref"], engine);
     let of_move = take("MoveResponse", &["settings", "engine"]);
     assert_eq!(of_move[0]["type"], "object");
     assert_eq!(of_move[1]["$ref"], engine);
+    // The question whether settings are valid.
+    let asked = schemas.as_object_mut().unwrap();
+    let asked = asked.remove("BrainSettingsRequest").unwrap();
+    let overrides = &schemas["MoveRequest"]["properties"]["brain_overrides"];
+    let expected = json!({
+        "type": "object",
+        "properties": {"brain_overrides": structure(overrides, false)},
+        "additionalProperties": false,
+    });
+    assert_eq!(structure(&asked, false), expected);
+    let settings = &mut document["paths"]["/v1/brains/{name}/settings"];
+    let question = settings.as_object_mut().unwrap().remove("post").unwrap();
+    let body = &question["requestBody"]["content"]["application/json"]["schema"];
+    assert_eq!(body, &request);
+    for field in ["parameters", "tags"] {
+        assert_eq!(question[field], settings["get"][field], "{field}");
+    }
+    assert_eq!(
+        question["responses"]["200"],
+        settings["get"]["responses"]["200"]
+    );
 
     // Every endpoint of Python is in the document exactly if it is served.
     let mut paths = Map::new();

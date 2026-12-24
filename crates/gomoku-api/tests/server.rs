@@ -49,7 +49,11 @@ fn long_search() -> Request<Body> {
 }
 
 fn post_move(body: String) -> Request<Body> {
-    Request::post("/v1/move")
+    post("/v1/move", body)
+}
+
+fn post(path: &str, body: String) -> Request<Body> {
+    Request::post(path)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body))
         .unwrap()
@@ -284,6 +288,171 @@ async fn a_move_shows_the_fallback_that_follows_the_depth() {
         assert!(fallback["max_candidates"].is_u64(), "cap {cap}");
         assert!(fallback.get("defence_policy").is_none(), "cap {cap}");
     }
+}
+
+/// The reply to the question whether `brain` can play with `overrides`.
+async fn checked(app: &Router, brain: &str, overrides: &Value) -> (u16, Value) {
+    let path = format!("/v1/brains/{brain}/settings");
+    let body = json!({"brain_overrides": overrides}).to_string();
+    let response = send(app, post(&path, body)).await;
+    (response.status().as_u16(), json_of(response).await)
+}
+
+#[tokio::test]
+async fn checked_settings_are_those_a_move_reports() {
+    let toml = format!("[api]\nmax_time_limit_s = 2.0\n{ALIASES}");
+    let app = app_with(&toml, 1);
+    for (brain, brain_type, overrides) in [
+        ("alphabeta", "alphabeta", json!({"depth": 1})),
+        ("minimax", "minimax", json!({"depth": 1})),
+        ("negamax", "negamax", json!({"depth": 1})),
+        ("random", "random", json!({})),
+        ("quick", "alphabeta", json!({"time_limit_s": 30})),
+        ("quick", "alphabeta", json!(null)),
+        ("threat", "threat", json!({"depth": 1, "fallback": null})),
+        (
+            "threat",
+            "threat",
+            json!({"fallback": {"depth": 1, "time_limit_s": 30}}),
+        ),
+    ] {
+        let context = format!("{brain}, {overrides}");
+        let (status, reply) = checked(&app, brain, &overrides).await;
+        assert_eq!(status, 200, "{context}: {reply}");
+        let played = moved(&app, brain, overrides).await;
+        let expected = json!({
+            "name": brain,
+            "type": brain_type,
+            "settings": played["settings"],
+            "engine": played["engine"],
+        });
+        assert_eq!(reply, expected, "{context}");
+        // What a move reports, a saved game holds and asks about later.
+        assert_eq!(
+            checked(&app, brain, &reply["settings"]).await,
+            (200, expected)
+        );
+    }
+}
+
+#[tokio::test]
+async fn settings_that_do_not_fit_are_named() {
+    let app = app_with(ALIASES, 1);
+    for (brain, overrides, fields) in [
+        ("alphabeta", json!({"gone": 1}), json!(["gone"])),
+        ("quick", json!({"depth": 99}), json!(["depth"])),
+        ("quick", json!({"type": "threat"}), json!(["type"])),
+        ("quick", json!({"depth": null}), json!(["depth"])),
+        ("alphabeta", json!({"evaluator": "x"}), json!(["evaluator"])),
+        (
+            "threat",
+            json!({"depth": 2, "threats": {"defence": {}, "own": {"threes": true, "fours": null}}}),
+            json!(["threats.own.fours"]),
+        ),
+        (
+            "threat",
+            json!({"threats": {"own": null}}),
+            json!(["threats.own"]),
+        ),
+        (
+            "alphabeta",
+            json!({"move_generator": "x"}),
+            json!(["move_generator"]),
+        ),
+        (
+            "threat",
+            json!({"fallback": {"evaluator": "x"}}),
+            json!(["fallback.evaluator"]),
+        ),
+        (
+            "threat",
+            json!({"threats": {"own": {"gone": true}}}),
+            json!(["threats.own.gone"]),
+        ),
+        (
+            "threat",
+            json!({"defence_search_time_s": 9.0, "fallback": {"top_candidates": 9}}),
+            json!(["defence_search_time_s", "fallback.top_candidates"]),
+        ),
+    ] {
+        let context = format!("{brain}, {overrides}");
+        let (status, reply) = checked(&app, brain, &overrides).await;
+        assert_eq!(status, 422, "{context}: {reply}");
+        let detail = &reply["detail"];
+        assert_eq!(detail["error"], "invalid_brain_overrides", "{context}");
+        let mut named = detail["fields"].clone();
+        named
+            .as_array_mut()
+            .unwrap()
+            .sort_by_key(ToString::to_string);
+        assert_eq!(named, fields, "{context}");
+
+        // A move with them is refused with the same words.
+        let body = json!({"board": {"size": 5}, "side_to_move": 1, "brain": brain,
+                          "brain_overrides": overrides});
+        let refused = json_of(send(&app, post_move(body.to_string())).await).await;
+        assert_eq!(refused["detail"]["message"], detail["message"], "{context}");
+        assert!(refused["detail"].get("fields").is_none(), "{context}");
+    }
+}
+
+#[tokio::test]
+async fn a_question_about_settings_that_cannot_be_answered() {
+    let toml = format!("{ALIASES}[brains.broken]\ntype = \"alphabeta\"\ndepth = 99\n");
+    let app = app_with(&toml, 1);
+    for brain in ["none", "mcts", "alphabeta_basic"] {
+        let (status, reply) = checked(&app, brain, &json!({})).await;
+        assert_eq!(status, 404, "{brain}");
+        assert_eq!(reply["detail"]["error"], "unknown_brain", "{brain}");
+    }
+    let (status, reply) = checked(&app, "broken", &json!({"depth": 1})).await;
+    assert_eq!(status, 422);
+    assert_eq!(reply["detail"]["error"], "brain_resolution_failed");
+    assert!(reply["detail"].get("fields").is_none(), "not the client's");
+
+    let path = "/v1/brains/quick/settings";
+    for (body, kind, field) in [
+        (
+            json!({"brain_overrides": 1}),
+            "dict_type",
+            "brain_overrides",
+        ),
+        (json!({"depth": 1}), "extra_forbidden", "depth"),
+    ] {
+        let response = send(&app, post(path, body.to_string())).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let issue = &json_of(response).await["detail"][0];
+        assert_eq!(issue["type"], kind);
+        assert_eq!(issue["loc"], json!(["body", field]));
+    }
+    let response = send(&app, post("/v1/brains/%FF/settings", "{}".into())).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+/// The settings are those of [`long_search`], and the only slot is taken.
+#[tokio::test]
+async fn settings_are_checked_without_a_search() {
+    let app = app(1);
+    let search = tokio::spawn({
+        let app = app.clone();
+        async move { send(&app, long_search()).await.status() }
+    });
+    tokio::time::sleep(SEARCH_TIME / 5).await;
+    let overrides = json!({"depth": 10, "max_candidates": 60});
+    assert_eq!(checked(&app, "alphabeta", &overrides).await.0, 200);
+    assert!(!search.is_finished(), "the search ended too early");
+    assert_eq!(search.await.unwrap(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn questions_about_settings_have_the_default_limit() {
+    let toml = "[api]\nrate_limit_default = \"1/hour\"\nrate_limit_compute = \"9/hour\"\n";
+    let app = app_with(toml, 1);
+    assert_eq!(checked(&app, "random", &json!({})).await.0, 200);
+    assert_eq!(checked(&app, "random", &json!({})).await.0, 429);
+    // Reading the settings counts on its own.
+    let response = send(&app, get("/v1/brains/random/settings")).await;
+    assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test]
