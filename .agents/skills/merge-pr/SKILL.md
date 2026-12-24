@@ -34,7 +34,7 @@ Rules: AGENTS.md sections 2 (gate 3), 4, 5, 7.
 
 ## Output
 
-- Short report to Dominik in Polish: merge commit, post-merge results, issue state.
+- Short report to Dominik in Polish: merge commit, post-merge results, issue state, undecided additional work (AGENTS.md section 8).
 
 ## Stop
 
