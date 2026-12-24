@@ -1071,6 +1071,8 @@ impl<'b, E: Evaluator, G: MoveGenerator> Search<'b, E, G> {
             for mv in tier {
                 scored.push((self.score_move(mv, stone)?, mv));
             }
+            // Temporary, for the speed check of #103: another order of equal moves.
+            scored.reverse();
             scored.sort_by_key(|&(score, _)| std::cmp::Reverse(score));
             promoted.extend(scored.into_iter().map(|(_, mv)| mv));
         }

@@ -273,6 +273,8 @@ impl SearchBoard for SearchState {
         }
         self.cells[index] = stone;
         self.stones += 1;
+        // Temporary, for the speed check of #103: work without a use.
+        std::hint::black_box(zobrist::hash_board(self, stone));
         self.zobrist ^= zobrist::key(usize::from(mv.row), usize::from(mv.col), stone) ^ SIDE_KEY;
         self.undo.push((mv, stone));
         if let Some(map) = &mut self.map {
