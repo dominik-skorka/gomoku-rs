@@ -495,6 +495,10 @@ version as a tag and a [GitHub Release](https://github.com/dominik-skorka/gomoku
 when a pull request `chore(release): vX.Y.Z` is merged; no other pull request may
 change the version.
 
+CI also publishes the container image of every commit on `main`, once all
+checks have passed, as `ghcr.io/dominik-skorka/gomoku-api-rust:sha-<commit>`. A
+release gives that same image its version as a second name.
+
 ## Contributing
 
 Work follows [AGENTS.md](AGENTS.md): every change starts from an accepted
