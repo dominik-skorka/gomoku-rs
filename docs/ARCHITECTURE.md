@@ -27,7 +27,9 @@ flowchart TD
 | `crates/gomoku-cli` | `gomoku play`, `gomoku playback`, `gomoku match` (#45), `gomoku review` (#47); the engine worker for `match` and `review` (`gomoku engine`, #44) | `packages/gomoku-cli` |
 | `crates/gomoku-api` | `POST /v1/move`, `GET /healthz` (#76); `GET /v1/brains`, `GET /v1/brains/{name}/settings` (#77); `POST /v1/evaluate`, versions, OpenAPI, rate limits, CORS (#78) | `packages/gomoku-fastapi` |
 
-Benchmarks are examples of `gomoku-brain`, not CI gates (no `cargo bench`):
+Benchmarks are examples of `gomoku-brain` (no `cargo bench`). The speed check in
+CI counts the instructions of `threat_bench` and `alphabeta_bench` at the base and
+the head of a pull request (`tools/speed/`, #103); times are never a gate:
 `bench_depth3` (the depth-3 searches), `pns_bench` (proof-number search
 time and peak memory) and `threat_bench` (#54: VCF depth 20, VCT depth 12
 and PNS at 10,000 nodes on 200 seeded random-playout positions, both

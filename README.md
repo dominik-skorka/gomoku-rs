@@ -421,6 +421,38 @@ change that only they notice is listed too):
 - If the change makes no difference that a test could or should see: add it to
   `exclude_re` in `.cargo/mutants.toml`, with a comment that gives the reason.
 
+### Speed check
+
+Counts the instructions that two benchmarks execute, at a base and in this
+working tree, and compares them. Times vary from run to run; instruction counts
+of the same code differ by less than 0.1%. To compare a branch with the commit of
+`main` that it starts from (Linux with `valgrind`, about 2 minutes):
+
+```bash
+git fetch origin main
+git worktree add --detach ../gomoku-rs-base "$(git merge-base origin/main HEAD)"
+python3 tools/speed/speed.py ../gomoku-rs-base .
+git worktree remove --force ../gomoku-rs-base
+```
+
+- **FAIL**: over 5% more instructions for the same results. Make the change
+  cheaper, or say in the pull request why the extra work is worth it.
+- **Warning**: the results differ, so the searches themselves changed and the
+  numbers cannot be compared directly. `gomoku match` shows whether the new
+  search is better.
+- **Not comparable**: the pull request changes the benchmark program.
+
+What it does not see:
+
+- The limit applies to a whole benchmark. `threat_bench` spends about 83% of its
+  instructions in the VCT search and 17% in the proof-number search, so the
+  latter alone must get about 30% slower before the check fails.
+- `alphabeta_bench` runs whole `alphabeta` decisions with the default settings.
+  What they switch off, such as null moves or the proof-number search at the
+  root, is not measured.
+- Whole decisions of `threat` (its defence search, for example) and the brains
+  `minimax`, `negamax` and `alphabeta_basic` are not measured either.
+
 ## CI
 
 | Workflow | When | What |
@@ -431,14 +463,15 @@ change that only they notice is listed too):
 | `deny.yml` (Dependencies) | Every pull request and every push to `main`; advisories only: every Monday and by hand | `cargo deny check` of the crates in `Cargo.lock` with the rules in `deny.toml` |
 | `coverage.yml` (Coverage) | Pull requests that change Rust code, the parity fixtures or the coverage tools; every push to `main`; by hand | Line coverage per crate and the files with the most uncovered lines, in the run's summary; the HTML report in the `coverage` artifact. No threshold: it fails only when a test fails. The slow parity test files listed in `.config/nextest.toml` are left out |
 | `mutants.yml` (Mutation tests) | Pull requests that change `crates/` or the mutation test tools; by hand | The [mutation tests](#mutation-tests) of the changed lines, or by hand of any files, in parallel jobs of at most 45 minutes. A table per file in the run's summary. Red when a change is unnoticed or was not tried |
+| `speed.yml` (Speed check) | Pull requests that change the code of `gomoku-core` or `gomoku-brain`, the dependencies, the toolchain or the check; by hand | The [speed check](#speed-check) against the PR's base. The table is in the run's summary. Red when a benchmark needs over 5% more instructions for the same results |
 
-`review.yml`, `match.yml`, `deny.yml`, `coverage.yml` and `mutants.yml` are not
-required checks. By hand (Actions, Run workflow, on `main` or a branch) `review.yml`
-and `match.yml` take a `base` revision (default `origin/main`) and a game
-count. Built `rev=` engines are cached by base SHA (`actions/cache` of `~/.cache/gomoku-match`, saved also when the review or
+`review.yml`, `match.yml`, `deny.yml`, `coverage.yml`, `mutants.yml` and
+`speed.yml` are not required checks. By hand (Actions, Run workflow, on `main` or
+a branch) `review.yml`, `match.yml` and `speed.yml` take a `base` revision
+(default `origin/main`), the first two also a game count. Built `rev=` engines are cached by base SHA (`actions/cache` of `~/.cache/gomoku-match`, saved also when the review or
 match fails). A pull request's cache entry is visible only to that pull
 request, and a new base starts from an empty cache (about 20 s to build).
-These two workflows run the engines with `config=.github/gomoku-ci.toml`, a file
+`review.yml` and `match.yml` run the engines with `config=.github/gomoku-ci.toml`, a file
 without brain aliases, so `threat` is the brain type with its defaults and
 not the repository `gomoku.toml`'s tuned alias, for which the game counts
 would be far too slow (#59).
