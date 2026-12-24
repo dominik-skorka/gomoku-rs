@@ -207,6 +207,85 @@ async fn the_settings_of_a_brain_name_the_engine() {
     }
 }
 
+/// The reply to a request for a move of `brain` on a small empty board.
+async fn moved(app: &Router, brain: &str, overrides: Value) -> Value {
+    let body = json!({
+        "board": {"size": 5},
+        "side_to_move": 1,
+        "brain": brain,
+        "brain_overrides": overrides,
+    });
+    let response = send(app, post_move(body.to_string())).await;
+    assert_eq!(response.status(), StatusCode::OK, "{brain}");
+    json_of(response).await
+}
+
+const ALIASES: &str = "[brains.quick]\ntype = \"alphabeta\"\ndepth = 1\n\
+                       [brains.threat]\ntype = \"threat\"\n\
+                       [brains.threat.fallback]\ndepth = 2\n";
+
+#[tokio::test]
+async fn a_move_says_what_it_was_played_with() {
+    let app = app_with(ALIASES, 1);
+    for brain in [
+        "alphabeta",
+        "minimax",
+        "negamax",
+        "random",
+        "threat",
+        "quick",
+    ] {
+        let reply = moved(&app, brain, json!({})).await;
+        let path = format!("/v1/brains/{brain}/settings");
+        let configured = json_of(send(&app, get(&path)).await).await;
+        for field in ["settings", "engine"] {
+            assert_eq!(reply[field], configured[field], "{brain}: {field}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_move_shows_its_overrides_as_the_search_used_them() {
+    let toml = format!("[api]\nmax_time_limit_s = 2.0\n{ALIASES}");
+    let app = app_with(&toml, 1);
+
+    let settings =
+        &moved(&app, "quick", json!({"time_limit_s": 30, "lmr": true})).await["settings"];
+    assert_eq!(settings["time_limit_s"], 2.0, "capped");
+    assert_eq!(settings["lmr"], true, "from the request");
+    assert_eq!(settings["depth"], 1, "from the alias");
+    assert!(settings.get("defence_policy").is_none(), "the server's own");
+
+    // A table given in part replaces the alias's table; defaults fill it.
+    let overrides = json!({"fallback": {"vcf_depth": 6, "time_limit_s": 30}});
+    let settings = &moved(&app, "threat", overrides).await["settings"];
+    let fallback = &settings["fallback"];
+    assert_eq!(fallback["vcf_depth"], 6);
+    assert_eq!(fallback["time_limit_s"], 2.0, "capped");
+    assert_eq!(fallback["depth"], 4, "the default, not the alias's 2");
+    assert!(fallback.get("defence_policy").is_none(), "the server's own");
+
+    // What was shown, sent back, is played again.
+    let again = moved(&app, "threat", settings.clone()).await;
+    assert_eq!(&again["settings"], settings);
+}
+
+/// Its settings endpoint names only the time limit of such a fallback,
+/// because the rest follows the depth; for a move the depth is known.
+#[tokio::test]
+async fn a_move_shows_the_fallback_that_follows_the_depth() {
+    // Also without a time cap (0).
+    for cap in ["2.0", "0"] {
+        let app = app_with(&format!("[api]\nmax_time_limit_s = {cap}\n"), 1);
+        let overrides = json!({"depth": 3, "time_limit_s": 1.0});
+        let settings = &moved(&app, "threat", overrides).await["settings"];
+        let fallback = &settings["fallback"];
+        assert_eq!(fallback["depth"], 3, "cap {cap}");
+        assert!(fallback["max_candidates"].is_u64(), "cap {cap}");
+        assert!(fallback.get("defence_policy").is_none(), "cap {cap}");
+    }
+}
+
 #[tokio::test]
 async fn clients_are_limited_by_their_address() {
     let app = app_with("[api]\nrate_limit_default = \"1/hour\"\n", 1);
