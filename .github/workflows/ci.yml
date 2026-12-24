@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
       - name: Only a release changes the version
         if: github.event_name == 'pull_request'
-        uses: dominik-skorka/gomoku-deploy/actions/component-release@66f1c5c9a5e8d6f56ae52e04463b13b3506f6ba3 # main
+        uses: dominik-skorka/gomoku-deploy/actions/component-release@ecc0b8efa7a37522853b65e764d28929131a3c9c # main
         with:
           mode: check
       - run: cargo fmt --all --check
@@ -98,6 +98,6 @@ jobs:
         with:
           fetch-depth: 2 # the version is compared with the one before
           persist-credentials: false
-      - uses: dominik-skorka/gomoku-deploy/actions/component-release@66f1c5c9a5e8d6f56ae52e04463b13b3506f6ba3 # main
+      - uses: dominik-skorka/gomoku-deploy/actions/component-release@ecc0b8efa7a37522853b65e764d28929131a3c9c # main
         with:
           mode: publish
