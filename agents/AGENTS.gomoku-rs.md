@@ -18,6 +18,7 @@
 | `tools/e2e/` | Browser check of the web frontend against `gomoku-api`, run by hand (#79) | none |
 | `tools/coverage/` | Summary of the coverage report for CI (#100) | none |
 | `tools/mutants/` | Two-pass mutation tests and their summary for CI (#102) | none |
+| `tools/speed/` | Comparison of the instruction counts of two checkouts for CI (#103) | `gomoku bench` |
 | `Dockerfile`, `tools/image/` | Container image of `gomoku-api` and the check that CI runs on it (#94) | `packages/gomoku-fastapi/Dockerfile` |
 | `gomoku.toml` | Repository configuration with the Python brain aliases (#59) | `gomoku.toml` |
 | `docs/` | Architecture, parity verification, ADRs (`docs/adr/`) | `docs/` |
@@ -34,7 +35,7 @@ Before changes, read `README.md`, `docs/ARCHITECTURE.md`, the relevant ADRs, roo
 | `threat` | Threat detection, VCF/VCT, PNS, probe and defence, `threat` brain, `alphabeta` root VCF/PNS (#27) | Done except the file opening book (#34, deferred) |
 | `match` / `review` | Engine worker, `rev=` cache, `match`, decision paths, `review`, CI workflows (#43) | Done |
 | REST API | The endpoints the existing web frontend uses, compatible with Python's API (#75) | Done |
-| Quality | Dependency check, coverage, property tests, mutation tests; speed check in CI (#103); parent #104 | In progress |
+| Quality | Dependency check, coverage, property tests, mutation tests, speed check in CI (#104) | Done |
 | Later | `mcts`, file opening book (#34) | Not started |
 
 Do not implement scope outside the accepted issue's phase or parent issue.
@@ -87,6 +88,7 @@ If CI commands change, follow CI. If the pinned toolchain cannot be installed, r
 | `deny.yml` | PR, push to `main`; advisories only: weekly, manual | `cargo deny check` with the rules in `deny.toml` (not a required check) |
 | `coverage.yml` | PR changing Rust code, fixtures or the coverage tools; push to `main`; manual | Line coverage without the slow parity test files (`.config/nextest.toml`), no threshold (not a required check) |
 | `mutants.yml` | PR changing `crates/` or the mutation test tools; manual | Changes the PR's lines one at a time; red when no test notices a change: add a test, or an entry with a reason in `.cargo/mutants.toml` (not a required check) |
+| `speed.yml` | PR changing engine code, dependencies, the toolchain or the check; manual | Instructions of `threat_bench` and `alphabeta_bench` at the PR base versus the PR head; red when the same results need over 5% more: make it cheaper or give the reason in the PR (not a required check) |
 
 `review.yml` and `match.yml` pass `config=.github/gomoku-ci.toml` (no aliases) to both engines, so CI runs default brain settings regardless of the root `gomoku.toml`. They are not required checks.
 

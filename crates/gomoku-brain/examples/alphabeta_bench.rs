@@ -1,8 +1,8 @@
 //! Time of `alphabeta` decisions that reach the main search, on seeded
 //! middle-game positions: with the `alphabeta` alias of the repository's
 //! `gomoku.toml`, the same with Python's shallower `depth` and deeper
-//! `qs_vcf_depth` (the alias before #82), and the built-in defaults. Not a
-//! CI gate; run with
+//! `qs_vcf_depth` (the alias before #82), and the built-in defaults. CI
+//! counts the instructions of a short run (`tools/speed/`, #103). Run with
 //! `cargo run --release -p gomoku-brain --example alphabeta_bench`.
 //! Optional arguments: the number of positions (default 40) and one of
 //! `alias`, `depth4` and `defaults` to run only that, e.g. `-- 10 alias`
