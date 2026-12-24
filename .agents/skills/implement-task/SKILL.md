@@ -15,7 +15,7 @@ Rules: AGENTS.md sections 1, 4, 5, 7 and the Project part.
 1. Re-read the live issue, the accepted plan and decisions. Check `git status`, the current branch and recent changes; never overwrite others' work.
 2. Update the default branch and create `<type>/<issue>-<short-description>` from it (from the integration branch only if the issue belongs to an approved one).
 3. Bug: first add a deterministic regression test and show it failing on the unchanged code. Record the command and output.
-4. Implement the smallest coherent change within the accepted scope. Out-of-scope ideas go to a new draft issue, not into this branch.
+4. Implement the smallest coherent change within the accepted scope. Out-of-scope work stays out of this branch: report it as additional work (AGENTS.md section 8).
 5. Add or update unit and contract tests, including boundaries and failure paths. Never weaken existing tests, assertions, seeds or sample sizes.
 6. Update and create every document on the issue's two lists. Add newly discovered documentation needs to the issue.
 7. Run focused tests, format and lint locally. The required CI checks on the Draft PR are the full run; run other Project part commands locally only for what CI does not cover. Report a check that neither CI nor you ran as `NOT RUN` with the reason.
@@ -24,7 +24,7 @@ Rules: AGENTS.md sections 1, 4, 5, 7 and the Project part.
 
 ## Output
 
-- Draft PR link, head SHA, evidence so far, open items.
+- Draft PR link, head SHA, evidence so far, open items, additional work (AGENTS.md section 8).
 
 ## Stop
 
