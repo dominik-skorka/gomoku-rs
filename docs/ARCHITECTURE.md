@@ -594,13 +594,12 @@ sequenceDiagram
 
 ### Check with the web frontend
 
-`tools/e2e/play_web.mjs` (#79) drives the unmodified frontend of the Python
-repository with Playwright; it is run by hand (see the README). It starts
-`gomoku-api` twice, without rate limits and with the repository's, each
-behind the frontend's own development server. Vite and Playwright come from
-the frontend's `node_modules`, so this repository has no JavaScript
-dependencies. The script keeps its own board and compares it with the one in
-every move request; the "human" plays the moves of `negamax` at depth 1.
+The website's page is in [gomoku-web](https://github.com/dominik-skorka/gomoku-web).
+[gomoku-deploy](https://github.com/dominik-skorka/gomoku-deploy) runs it with
+this server and the Python one, each from a pinned commit, and checks them
+together in its CI: the API against the document the page was built from, and
+whole games in a browser. A local checkout can be checked there the same way
+(see the README).
 
 ## CI workflows
 
