@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "gomoku-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "clap",
@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "gomoku-brain"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gomoku-core",
  "proptest",
@@ -351,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "gomoku-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "crossterm",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "gomoku-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jiff",
  "md-5",
