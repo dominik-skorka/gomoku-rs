@@ -59,8 +59,17 @@ pub fn effective_settings(
     Ok((configured.brain_type(), settings))
 }
 
-/// Every setting `spec` plays with, without those only the server may choose.
-pub fn public_settings(spec: &BrainSpec) -> Map<String, Value> {
+/// Every setting a move of `spec` is played with, without those only the
+/// server may choose. A fallback that follows the depth is written out.
+pub fn played_settings(mut spec: BrainSpec) -> Map<String, Value> {
+    if let BrainSpec::Threat(threat) = &mut spec {
+        threat.fallback = Some(threat.fallback_settings());
+    }
+    public_settings(&spec)
+}
+
+/// The settings of `spec` without those only the server may choose.
+fn public_settings(spec: &BrainSpec) -> Map<String, Value> {
     let mut settings = spec.settings_json();
     for path in server_only_settings(spec.brain_type()) {
         if let Some((key, tables)) = path.split_last()

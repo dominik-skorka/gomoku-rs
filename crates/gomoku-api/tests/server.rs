@@ -274,10 +274,16 @@ async fn a_move_shows_its_overrides_as_the_search_used_them() {
 /// because the rest follows the depth; for a move the depth is known.
 #[tokio::test]
 async fn a_move_shows_the_fallback_that_follows_the_depth() {
-    let app = app_with("", 1);
-    let settings = &moved(&app, "threat", json!({"depth": 3})).await["settings"];
-    assert_eq!(settings["fallback"]["depth"], 3);
-    assert!(settings["fallback"]["max_candidates"].is_u64());
+    // Also without a time cap (0).
+    for cap in ["2.0", "0"] {
+        let app = app_with(&format!("[api]\nmax_time_limit_s = {cap}\n"), 1);
+        let overrides = json!({"depth": 3, "time_limit_s": 1.0});
+        let settings = &moved(&app, "threat", overrides).await["settings"];
+        let fallback = &settings["fallback"];
+        assert_eq!(fallback["depth"], 3, "cap {cap}");
+        assert!(fallback["max_candidates"].is_u64(), "cap {cap}");
+        assert!(fallback.get("defence_policy").is_none(), "cap {cap}");
+    }
 }
 
 #[tokio::test]

@@ -302,7 +302,7 @@ async fn choose_move(
             mv,
             brain: spec.brain_type(),
             diagnostics: None,
-            settings: brains::public_settings(&spec),
+            settings: brains::played_settings(spec),
             engine: state.engine,
         })),
         Err(error) => {
