@@ -11,7 +11,7 @@ Rules: AGENTS.md sections 1, 4, 5, 7 and the Project part.
 
 ## Steps
 
-0. Check the WIP limit using the In Progress definition in AGENTS.md "Owner". If another issue is In Progress, stop and ask Dominik. Otherwise comment `Status: In Progress` with the branch name on the issue.
+0. Check open PRs and issues In Progress for dependencies and overlapping files (AGENTS.md "Owner"); if they overlap, stop and agree the order with Dominik. Comment `Status: In Progress` with the branch name on the issue.
 1. Re-read the live issue, the accepted plan and decisions. Check `git status`, the current branch and recent changes; never overwrite others' work.
 2. Update the default branch and create `<type>/<issue>-<short-description>` from it (from the integration branch only if the issue belongs to an approved one).
 3. Bug: first add a deterministic regression test and show it failing on the unchanged code. Record the command and output.

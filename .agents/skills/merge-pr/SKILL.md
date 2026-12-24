@@ -14,6 +14,7 @@ Rules: AGENTS.md sections 2 (gate 3), 4, 5, 7.
 - Dominik explicitly accepted this PR at the current head SHA. Acceptance of an earlier head does not count.
 - All required checks passed on that head; the branch is up to date with the target.
 - Independent review done; correctness findings resolved.
+- With `Closes #N`: every checklist item in the issue is ticked or waived by Dominik, and `How to verify` is filled in.
 - No unresolved blocking items in the PR or issue.
 
 ## Steps
