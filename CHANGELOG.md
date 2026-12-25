@@ -9,7 +9,7 @@ The same changes as in [gomoku 0.7.0](https://github.com/dominik-skorka/gomoku/r
 Changes of the REST API that a client may notice:
 
 - `minimax` and `negamax` now end near the server's `max_time_limit_s` (10 seconds by default), as `alphabeta` and `threat` did before. They play the move of the last depth they finished, so with a large depth it may be a weaker move than in 0.1.0 ([#147](https://github.com/dominik-skorka/gomoku-rs/pull/147)).
-- A request no longer waits without end for a free core: after the time limit and one second it is answered with status 429, `server_busy` and `Retry-After`. `[api] max_parallel_searches` sets how many searches run at once; by default it is still one per CPU core ([#147](https://github.com/dominik-skorka/gomoku-rs/pull/147)).
+- A request no longer waits without end for a free core: after the time limit and one second it is answered with status 429, `server_busy` and `Retry-After`; only with `max_time_limit_s = 0` it still waits without end. `[api] max_parallel_searches` sets how many searches run at once; by default it is still one per CPU core ([#147](https://github.com/dominik-skorka/gomoku-rs/pull/147)).
 - `probe_threads` of a request is cut to the server's own value for that engine ([#147](https://github.com/dominik-skorka/gomoku-rs/pull/147)).
 
 New:
