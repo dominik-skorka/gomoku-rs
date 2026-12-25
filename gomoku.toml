@@ -64,6 +64,11 @@ depth = 3
 # evaluator = "pattern"
 # move_generator = "radius"
 
+# Seconds for one move.  The brain then searches depth 1, 2, 3 and so on up
+# to depth and plays the move of the last depth it finished.
+# Default: 0 (search depth at once, however long it takes) | Valid range: 0–600
+# time_limit_s = 0.0
+
 # -----------------------------------------------------------------------------
 # Brain: negamax — Negamax simplification of minimax with alpha-beta pruning
 # -----------------------------------------------------------------------------
@@ -74,6 +79,9 @@ type = "negamax"
 # Search depth in plies.
 # Default: 3 | Valid range: 1–10
 depth = 3
+
+# Seconds for one move, as in minimax.  Default: 0 (no limit)
+# time_limit_s = 0.0
 
 # -----------------------------------------------------------------------------
 # Brain: alphabeta — Negamax + alpha-beta pruning, move ordering, killer

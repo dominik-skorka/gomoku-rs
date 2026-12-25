@@ -136,8 +136,9 @@ ranges, including the VCF and PNS settings (`vcf_depth`, `qs_vcf_depth`,
 `selective_pns_nodes`, `vcf_breaker_pns_nodes`, `vcf_breaker_time_s`,
 `defence_policy`); a non-empty `opening_book` is an error ("not available
 in the Rust port yet").
-`time_limit_s` (seconds, 0 = none) stops the search when it runs out and
-plays the move of the last completed iteration. `threat` takes every
+`minimax`, `negamax` and `alphabeta` have a `time_limit_s` (seconds, 0 = none),
+which stops the search when it runs out and plays the move of the last
+completed iteration; `alphabeta_basic` has none. `threat` takes every
 setting of Python's `ThreatBrainSettings` with its nested tables
 (`threats.own`, `threats.opponent`, `threats.defence`, `threats.forks`,
 `fallback`); its `time_limit_s` covers the whole move, fallback included;
