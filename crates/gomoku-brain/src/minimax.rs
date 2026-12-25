@@ -173,3 +173,30 @@ impl<E: Evaluator, G: MoveGenerator> Player for MinimaxBrain<E, G> {
 
 /// No decision paths: [`Decide::decide`] reports `None`.
 impl<E: Evaluator, G: MoveGenerator> Decide for MinimaxBrain<E, G> {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The score is not part of what `choose` returns, but it decides between
+    /// two wins or losses: the one with more depth left counts more.
+    #[test]
+    fn a_win_scores_the_depth_that_is_left() {
+        let mut board = Board::new(9).unwrap();
+        for col in 2..6 {
+            board = board.place_stone(Move::new(4, col), Stone::Black).unwrap();
+        }
+        let brain = MinimaxBrain::default();
+        for depth in 1..=3 {
+            let score = |root| {
+                let (score, _) = brain
+                    .minimax(&board, depth, Stone::Black, root, SearchBudget::UNLIMITED)
+                    .unwrap();
+                score
+            };
+            let win = 100_000 + i64::from(depth);
+            assert_eq!(score(Stone::Black), win);
+            assert_eq!(score(Stone::White), -win);
+        }
+    }
+}
