@@ -12,7 +12,7 @@ Rules: AGENTS.md sections 2 (gate 3), 4, 5, 7.
 ## Preconditions (all required; otherwise stop and report)
 
 - A release PR (`chore(release): vX.Y.Z`) is merged only from `publish-release`, which has further conditions. If you came here directly, switch to it.
-- Dominik explicitly accepted this PR at the current head SHA. Acceptance of an earlier head does not count.
+- Dominik explicitly accepted this PR at the current head SHA. Acceptance of an earlier head does not count, except after a base update that meets the exception in AGENTS.md section 2, gate 3.
 - All required checks passed on that head; the branch is up to date with the target.
 - Independent review done; correctness findings resolved. Only a release PR under the exception in AGENTS.md section 6 needs none.
 - With `Closes #N`: every checklist item in the issue is ticked or waived by Dominik, and `How to verify` is filled in.
@@ -21,14 +21,14 @@ Rules: AGENTS.md sections 2 (gate 3), 4, 5, 7.
 ## Steps
 
 1. If the PR is still a draft, stop: `verify-change` marks it ready after the review.
-2. Squash merge with the PR title as commit title, pinned to the accepted head SHA (e.g. `gh pr merge N --squash --match-head-commit <sha>`, or `PUT /repos/{owner}/{repo}/pulls/{n}/merge` with `merge_method=squash` and `sha`).
+2. Squash merge with the PR title as commit title, pinned to the accepted head SHA (after such a base update, to the new head; e.g. `gh pr merge N --squash --match-head-commit <sha>`, or `PUT /repos/{owner}/{repo}/pulls/{n}/merge` with `merge_method=squash` and `sha`).
 3. Confirm the merge commit, the closed issue (when `Closes #N` applies) and the deleted task branch.
 4. Wait for all required checks on the merge commit on the target branch (fresh CI runners).
 5. If any post-merge check fails, write no `Done` or `Integrated` status; follow `revert-change` immediately.
 6. If all post-merge checks pass, comment in the issue: merge commit, accepted head, post-merge check results, remaining limitations. For a release PR, which has no issue, comment in the PR without a status. Otherwise start the comment with:
    - `Status: Done` when the PR used `Closes #N` and merged into the default branch;
    - `Status: Integrated` when it merged into an integration branch;
-   - `Status: Done` when the PR used `Refs #N` only because an item could be checked only after merge: run that check, tick the item and close the issue;
+   - `Status: Done` when the PR used `Refs #N` only because an item could be checked only after merge: run that check, tick the item and close the issue. If the check fails, leave the item unticked and the issue open, write `Status: In Progress` instead with the evidence, and report to Dominik with a proposal to revert (`revert-change`) or fix it in a new PR;
    - `Status: In Progress` when it was a partial PR (`Refs #N`) and work on the issue continues;
    - no status for a revert PR: `revert-change` step 4 sets it.
 

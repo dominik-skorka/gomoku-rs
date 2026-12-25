@@ -13,7 +13,7 @@ Rules: AGENTS.md sections 1, 4, 5, 7 and the Project part.
 
 0. Check open PRs and issues In Progress for dependencies and overlapping files (AGENTS.md "Owner"); if they overlap, stop and agree the order with Dominik. Comment `Status: In Progress` with the branch name on the issue.
 1. Re-read the live issue, the accepted plan and decisions. Check `git status`, the current branch and recent changes; never overwrite others' work.
-2. Update the default branch and create `<type>/<issue>-<short-description>` from it (from the integration branch only if the issue belongs to an approved one).
+2. Update the default branch and create `<type>/<issue>-<short-description>` from it (from the integration branch only if the issue belongs to an approved one). Then re-read AGENTS.md and this skill from that branch: a long-running session still holds the old copy.
 3. Bug: first add a deterministic regression test and show it failing on the unchanged code. Record the command and output.
 4. Implement the smallest coherent change within the accepted scope. Out-of-scope work stays out of this branch: report it as additional work (AGENTS.md section 8).
 5. Add or update unit and contract tests, including boundaries and failure paths. Never weaken existing tests, assertions, seeds or sample sizes.
