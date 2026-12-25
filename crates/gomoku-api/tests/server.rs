@@ -35,17 +35,20 @@ fn app_with(settings: &str, parallel_searches: usize) -> Router {
 
 /// A search far deeper than the time limit allows.
 fn long_search() -> Request<Body> {
+    post_move(body_of_long_search().to_string())
+}
+
+fn body_of_long_search() -> Value {
     let mut grid = vec![vec![0; 15]; 15];
     for (row, col, stone) in [(7, 7, 1), (7, 8, 2), (8, 6, 1), (6, 8, 2), (9, 9, 1)] {
         grid[row][col] = stone;
     }
-    let body = json!({
+    json!({
         "board": {"size": 15, "grid": grid},
         "side_to_move": 2,
         "brain": "alphabeta",
         "brain_overrides": {"depth": 10, "max_candidates": 60},
-    });
-    post_move(body.to_string())
+    })
 }
 
 fn post_move(body: String) -> Request<Body> {
@@ -121,6 +124,17 @@ async fn a_request_that_waits_too_long_is_told_that_the_server_is_busy() {
     }
     // One that ran, one that waited for it, and two that waited in vain.
     assert_eq!(served, 2);
+}
+
+#[tokio::test]
+async fn without_a_time_limit_a_request_waits_as_long_as_it_takes() {
+    let app = app_with("[api]\nmax_time_limit_s = 0\n", 1);
+    let mut search = body_of_long_search();
+    search["brain_overrides"]["time_limit_s"] = json!(SEARCH_TIME.as_secs_f64());
+    let search = || post_move(search.to_string());
+    let (first, second) = tokio::join!(send(&app, search()), send(&app, search()));
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(second.status(), StatusCode::OK);
 }
 
 #[tokio::test]
