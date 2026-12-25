@@ -11,7 +11,7 @@ Rules: AGENTS.md sections 1-3 and "Owner". The Coordinator proposes; only Domini
 
 ## Steps
 
-1. Read the live state: open issues and PRs with labels, sizes, "blocked by" relationships, milestones, last activity; issues closed or merged in the last 7 days (or since a date Dominik gives).
+1. Read the live state: open issues and PRs with status, labels, sizes, "blocked by" relationships, milestones, last activity; issues closed or merged in the last 7 days (or since a date Dominik gives).
 2. List the issues In Progress first. For each proposed issue, say whether it can run in parallel with them (dependencies, overlapping files).
 3. Flag hygiene problems: duplicates, issues without size or acceptance criteria, stale issues (no activity for 30 days or more), blocked issues whose blocker is closed, open PRs without an issue (except release PRs).
 4. Score candidate issues briefly on value, risk reduction, dependencies (what they unblock) and cost (size). State the facts behind each score; mark judgements as such.
@@ -26,4 +26,4 @@ Rules: AGENTS.md sections 1-3 and "Owner". The Coordinator proposes; only Domini
 
 ## Stop
 
-Do not change labels, milestones, priorities or issue state without Dominik's decision. After his decision, record it (issue comment or milestone) and hand over to `draft-issue` or `plan-task`.
+Do not change labels, milestones, priorities or issue state without Dominik's decision. After his decision, record it (issue comment or milestone; status `Todo` for an accepted issue, `Backlog` for a postponed one) and hand over to `draft-issue` or `plan-task`.

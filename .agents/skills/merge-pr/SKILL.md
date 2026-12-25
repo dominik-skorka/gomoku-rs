@@ -24,13 +24,13 @@ Rules: AGENTS.md sections 2 (gate 3), 4, 5, 7.
 2. Squash merge with the PR title as commit title, pinned to the accepted head SHA (after such a base update, to the new head; e.g. `gh pr merge N --squash --match-head-commit <sha>`, or `PUT /repos/{owner}/{repo}/pulls/{n}/merge` with `merge_method=squash` and `sha`).
 3. Confirm the merge commit, the closed issue (when `Closes #N` applies) and the deleted task branch.
 4. Wait for all required checks on the merge commit on the target branch (fresh CI runners).
-5. If any post-merge check fails, write no `Done` or `Integrated` status; follow `revert-change` immediately.
-6. If all post-merge checks pass, comment in the issue: merge commit, accepted head, post-merge check results, remaining limitations. For a release PR, which has no issue, comment in the PR without a status. Otherwise start the comment with:
-   - `Status: Done` when the PR used `Closes #N` and merged into the default branch;
-   - `Status: Integrated` when it merged into an integration branch;
-   - `Status: Done` when the PR used `Refs #N` only because an item could be checked only after merge: run that check, tick the item and close the issue. If the check fails, leave the item unticked and the issue open, write `Status: In Progress` instead with the evidence, and report to Dominik with a proposal to revert (`revert-change`) or fix it in a new PR;
-   - `Status: In Progress` when it was a partial PR (`Refs #N`) and work on the issue continues;
-   - no status for a revert PR: `revert-change` step 4 sets it.
+5. If any post-merge check fails, follow `revert-change` immediately.
+6. If all post-merge checks pass, comment in the issue: merge commit, accepted head, post-merge check results, remaining limitations. For a release PR, which has no issue, comment in the PR. Otherwise also check the issue status, and set it if it is wrong:
+   - `Done` when the PR used `Closes #N` and merged into the default branch;
+   - `In review` when it merged into an integration branch; start the comment with `Integrated: <merge commit>`;
+   - `Done` when the PR used `Refs #N` only because an item could be checked only after merge: run that check, tick the item and close the issue. If the check fails, leave the item unticked and the issue open, set `In progress` instead, comment the evidence, and report to Dominik with a proposal to revert (`revert-change`) or fix it in a new PR;
+   - `In progress` when it was a partial PR (`Refs #N`) and work on the issue continues;
+   - `In progress` for a revert PR: see `revert-change` step 4.
 
 ## Output
 
