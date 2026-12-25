@@ -18,7 +18,7 @@ Rules: AGENTS.md sections 5 and 7 and the Project part (required checks).
 5. Record evidence in the PR body: head and target SHAs, environment, check names with results, workflow URLs, passed/failed/skipped counts where relevant. Mark anything not executed as `NOT RUN` with the reason.
 6. On failure: report it with the log excerpt and hand back to `implement-task`. Never retry until green without understanding the failure, and never present a skipped or cancelled check as passed.
 
-7. After the independent review verdict is Approve and its correctness findings are resolved, confirm the checks on the final head. Close the issue items and write `How to verify` (AGENTS.md section 3, "Closing items"), then mark the PR ready for review and ask Dominik to accept that head SHA. A release PR has no issue to close, and needs the review verdict only if its diff goes beyond the exception in AGENTS.md section 6.
+7. After the independent review verdict is Approve and its correctness findings are resolved, confirm the checks on the final head. Close the issue items and write `How to verify` (AGENTS.md section 3, "Closing items"), then mark the PR ready for review and ask Dominik to accept that head SHA. If he already accepted an earlier head and the new one is a base update that meets the exception in AGENTS.md section 2, gate 3 (not for release PRs), record both SHAs in the PR and do not ask again. A release PR has no issue to close, and needs the review verdict only if its diff goes beyond the exception in AGENTS.md section 6.
 
 ## Output
 

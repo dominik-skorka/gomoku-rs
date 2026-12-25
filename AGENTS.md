@@ -304,7 +304,7 @@ If CI commands change, follow CI. If the pinned toolchain cannot be installed, r
 
 When `deny.yml` reports a new advisory, open an issue: update the crate, or, if no fixed version exists or the project is not affected, add an `ignore` entry with the reason to `deny.toml`. Do not add either to an unrelated PR. GitHub switches the weekly run off after 60 days without repository activity; switch it on again under Actions.
 
-Required checks: read them from the live ruleset (`gh api repos/{owner}/{repo}/rulesets`) and `.github/workflows/`; verify them for the exact accepted PR head and for the merge commit.
+Required checks: read them from the live ruleset (`gh api repos/{owner}/{repo}/rulesets`) and `.github/workflows/`; verify them for the exact PR head being merged and for the merge commit.
 
 ## P4. Review checklist (in addition to section 6)
 
