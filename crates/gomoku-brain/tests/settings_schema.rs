@@ -127,7 +127,7 @@ fn schemas_state_what_the_parser_accepts() {
     });
     // Without the server-only settings: 3 of alphabeta, 2 + 3 of threat.
     // threat has 8 of its own, 16 threat flags and the 25 of its fallback.
-    assert_eq!(counts, [25, 3, 3, 3, 0, 49]);
+    assert_eq!(counts, [25, 3, 4, 4, 0, 49]);
 }
 
 #[test]

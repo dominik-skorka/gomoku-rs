@@ -454,9 +454,15 @@ top_candidates = 10
 [api]
 # Upper limit of one move's search time in seconds.  A brain or a request
 # that asks for more time, or for no limit, gets this limit.  Applies to
-# alphabeta and threat; minimax and negamax have no time limit.
+# every brain that searches.
 # Default: 10 | Valid range: 0–600 | 0 = no upper limit
 max_time_limit_s = 10
+
+# Searches that run at the same time.  A further request waits up to
+# max_time_limit_s and one second for its turn and is then answered with
+# status 429.
+# Default: 0 | Valid range: 0 and more | 0 = one per CPU core
+max_parallel_searches = 0
 
 # Requests one client address may send to one endpoint; more get status 429.
 # Format: "<count>/<unit>" or "<count> per <n> <unit>s" with second, minute,

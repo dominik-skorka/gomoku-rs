@@ -10,7 +10,7 @@ use serde_json::Value as Json;
 use crate::alphabeta::DefencePolicy;
 use crate::alphabeta_settings::AlphaBetaSettings;
 use crate::error::BrainError;
-use crate::search::{DEPTH_RANGE, SearchSettings};
+use crate::search::{DEPTH_RANGE, SearchSettings, TimedSearchSettings};
 use crate::settings_table::{Field, NameSchema, Named, Settings, names, schema, server_only};
 use crate::strategies::{EvaluatorName, MoveGeneratorName};
 use crate::threat::{
@@ -26,6 +26,8 @@ const EVALUATOR: &str =
 const MOVE_GENERATOR: &str =
     "Candidate moves searched, by name (gomoku.strategies): 'radius' is empty cells near stones.";
 
+const TIME_LIMIT: &str = "Seconds for one move.  The brain then searches depth 1, 2, 3 and so on up to ``depth`` and plays the move of the last depth it finished.  Zero searches ``depth`` at once, however long it takes.";
+
 /// Settings of a brain that has none (`random`).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct NoSettings;
@@ -36,15 +38,29 @@ impl Settings for NoSettings {
     const FIELDS: &'static [Field<Self>] = &[];
 }
 
-/// The settings of three brains: [`settings_schema`] adds the brain's name
-/// to the title and the description.
+/// The settings of `alphabeta_basic`, which Python does not have.
 impl Settings for SearchSettings {
-    const TITLE: &'static str = "BrainSettings";
-    const DESCRIPTION: &'static str = "Settings for the brain.";
+    const TITLE: &'static str = "AlphaBetaBasicBrainSettings";
+    const DESCRIPTION: &'static str = "Settings for the alphabeta_basic brain.";
     const FIELDS: &'static [Field<Self>] = &[
         Field::<Self>::int("depth", DEPTH_RANGE, |s| &mut s.depth),
         Field::<Self>::name("evaluator", |s| &mut s.evaluator).describe(EVALUATOR),
         Field::<Self>::name("move_generator", |s| &mut s.move_generator).describe(MOVE_GENERATOR),
+    ];
+}
+
+/// The settings of two brains: [`settings_schema`] adds the brain's name
+/// to the title and the description.
+impl Settings for TimedSearchSettings {
+    const TITLE: &'static str = "BrainSettings";
+    const DESCRIPTION: &'static str = "Settings for the brain.";
+    const FIELDS: &'static [Field<Self>] = &[
+        Field::<Self>::int("depth", DEPTH_RANGE, |s| &mut s.search.depth),
+        Field::<Self>::name("evaluator", |s| &mut s.search.evaluator).describe(EVALUATOR),
+        Field::<Self>::name("move_generator", |s| &mut s.search.move_generator)
+            .describe(MOVE_GENERATOR),
+        Field::<Self>::float("time_limit_s", 0.0..=600.0, |s| &mut s.time_limit_s)
+            .describe(TIME_LIMIT),
     ];
 }
 
@@ -312,17 +328,17 @@ pub fn settings_schema(brain_type: &str) -> Option<Json> {
     fn of<S: Settings>() -> Json {
         schema::<S>(S::TITLE, S::DESCRIPTION)
     }
-    let search = |class: &str| {
-        schema::<SearchSettings>(
+    let timed = |class: &str| {
+        schema::<TimedSearchSettings>(
             &format!("{class}BrainSettings"),
             &format!("Settings for the {brain_type} brain."),
         )
     };
     Some(match brain_type {
         "alphabeta" => of::<AlphaBetaSettings>(),
-        "alphabeta_basic" => search("AlphaBetaBasic"),
-        "minimax" => search("Minimax"),
-        "negamax" => search("Negamax"),
+        "alphabeta_basic" => of::<SearchSettings>(),
+        "minimax" => timed("Minimax"),
+        "negamax" => timed("Negamax"),
         "random" => of::<NoSettings>(),
         "threat" => of::<ThreatSettings>(),
         _ => return None,
@@ -346,7 +362,8 @@ pub fn settings_schema(brain_type: &str) -> Option<Json> {
 pub fn setting_names(brain_type: &str, path: &[&str]) -> Option<Vec<&'static str>> {
     match brain_type {
         "alphabeta" => names::<AlphaBetaSettings>(path),
-        "alphabeta_basic" | "minimax" | "negamax" => names::<SearchSettings>(path),
+        "alphabeta_basic" => names::<SearchSettings>(path),
+        "minimax" | "negamax" => names::<TimedSearchSettings>(path),
         "random" => names::<NoSettings>(path),
         "threat" => names::<ThreatSettings>(path),
         _ => None,

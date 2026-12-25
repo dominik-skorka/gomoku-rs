@@ -129,8 +129,8 @@ fn cli_games_match_python_and_record_like_python() {
         assert_eq!(moves_of(&record), expected, "game {index}");
         assert_eq!(record["result"]["winner"], game["result"]["winner"]);
 
-        let settings =
-            serde_json::json!({"depth": depth, "evaluator": "pattern", "move_generator": "radius"});
+        let settings = serde_json::json!({"depth": depth, "evaluator": "pattern", "move_generator": "radius",
+                "time_limit_s": 0.0});
         assert_eq!(
             record["players"][0]["provider"],
             Value::from(black.as_str())
@@ -243,7 +243,12 @@ fn cli_alphabeta_games_match_python() {
         assert_eq!(record["result"]["winner"], game["result"]["winner"]);
         for (player, side) in [(0, "black"), (1, "white")] {
             let recorded = &record["players"][player]["settings"];
-            assert_eq!(recorded, &game[side]["settings"], "game {index} {side}");
+            let mut expected = game[side]["settings"].clone();
+            if game[side]["brain"] == "negamax" {
+                // Younger than the fixture (#146).
+                expected["time_limit_s"] = Value::from(0.0);
+            }
+            assert_eq!(recorded, &expected, "game {index} {side}");
             if game[side]["brain"] == "alphabeta" {
                 let keys: Vec<&str> = recorded
                     .as_object()
@@ -794,7 +799,8 @@ fn aliases_and_overrides_from_config_are_recorded() {
     assert_eq!(record["players"][0]["provider"], "fast,depth=1");
     assert_eq!(
         record["players"][0]["settings"],
-        serde_json::json!({"depth": 1, "evaluator": "pattern_open3", "move_generator": "radius"})
+        serde_json::json!({"depth": 1, "evaluator": "pattern_open3", "move_generator": "radius",
+            "time_limit_s": 0.0})
     );
     assert_eq!(record["players"][1]["provider"], "random");
     assert_eq!(record["players"][1]["settings"], serde_json::json!({}));

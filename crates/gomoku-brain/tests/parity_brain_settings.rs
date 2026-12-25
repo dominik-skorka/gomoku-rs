@@ -41,13 +41,13 @@ fn settings_verdicts_match_python() {
             (Ok(BrainSpec::Minimax(s) | BrainSpec::Negamax(s)), Json::Object(_)) => {
                 assert_eq!(resolved.as_ref().unwrap().brain_type(), brain, "{case}");
                 assert_eq!(
-                    u64::from(s.depth()),
+                    u64::from(s.search.depth()),
                     expected["depth"].as_u64().unwrap(),
                     "{case}"
                 );
-                assert_eq!(s.evaluator.name(), expected["evaluator"], "{case}");
+                assert_eq!(s.search.evaluator.name(), expected["evaluator"], "{case}");
                 assert_eq!(
-                    s.move_generator.name(),
+                    s.search.move_generator.name(),
                     expected["move_generator"],
                     "{case}"
                 );

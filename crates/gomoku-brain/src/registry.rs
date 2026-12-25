@@ -19,7 +19,7 @@ use crate::error::BrainError;
 use crate::minimax::MinimaxBrain;
 use crate::negamax::NegamaxBrain;
 use crate::random::RandomBrain;
-use crate::search::SearchSettings;
+use crate::search::{SearchSettings, TimedSearchSettings};
 use crate::settings::NoSettings;
 use crate::settings_table::{read, to_json};
 use crate::threat::{ThreatBrain, ThreatSettings};
@@ -48,9 +48,9 @@ pub enum BrainSpec {
     /// `alphabeta_basic` (Rust only) with its settings.
     AlphaBetaBasic(SearchSettings),
     /// `minimax` with its settings.
-    Minimax(SearchSettings),
+    Minimax(TimedSearchSettings),
     /// `negamax` with its settings.
-    Negamax(SearchSettings),
+    Negamax(TimedSearchSettings),
     /// `random` (no settings).
     Random,
     /// `threat` with its settings.
@@ -78,18 +78,17 @@ impl BrainSpec {
     /// # Examples
     ///
     /// ```
-    /// use gomoku_brain::{BrainSpec, SearchSettings};
+    /// use gomoku_brain::{BrainSpec, TimedSearchSettings};
     ///
-    /// let settings = BrainSpec::Minimax(SearchSettings::default()).settings_json();
+    /// let settings = BrainSpec::Minimax(TimedSearchSettings::default()).settings_json();
     /// assert_eq!(settings["depth"], 3);
     /// ```
     #[must_use]
     pub fn settings_json(&self) -> Map<String, Json> {
         match self {
             Self::AlphaBeta(settings) => to_json(settings),
-            Self::AlphaBetaBasic(settings) | Self::Minimax(settings) | Self::Negamax(settings) => {
-                to_json(settings)
-            }
+            Self::AlphaBetaBasic(settings) => to_json(settings),
+            Self::Minimax(settings) | Self::Negamax(settings) => to_json(settings),
             Self::Random => to_json(&NoSettings),
             Self::Threat(settings) => to_json(settings),
         }

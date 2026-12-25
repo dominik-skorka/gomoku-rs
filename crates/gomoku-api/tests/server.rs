@@ -100,6 +100,68 @@ async fn searches_wait_for_a_free_slot_and_keep_their_time() {
 }
 
 #[tokio::test]
+async fn a_request_that_waits_too_long_is_told_that_the_server_is_busy() {
+    let app = app(1);
+    let start = Instant::now();
+    let mut searches = tokio::task::JoinSet::new();
+    for _ in 0..4 {
+        let app = app.clone();
+        searches.spawn(async move { (send(&app, long_search()).await, start.elapsed()) });
+    }
+    let mut served = 0;
+    for (reply, after) in searches.join_all().await {
+        if reply.status() == StatusCode::OK {
+            served += 1;
+            continue;
+        }
+        assert_eq!(reply.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(reply.headers()[header::RETRY_AFTER], "5");
+        assert!(after > SEARCH_TIME, "refused after {after:?}");
+        assert_eq!(json_of(reply).await["detail"]["error"], "server_busy");
+    }
+    // One that ran, one that waited for it, and two that waited in vain.
+    assert_eq!(served, 2);
+}
+
+#[tokio::test]
+async fn the_settings_say_how_many_searches_run_at_once() {
+    let time = SEARCH_TIME.as_secs_f64();
+    let settings = format!("[api]\nmax_time_limit_s = {time}\nmax_parallel_searches = 2\n");
+    let app = app_with(&settings, 1);
+    let start = Instant::now();
+    let (first, second) = tokio::join!(send(&app, long_search()), send(&app, long_search()));
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(second.status(), StatusCode::OK);
+    assert!(start.elapsed() < SEARCH_TIME * 2, "{:?}", start.elapsed());
+}
+
+/// Without the limit these take hours. Generous, because the machine may be
+/// busy; `parity_search_timeout.rs` checks the exact stop.
+#[tokio::test]
+async fn the_deepest_full_width_searches_end() {
+    let app = app_with("[api]\nmax_time_limit_s = 0.2\n", 1);
+    for brain in ["minimax", "negamax"] {
+        for size in [15, 25] {
+            let mut grid = vec![vec![0; size]; size];
+            for (row, col, stone) in [(7, 7, 1), (7, 8, 2), (8, 6, 1), (6, 8, 2)] {
+                grid[row][col] = stone;
+            }
+            let body = json!({
+                "board": {"size": size, "grid": grid},
+                "side_to_move": 1,
+                "brain": brain,
+                "brain_overrides": {"depth": 10, "time_limit_s": 0},
+            });
+            let start = Instant::now();
+            let reply = send(&app, post_move(body.to_string())).await;
+            assert_eq!(reply.status(), StatusCode::OK);
+            assert_eq!(json_of(reply).await["settings"]["time_limit_s"], 0.2);
+            assert!(start.elapsed() < Duration::from_secs(5), "{brain}, {size}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_abandoned_request_frees_its_slot_when_the_search_ends() {
     let app = app(1);
     let abandoned = tokio::time::timeout(SEARCH_TIME / 5, send(&app, long_search())).await;

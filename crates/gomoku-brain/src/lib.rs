@@ -88,7 +88,7 @@ pub use random::RandomBrain;
 pub use registry::{
     AVAILABLE_TYPES, BrainSpec, NOT_PORTED, PLANNED_TYPES, resolve_brain, resolve_spec,
 };
-pub use search::{SearchOutcome, SearchSettings};
+pub use search::{SearchOutcome, SearchSettings, TimedSearchSettings};
 pub use search_state::SearchState;
 pub use settings::{server_only_settings, setting_names, settings_schema};
 pub use strategies::{

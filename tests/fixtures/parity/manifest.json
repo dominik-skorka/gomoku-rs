@@ -1,5 +1,5 @@
 {
-  "generator_version": 21,
+  "generator_version": 22,
   "playouts": [
     {
       "board_size": 15,
@@ -40,5 +40,6 @@
   ],
   "reference_commit": "22e8a0fc7a5b7395a33b121e58663cb4d88c2d64",
   "reference_repository": "https://github.com/dominik-skorka/gomoku",
-  "review_reference_commit": "9581dce2ff48ff6e5b39bf95ea5a1a22096508f5"
+  "review_reference_commit": "9581dce2ff48ff6e5b39bf95ea5a1a22096508f5",
+  "search_timeout_reference_commit": "fb376b3e175e6f55f892029420f50f0ee3a9f581"
 }

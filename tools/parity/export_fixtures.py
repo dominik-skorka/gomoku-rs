@@ -8,8 +8,9 @@ The script imports the Python ``gomoku`` package and writes JSON fixtures to
 ``tests/fixtures/parity/``.  Expected values always come from the Python
 implementation; ``random.Random(seed)`` only chooses the moves of playouts.
 Output is deterministic: rerunning at the reference commit reproduces the
-committed files byte for byte.  ``review.json`` comes from an earlier commit
-and is written only with ``--only-review``.  See docs/PARITY.md.
+committed files byte for byte.  ``review.json`` and ``search_timeout.json`` come
+from commits of their own and are written only with ``--only-review`` and
+``--only-search-timeout``.  See docs/PARITY.md.
 """
 
 import argparse
@@ -33,7 +34,7 @@ from gomoku.models import GameConfig, GameResult, Move, Stone
 from gomoku.recorder import GameRecorder, PlayerInfo
 from gomoku.rules import check_winner, get_game_status
 
-GENERATOR_VERSION = 21
+GENERATOR_VERSION = 22
 DIRECTIONS = [(0, 1), (1, 0), (1, 1), (1, -1)]
 DEFAULT_OUT = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "parity"
 
@@ -1233,6 +1234,62 @@ def alphabeta_timeout_fixture(positions: list[dict[str, Any]]) -> list[dict[str,
     finally:
         alphabeta_module.time = real_time
     return rows
+
+
+SEARCH_TIMEOUT_TICKS = [1, 2, 3, 10, 40, 60, 80, 150, 600, 1500]
+"""Budgets in clock reads: one read at the start and one per searched position that is not a leaf."""
+
+
+def search_timeout_fixture(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``minimax`` and ``negamax`` at depth 3 with ``time_limit_s`` on a counting clock: move and clock reads.
+
+    The clock is replaced as in :func:`alphabeta_timeout_fixture`, on the
+    depth-3 subset and the endgames that are not full.
+    """
+    import importlib
+    import types
+
+    from gomoku_brain import get_brain
+
+    rows = []
+    for name in ("minimax", "negamax"):
+        module = importlib.import_module(f"gomoku_brain.{name}")
+        real_time = module.time
+        try:
+            for pos in positions:
+                if not (pos["id"] in DEPTH3_IDS or pos["id"].startswith("endgame")):
+                    continue
+                board = board_of(pos["board_size"], pos["moves"])
+                if board.is_full():
+                    continue
+                for ticks in SEARCH_TIMEOUT_TICKS:
+                    clock = CountingClock()
+                    module.time = types.SimpleNamespace(monotonic=clock)  # type: ignore[attr-defined]
+                    brain = get_brain(name, depth=3, time_limit_s=ticks * TICK_S)
+                    move = brain.get_move(board, to_move(pos["moves"]))
+                    rows.append(
+                        {
+                            "id": pos["id"],
+                            "brain": name,
+                            "ticks": ticks,
+                            "move": [move.row, move.col],
+                            "clock_reads": clock.reads,
+                        }
+                    )
+        finally:
+            module.time = real_time  # type: ignore[attr-defined]
+    return rows
+
+
+def search_schemas() -> dict[str, str]:
+    """The settings schemas of both brains as ``GET /v1/brains`` sends them: text, for the order of the keys."""
+    from fastapi.testclient import TestClient
+    from gomoku_fastapi.main import create_app
+
+    with built_in_settings():
+        brains = TestClient(create_app()).get("/v1/brains").json()["brains"]
+    schemas = {brain["name"]: brain["settings_schema"] for brain in brains}
+    return {name: json.dumps(schemas[name], ensure_ascii=False) for name in ("minimax", "negamax")}
 
 
 # ── threat detection (#28) ──────────────────────────────────────────────────
@@ -3997,8 +4054,14 @@ def export_engine_fixtures(out: Path) -> None:
     )
 
 
+def write_search_timeout(out: Path) -> None:
+    """Write ``search_timeout.json``, from the commit that gave both brains a time limit (#146)."""
+    rows = search_timeout_fixture(brain_positions())
+    write_json_rows(out / "search_timeout.json", "cases", rows, {"schemas": search_schemas()})
+
+
 def write_review(out: Path) -> None:
-    """Write ``review.json``, the one file with a reference commit of its own."""
+    """Write ``review.json``, which has a reference commit of its own."""
     with built_in_settings():
         write_json_rows(out / "review.json", "cases", review_fixture(), {"escalations": review_escalations()})
 
@@ -4036,6 +4099,11 @@ def main() -> int:
         action="store_true",
         help="write only review.json and the manifest, from a checkout at the manifest's review_reference_commit",
     )
+    only.add_argument(
+        "--only-search-timeout",
+        action="store_true",
+        help="write only search_timeout.json and the manifest, from the manifest's search_timeout_reference_commit",
+    )
     args = parser.parse_args()
     out: Path = args.out
 
@@ -4047,8 +4115,9 @@ def main() -> int:
     # A manifest from before #81 has no pin for review.json; the committed one has.
     committed = json.loads((DEFAULT_OUT / "manifest.json").read_text(encoding="utf-8"))
     manifest = committed | json.loads(pin_source.read_text(encoding="utf-8"))
-    pins = {key: manifest[key] for key in ("reference_commit", "review_reference_commit")}
-    pin = "review_reference_commit" if args.only_review else "reference_commit"
+    pin_names = ("reference_commit", "review_reference_commit", "search_timeout_reference_commit")
+    pins = {key: manifest[key] for key in pin_names}
+    pin = pin_names[1 if args.only_review else 2 if args.only_search_timeout else 0]
     if not args.update_reference:
         pinned = pins[pin]
         if pinned != commit:
@@ -4068,6 +4137,12 @@ def main() -> int:
         write_review(out)
         write_manifest(manifest_path, pins)
         print(f"review.json written to {out} from {commit}")
+        return 0
+
+    if args.only_search_timeout:
+        write_search_timeout(out)
+        write_manifest(manifest_path, pins)
+        print(f"search_timeout.json written to {out} from {commit}")
         return 0
 
     if not args.only_api:

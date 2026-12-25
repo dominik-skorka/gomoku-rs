@@ -245,6 +245,28 @@ impl<'c> SearchBudget<'c> {
     }
 }
 
+/// The result of `search` at `depth`, or at the last depth it finished within
+/// `budget` (Python's `deepen`).
+///
+/// Depth 1 gets no deadline, so there is always a result. Without a deadline
+/// only `depth` itself is searched.
+pub(crate) fn deepen<T>(
+    depth: u8,
+    budget: SearchBudget<'_>,
+    mut search: impl FnMut(u8, SearchBudget<'_>) -> Result<T, SearchTimeout>,
+) -> T {
+    let first = if budget.deadline.is_none() { depth } else { 1 };
+    let mut result =
+        search(first, SearchBudget::UNLIMITED).expect("a search without a deadline ends");
+    for deeper in first + 1..=depth {
+        match search(deeper, budget) {
+            Ok(finished) => result = finished,
+            Err(SearchTimeout) => break,
+        }
+    }
+    result
+}
+
 /// A monotonic clock in seconds since this call, for play.
 pub fn monotonic_clock() -> impl Fn() -> f64 {
     let start = Instant::now();

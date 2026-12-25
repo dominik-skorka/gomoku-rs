@@ -194,6 +194,11 @@ async fn replies_match_python() {
             for &field in added {
                 assert!(body.as_object_mut().unwrap().remove(field).is_some());
             }
+            // Younger than the fixture; `parity_brains.rs` checks it.
+            if path == "/v1/brains/negamax/settings" && reply.status == 200 {
+                let settings = body["settings"].as_object_mut().unwrap();
+                assert!(settings.remove("time_limit_s").is_some());
+            }
             assert_eq!(body, expected_body(case), "{context}");
         }
     }

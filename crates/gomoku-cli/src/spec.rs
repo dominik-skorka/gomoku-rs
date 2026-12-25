@@ -556,7 +556,10 @@ mod tests {
         let expected =
             SearchSettings::new(2, EvaluatorName::PatternOpen3, MoveGeneratorName::default())
                 .unwrap();
-        assert_eq!(resolved, Ok(Resolved::Brain(BrainSpec::Minimax(expected))));
+        assert_eq!(
+            resolved,
+            Ok(Resolved::Brain(BrainSpec::Minimax(expected.into())))
+        );
     }
 
     #[test]
@@ -568,7 +571,10 @@ mod tests {
         let expected =
             SearchSettings::new(2, EvaluatorName::PatternOpen3, MoveGeneratorName::default())
                 .unwrap();
-        assert_eq!(resolved, Resolved::Brain(BrainSpec::Negamax(expected)));
+        assert_eq!(
+            resolved,
+            Resolved::Brain(BrainSpec::Negamax(expected.into()))
+        );
         let plain = resolve_text("strong", &table).unwrap();
         assert_eq!(plain.settings_json()["depth"], Json::from(4));
     }
@@ -600,11 +606,11 @@ mod tests {
     fn unknown_and_dotted_keys() {
         assert_eq!(
             resolve_text("minimax,dept=2", &Table::new()).unwrap_err(),
-            "unknown setting 'dept'; valid here: depth, evaluator, move_generator"
+            "unknown setting 'dept'; valid here: depth, evaluator, move_generator, time_limit_s"
         );
         assert_eq!(
             resolve_text("minimax,fallback.depth=2", &Table::new()).unwrap_err(),
-            "unknown setting 'fallback'; valid here: depth, evaluator, move_generator"
+            "unknown setting 'fallback'; valid here: depth, evaluator, move_generator, time_limit_s"
         );
         assert_eq!(
             resolve_text("minimax,depth.x=2", &Table::new()).unwrap_err(),
@@ -647,7 +653,7 @@ mod tests {
         let json = serde_json::to_string(&resolved.settings_json()).unwrap();
         assert_eq!(
             json,
-            r#"{"depth":2,"evaluator":"pattern","move_generator":"radius"}"#
+            r#"{"depth":2,"evaluator":"pattern","move_generator":"radius","time_limit_s":0.0}"#
         );
         let random = resolve_text("random", &Table::new()).unwrap();
         assert_eq!(random.settings_json(), Map::new());

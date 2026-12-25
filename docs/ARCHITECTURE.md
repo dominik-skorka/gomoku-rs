@@ -120,7 +120,7 @@ classDiagram
 Each brain lives in its own module (`minimax.rs`, `negamax.rs`,
 `alphabeta_basic.rs`, `alphabeta.rs`, `random.rs` in `crates/gomoku-brain/src/`), like
 Python's `minimax.py` and `negamax.py`; what the searches share
-(`SearchSettings`, `SearchOutcome`, depth limits, win scores) is in
+(`SearchSettings`, `TimedSearchSettings`, `SearchOutcome`, depth limits, win scores) is in
 `search.rs`, and the strategy traits with their implementations in
 `strategies.rs`. A new brain gets a new module (decision 2026-12-16).
 
@@ -288,7 +288,7 @@ field may sit elsewhere: `alphabeta_settings.rs` groups related settings
 | `alphabeta_ordering::{scored_moves, ScoringTimeout}` | brain | Moves scored by the static evaluation after playing them, best first (stable); a timeout carries the best move scored so far | `gomoku_brain.alphabeta_ordering._scored_moves`, `ScoringTimeout` |
 | `PatternEvaluator`, `RadiusGenerator` | brain | Phase 1 implementations of the two traits | `gomoku_brain.evaluate`, `candidates` |
 | `EvaluatorName`, `MoveGeneratorName` | brain | Python's names (`pattern`, `pattern_open3`, `radius`) for config, CLI and recordings | `gomoku.strategies` registry |
-| `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break | `gomoku_brain.minimax`, `negamax` |
+| `MinimaxBrain<E, G>`, `NegamaxBrain<E, G>`, `SearchSettings`, `TimedSearchSettings` | brain | Full-width search generic over `E: Evaluator`, `G: MoveGenerator`; Python's candidate order and tie-break; with a time limit depth by depth, the last finished one counts | `gomoku_brain.minimax`, `negamax` |
 | `AlphaBetaBasicBrain<E, G>` | brain | Rust only (`alphabeta_basic`): negamax with a fail-soft alpha-beta window, no move ordering or tables; same move and score as negamax, fewer positions | none |
 | `AlphaBetaBrain<E, G>`, `AlphaBetaSettings` with `NullMove`, `Lmr`, `EarlyGame` and `BreakerProbes`, `DefencePolicy`, `emergency_move` | brain | `alphabeta` with its time limit: book, the root stages, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions (the mover's fours, split or not, and blocks of an unbroken four), quiescence (with its VCF probe); Python's moves (`alphabeta.json`, `alphabeta_vcf.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; settings that belong together are grouped in types of their own (#97); only the file `opening_book` is not ported (#34). `search_on_budget` (a caller's budget) and `search_defence` (a constrained root) for the `threat` brain; `emergency_move` its last resort | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
 | `ThreatBrain`, `ThreatSettings`, `ThreatSpaces`, `ThreatAttack`, `ThreatDefence`, `ThreatForks`, `ThreatSearchKind` | brain | The `threat` brain and its settings with the nested `threats` tables and the optional `fallback` (`AlphaBetaSettings`); `choose_with_clock` on an injected clock, `decide_move` / `decide_with_clock` with the decision path; Python's moves (`threat.json`) and paths (`decision_paths.json`) | `gomoku_brain.threat`, `gomoku.settings.ThreatBrainSettings` |
@@ -533,7 +533,7 @@ sequenceDiagram
     R->>R: count the move for rate_limit_compute
     R->>B: select(name, overrides, [brains], max_time_limit_s)
     B-->>R: BrainSpec with the time cap
-    R->>R: wait for a search permit
+    R->>R: wait for a search permit, or 429 server_busy
     R->>T: spec.build().get_move(board, side)
     T-->>R: Move, permit released
     R-->>C: {move, brain, diagnostics: null, settings, engine}
@@ -546,7 +546,8 @@ sequenceDiagram
   `resolve_spec` validate the result. The settings of
   `server_only_settings` belong to the server: a request that changes one is
   refused, and a replaced `fallback` keeps the server's values. Then it caps
-  the search time with `[api] max_time_limit_s`.
+  the search time with `[api] max_time_limit_s` and `probe_threads` with the
+  server's own value.
 - The two `GET /v1/brains` endpoints publish `settings_schema` and, after
   the same lookup and time cap as a move, `BrainSpec::settings_json`, both
   without the server-only settings. A `threat` brain without a `fallback`
@@ -562,7 +563,11 @@ sequenceDiagram
   to the settings its reply would show, without the search. A refusal is the
   move's (`ApiError::SettingsRefused`) with `fields` added, the settings it
   is about.
-- `routes.rs` holds a semaphore with one permit per CPU core. A search runs
+- `routes.rs` holds a semaphore with one permit per CPU core, or as many as
+  `[api] max_parallel_searches`. A request waits for one up to the time limit
+  and one second, because by then a search that runs now has ended, and is
+  then a 429 `server_busy`. A client that disconnects while it waits loses its
+  turn. A search runs
   through `spawn_blocking`, so other requests are answered meanwhile. The
   search owns its permit: a client that disconnects does not stop the
   search, and its core stays counted until the search ends. A panic in a

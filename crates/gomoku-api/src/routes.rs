@@ -2,7 +2,7 @@
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, PathRejection};
@@ -16,7 +16,7 @@ use gomoku_core::Move;
 use gomoku_core::settings::{Settings, SettingsError};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::error::ApiError;
 use crate::proxies::TrustedProxies;
@@ -27,6 +27,9 @@ use crate::{brains, cors, request_id, versions};
 /// Largest request body in bytes. A full 25x25 board, indented and with
 /// Python's list of occupied cells, takes less than a third of it.
 const MAX_BODY: usize = 256 * 1024;
+
+/// How much longer than the time limit a request waits for a place.
+const WAIT_MARGIN: Duration = Duration::from_secs(1);
 
 /// What every request shares.
 #[derive(Debug, Clone)]
@@ -109,8 +112,10 @@ struct EvaluateReply {
 }
 
 /// The API with `settings` from `gomoku.toml`. At most `parallel_searches`
-/// moves are searched at the same time; further requests wait their turn,
-/// and a search's time limit starts when the search does. `revision` is the
+/// moves are searched at the same time, unless `[api] max_parallel_searches`
+/// says otherwise; further requests wait their turn, and get a 429 if it does
+/// not come soon after the time limit of a search. That limit starts when the
+/// search does. `revision` is the
 /// commit the server was built from, if known; clients see it with the
 /// settings of a brain.
 ///
@@ -149,7 +154,8 @@ pub fn router(
     let move_limits = limits("api.rate_limit_compute", &api.rate_limit_compute)?;
     let proxies = Arc::new(TrustedProxies::parse(&api.trusted_proxies)?);
     let cors = cors::layer(&api.cors_origins)?;
-    let permits = parallel_searches.get().min(Semaphore::MAX_PERMITS);
+    let permits = NonZeroUsize::new(api.max_parallel_searches).unwrap_or(parallel_searches);
+    let permits = permits.get().min(Semaphore::MAX_PERMITS);
 
     // Every endpoint counts on its own; a wrong method does not count.
     let limited = |endpoint: MethodRouter<AppState>| {
@@ -300,6 +306,26 @@ async fn evaluate_board(
     Ok(Json(EvaluateReply { score }))
 }
 
+/// A place for a search. A search ends a little after `time_limit_s`, so one
+/// that runs now has made room before the wait ends (0: no limit, wait as long
+/// as it takes). Not a 503, after which a proxy would take the whole server
+/// for broken.
+async fn place(
+    searches: Arc<Semaphore>,
+    time_limit_s: f64,
+) -> Result<OwnedSemaphorePermit, ApiError> {
+    let place = searches.acquire_owned();
+    let place = if time_limit_s > 0.0 {
+        let wait = Duration::from_secs_f64(time_limit_s) + WAIT_MARGIN;
+        tokio::time::timeout(wait, place)
+            .await
+            .map_err(|_| ApiError::ServerBusy)?
+    } else {
+        place.await
+    };
+    Ok(place.expect("the semaphore is never closed"))
+}
+
 async fn choose_move(
     State(state): State<AppState>,
     client: Client,
@@ -321,11 +347,7 @@ async fn choose_move(
         state.settings.api.max_time_limit_s,
     )?;
 
-    let permit = state
-        .searches
-        .acquire_owned()
-        .await
-        .expect("the semaphore is never closed");
+    let permit = place(state.searches, state.settings.api.max_time_limit_s).await?;
     let search = tokio::task::spawn_blocking(move || {
         // Held by the search, not by the request: a client that goes away
         // does not stop the search, so its slot stays taken.

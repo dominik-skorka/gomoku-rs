@@ -87,6 +87,8 @@ pub struct ApiSettings {
     /// Upper limit of a request's search time in seconds (0-600), default
     /// 10; 0 turns the limit off.
     pub max_time_limit_s: f64,
+    /// Searches that may run at the same time, default 0: one per CPU core.
+    pub max_parallel_searches: usize,
     /// Origins whose pages may call the API from a browser, default none;
     /// `*` allows every origin.
     pub cors_origins: Vec<String>,
@@ -114,6 +116,7 @@ impl ApiSettings {
         let mut table = Table::new();
         for (key, is_list) in [
             ("max_time_limit_s", false),
+            ("max_parallel_searches", false),
             ("cors_origins", true),
             ("rate_limit_default", false),
             ("rate_limit_compute", false),
@@ -150,6 +153,7 @@ impl Default for ApiSettings {
     fn default() -> Self {
         Self {
             max_time_limit_s: 10.0,
+            max_parallel_searches: 0,
             cors_origins: Vec::new(),
             rate_limit_default: "120/minute".to_owned(),
             rate_limit_compute: "30/minute".to_owned(),
@@ -447,6 +451,14 @@ fn parse_api(table: &Table, mut api: ApiSettings) -> Result<ApiSettings, Setting
             return Err(invalid(FIELD, "must be 0-600"));
         }
         api.max_time_limit_s = seconds;
+    }
+    if let Some(value) = table.get("max_parallel_searches") {
+        api.max_parallel_searches = lax_usize(value).ok_or_else(|| {
+            invalid(
+                "api.max_parallel_searches",
+                "expected a non-negative integer",
+            )
+        })?;
     }
     for (key, texts) in [
         ("cors_origins", &mut api.cors_origins),
@@ -835,6 +847,21 @@ mod tests {
             let err = read(&format!("[api]\nmax_time_limit_s = {bad}\n")).unwrap_err();
             assert_eq!(err.field(), Some("api.max_time_limit_s"), "{bad}");
         }
+    }
+
+    #[test]
+    fn api_max_parallel_searches() {
+        let read = |text: &str| Settings::from_toml_str(text).map(|s| s.api.max_parallel_searches);
+        assert_eq!(read("").unwrap(), 0);
+        assert_eq!(read("[api]\nmax_parallel_searches = 3\n").unwrap(), 3);
+        for bad in ["-1", "1.5", "\"x\"", "true"] {
+            let err = read(&format!("[api]\nmax_parallel_searches = {bad}\n")).unwrap_err();
+            assert_eq!(err.field(), Some("api.max_parallel_searches"), "{bad}");
+        }
+        let api = ApiSettings::default()
+            .with_env(|name| (name == "GOMOKU_API__MAX_PARALLEL_SEARCHES").then(|| "2".to_owned()))
+            .unwrap();
+        assert_eq!(api.max_parallel_searches, 2);
     }
 
     #[test]
