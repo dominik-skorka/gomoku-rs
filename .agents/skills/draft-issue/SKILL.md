@@ -25,7 +25,7 @@ Rules: AGENTS.md sections 1-3. This skill ends at the issue acceptance gate.
    - Documentation: both lists, `Not Applicable` when empty.
    - How to verify: the planned steps and expected results, or `Not Applicable: <reason>`.
 6. Pick labels from the existing set only: one `size:*`, type (`bug`, `enhancement`, `documentation`), area labels.
-7. Publish it on GitHub as a draft issue with the full template and present it to Dominik in Polish (summary with the link); publishing is not acceptance.
+7. Publish it on GitHub with the full template and the status `Draft` and present it to Dominik in Polish (summary with the link); publishing is not acceptance.
 
 ## Output
 
@@ -35,4 +35,4 @@ Rules: AGENTS.md sections 1-3. This skill ends at the issue acceptance gate.
 
 ## Stop
 
-Wait for Dominik's explicit acceptance. Record it in the issue (comment with date and source) before any implementation.
+Wait for Dominik's explicit acceptance. Record it in the issue (comment with date and source) and set the status `Todo` before any implementation.

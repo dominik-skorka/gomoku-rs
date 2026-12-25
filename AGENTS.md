@@ -63,7 +63,7 @@ Dominik is the Owner (product owner and tech lead): accountable in every RACI ro
 - He provides: the task or problem (one sentence is enough), answers to blocking questions, and material the agent cannot access.
 - He receives: at each gate a short report in Polish (section 8); for a decision, options in a table with a recommendation and one closing question that can be answered briefly; evidence recorded in GitHub.
 - Parallel work: there is no limit on issues In Progress. Each accepted issue has its own branch and PR; parallel issues use separate sessions or worktrees. Before starting, check open PRs and issues In Progress for dependencies and overlapping files; if they overlap, say so and agree the order with Dominik. A merge changes the head of other open PRs that must be up to date, so ask for PR acceptance one at a time, in merge order.
-- Issue status is recorded as issue comments starting with `Status:` (`In Progress`, `Paused`, `Integrated`, `Done`); Draft, Ready, In Review and Accepted are not written this way. An issue is In Progress when it is open and either its latest `Status:` comment is `In Progress`, or it has an open PR referencing it and its latest `Status:` comment is not `Paused`. Only Dominik decides `Paused` (an agent writes the comment on his instruction); resuming needs a new `Status: In Progress`.
+- Issue status lives only in GitHub's native Status field of the issue; never repeat it in a comment. Read it with `gh api repos/{owner}/{repo}/issues/{n} --jq .status.name` and set it with `gh api -X PATCH repos/{owner}/{repo}/issues/{n} -f status="In progress"`. Values are listed in section 3. GitHub moves some statuses itself when a PR is linked with `Closes #`, so read the field after each step and set it only if it is wrong. An issue counts as In Progress when its status is `In progress`, or `In review` and it is not integrated. It is integrated when its status is `In review`, it has an `Integrated:` comment and no open PR references it. Only Dominik decides to pause an issue. If the field cannot be read or set, report it.
 - Agents never treat silence as consent, never carry an approval over to another gate or to a newer PR head (except the base update in gate 3), and move decisions made in chat into the issue.
 
 ### Roles and skills
@@ -131,7 +131,17 @@ Write `Not Applicable` for an empty documentation list. Add documentation needs 
 
 **Definition of Ready:** Dominik explicitly accepted the issue, blocking questions and dependencies are resolved, and the task is actionable. For M/L sub-issues, an accepted plan is also required before implementation. Record acceptance in the issue.
 
-Status vocabulary: Draft, Ready, In Progress, Paused (set by Dominik), In Review, Accepted, Integrated (only with an integration branch, section 4), Done.
+Status field values:
+
+| Status | Meaning | Set when |
+|---|---|---|
+| `Draft` | waits for Dominik's acceptance | the issue is created |
+| `Backlog` | not being worked on: not scheduled, or paused by Dominik (comment `Paused: <reason>`) | GitHub's default; Dominik pauses it |
+| `Todo` | accepted (Ready), but only together with the recorded acceptance: GitHub also sets it when a person is assigned | acceptance is recorded |
+| `In progress` | being implemented | work starts or resumes |
+| `In review` | PR ready, waits for Dominik's acceptance or the merge; or integrated (section 4) | the PR is marked ready |
+| `Done` | closed as completed | GitHub, when the issue is closed as completed |
+| `Not planned`, `Duplicate` | closed without the work, by Dominik's decision | GitHub, when the issue is closed with that reason |
 
 ## 4. Git and pull requests (GitHub Flow)
 
@@ -154,7 +164,7 @@ When a task creates a repository or adds CI to it, give Dominik one list of the 
 For an L initiative whose outcome is uncertain (e.g. experiments evaluated by measurement), Dominik may approve a dedicated integration branch `review/<parent-issue>-<description>` instead of merging sub-issues to the default branch. Then:
 
 - Give it the same protection and CI as the default branch, verified live, before merging any sub-issue PR.
-- Sub-issue PRs target it and use `Refs #<number>`; after merge and passing checks the issue status is Integrated, and it stays open.
+- Sub-issue PRs target it and use `Refs #<number>`; after merge and passing checks the issue stays open with the status `In review` and a comment `Integrated: <merge commit>`.
 - Promotion to the default branch happens through dedicated PRs from the current default branch, only after Dominik accepts the evaluation and the promotion scope. Never merge the whole integration branch blindly. The promotion PR uses `Closes #<number>`.
 - Keep the integration branch until all promotion or rejection decisions are recorded; delete it only with Dominik's approval.
 
@@ -165,7 +175,7 @@ For an L initiative whose outcome is uncertain (e.g. experiments evaluated by me
 - If a test cannot be written or makes no sense (documentation, configuration), state the reason and another verification method in the PR.
 - Never delete, skip or weaken tests, assertions, seeds or sample sizes to make a PR pass without approval.
 - **Final pre-merge tests:** run all checks in a fresh environment (new CI runner, or a fresh clone in a new container) on a branch updated with the latest default branch. If the default branch moves before merge, update and rerun.
-- **Post-merge tests:** run all checks on the merged default branch in a fresh environment (CI on push). The issue is Done only when they pass. On failure: revert via PR, reopen the issue, and continue on a new branch from the current default branch, starting by reverting the revert commit (not for a release PR: see `publish-release`).
+- **Post-merge tests:** run all checks on the merged default branch in a fresh environment (CI on push). GitHub sets `Done` at the merge, but the work is finished only when they pass. On failure, first rule out an unrelated or flaky cause (`revert-change` step 1). If the change caused it: reopen the issue, revert via PR, and continue on a new branch from the current default branch, starting by reverting the revert commit (not for a release PR: see `publish-release`).
 - Record commands, revisions, environment, passed/failed/skipped counts and workflow URLs in the PR or issue. Report a check that could not run as `NOT RUN` with the reason. Never turn an infrastructure failure, skipped or incomplete run into PASS.
 
 ## 6. Independent review
