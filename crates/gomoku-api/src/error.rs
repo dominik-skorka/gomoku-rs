@@ -64,6 +64,9 @@ pub enum ApiError {
     /// The client has sent more requests than this limit allows.
     #[error("more than {0}")]
     RateLimited(String),
+    /// No place for a search got free in time.
+    #[error("too many searches are running, try again")]
+    ServerBusy,
     /// The search failed; the cause is in the server's log.
     #[error("Internal Server Error")]
     Internal,
@@ -75,7 +78,7 @@ impl ApiError {
             Self::SettingsRefused(error) => error.status(),
             Self::UnknownBrain { .. } => StatusCode::NOT_FOUND,
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
+            Self::RateLimited(_) | Self::ServerBusy => StatusCode::TOO_MANY_REQUESTS,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             _ => StatusCode::UNPROCESSABLE_ENTITY,
         }
@@ -107,6 +110,7 @@ impl ApiError {
                 }
                 detail
             }
+            Self::ServerBusy => coded("server_busy"),
             Self::RateLimited(limit) => json!({"error": "rate_limit_exceeded", "limit": limit}),
         }
     }
@@ -115,11 +119,14 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut response = (self.status(), Json(json!({"detail": self.detail()}))).into_response();
-        if matches!(self, Self::RateLimited(_)) {
-            // Seconds; as in Python the same for every limit.
-            let wait = HeaderValue::from_static("60");
-            response.headers_mut().insert(header::RETRY_AFTER, wait);
-        }
+        // Seconds, as in Python: the same for every rate limit.
+        let wait = match self {
+            Self::RateLimited(_) => "60",
+            Self::ServerBusy => "5",
+            _ => return response,
+        };
+        let wait = HeaderValue::from_static(wait);
+        response.headers_mut().insert(header::RETRY_AFTER, wait);
         response
     }
 }

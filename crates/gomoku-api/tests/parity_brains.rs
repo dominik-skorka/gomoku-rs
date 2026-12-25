@@ -1,5 +1,6 @@
 //! `GET /v1/brains` and `GET /v1/brains/{name}/settings` against Python's
-//! replies (`api_brains.json`).
+//! replies (`api_brains.json`). That file is older than the time limit of
+//! `minimax` and `negamax`, which `search_timeout.json` has.
 
 use std::fs;
 use std::num::NonZeroUsize;
@@ -17,9 +18,10 @@ use tower::ServiceExt;
 const PYTHON_THREADS: &str = "  Only a free-threaded Python (python3.14t) runs them truly in \
                               parallel; with the GIL, keep 1.";
 
-fn fixture() -> Value {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/parity/api_brains.json");
+fn fixture(file: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/parity")
+        .join(file);
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -42,10 +44,31 @@ fn without_message(mut reply: Value) -> Value {
     reply
 }
 
+/// Adds the time limit of `minimax` and `negamax` to a reply from before it.
+fn add_time_limit(reply: &mut Value, cap: &Value, newer: &Value) {
+    let brains = reply.get_mut("brains").and_then(Value::as_array_mut);
+    for brain in brains.into_iter().flatten() {
+        let Some(schema) = newer[brain["name"].as_str().unwrap()].as_str() else {
+            continue;
+        };
+        let schema: Value = serde_json::from_str(schema).unwrap();
+        let mut older = schema.clone();
+        let settings = older["properties"].as_object_mut().unwrap();
+        assert!(settings.shift_remove("time_limit_s").is_some());
+        assert_eq!(brain["settings_schema"].to_string(), older.to_string());
+        brain["settings_schema"] = schema;
+    }
+    if ["minimax", "negamax"].contains(&reply["type"].as_str().unwrap_or_default()) {
+        let settings = reply["settings"].as_object_mut().unwrap();
+        settings.insert("time_limit_s".to_owned(), json!(cap.as_f64().unwrap()));
+    }
+}
+
 /// What Rust must answer: Python's reply without `mcts` (not ported).
-fn expected(case: &Value) -> (u64, Value) {
+fn expected(case: &Value, newer: &Value) -> (u64, Value) {
     let text = case["text"].as_str().unwrap().replace(PYTHON_THREADS, "");
     let mut reply: Value = serde_json::from_str(&text).unwrap();
+    add_time_limit(&mut reply, &case["cap"], newer);
     if let Some(Value::Array(brains)) = reply.get_mut("brains") {
         brains.retain(|brain| brain["name"] != "mcts");
     }
@@ -57,7 +80,8 @@ fn expected(case: &Value) -> (u64, Value) {
 
 #[tokio::test]
 async fn replies_match_python() {
-    let fixture = fixture();
+    let newer = &fixture("search_timeout.json")["schemas"];
+    let fixture = fixture("api_brains.json");
     let config = fixture["config"].as_str().unwrap();
     let cases = fixture["cases"].as_array().unwrap();
     assert!(cases.len() >= 60, "{} cases", cases.len());
@@ -74,7 +98,7 @@ async fn replies_match_python() {
             assert_eq!((status, &actual["detail"]["name"]), (404, &json!("mcts")));
             continue;
         }
-        let (expected_status, expected) = expected(case);
+        let (expected_status, expected) = expected(case, newer);
         assert_eq!(status, expected_status, "{path}, {cap}");
         // Only Rust says which engine answers (`server.rs`).
         let engine = actual.as_object_mut().unwrap().shift_remove("engine");

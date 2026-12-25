@@ -3,13 +3,14 @@
 //! Port of `gomoku_brain/minimax.py`. No pruning. A move that makes five or
 //! more (win length 5, whatever the game's setting, as in Python) scores
 //! `±(100_000 + depth)` at once; leaves are scored by the evaluator; ties
-//! keep the first candidate.
+//! keep the first candidate. With a time limit the last depth finished counts.
 
 use gomoku_core::{Board, Move, Player, Stone};
 
 use crate::decision_path::Decide;
 use crate::error::BrainError;
-use crate::search::{SearchSettings, WIN, check_depth, check_side, play};
+use crate::search::{TimedSearchSettings, WIN, check_depth, check_side, play};
+use crate::search_budget::{Clock, SearchBudget, SearchTimeout, deepen, monotonic_clock};
 use crate::strategies::{Evaluator, MoveGenerator, PatternEvaluator, RadiusGenerator};
 
 /// Classic minimax from the root side's point of view.
@@ -19,6 +20,7 @@ use crate::strategies::{Evaluator, MoveGenerator, PatternEvaluator, RadiusGenera
 #[derive(Debug, Clone)]
 pub struct MinimaxBrain<E = PatternEvaluator, G = RadiusGenerator> {
     depth: u8,
+    time_limit_s: f64,
     evaluator: E,
     generator: G,
 }
@@ -26,23 +28,29 @@ pub struct MinimaxBrain<E = PatternEvaluator, G = RadiusGenerator> {
 impl MinimaxBrain {
     /// A minimax brain with the strategies `settings` names.
     #[must_use]
-    pub fn new(settings: SearchSettings) -> Self {
+    pub fn new(settings: impl Into<TimedSearchSettings>) -> Self {
+        let TimedSearchSettings {
+            search,
+            time_limit_s,
+        } = settings.into();
         Self {
-            depth: settings.depth(),
-            evaluator: settings.evaluator.evaluator(),
-            generator: settings.move_generator.generator(),
+            depth: search.depth(),
+            time_limit_s,
+            evaluator: search.evaluator.evaluator(),
+            generator: search.move_generator.generator(),
         }
     }
 }
 
 impl Default for MinimaxBrain {
     fn default() -> Self {
-        Self::new(SearchSettings::default())
+        Self::new(TimedSearchSettings::default())
     }
 }
 
 impl<E: Evaluator, G: MoveGenerator> MinimaxBrain<E, G> {
-    /// A minimax brain with any evaluator and move generator.
+    /// A minimax brain with any evaluator and move generator, without a time
+    /// limit.
     ///
     /// # Errors
     ///
@@ -51,6 +59,7 @@ impl<E: Evaluator, G: MoveGenerator> MinimaxBrain<E, G> {
         check_depth(depth)?;
         Ok(Self {
             depth,
+            time_limit_s: 0.0,
             evaluator,
             generator,
         })
@@ -80,10 +89,27 @@ impl<E: Evaluator, G: MoveGenerator> MinimaxBrain<E, G> {
     ///
     /// [`BrainError::NoMove`] when the board is full or `stone` is empty.
     pub fn choose(&self, board: &Board, stone: Stone) -> Result<Move, BrainError> {
+        self.choose_with_clock(board, stone, &monotonic_clock())
+    }
+
+    /// [`choose`](Self::choose) with `time_limit_s` kept on `clock`.
+    ///
+    /// # Errors
+    ///
+    /// [`BrainError::NoMove`] when the board is full or `stone` is empty.
+    pub fn choose_with_clock(
+        &self,
+        board: &Board,
+        stone: Stone,
+        clock: Clock<'_>,
+    ) -> Result<Move, BrainError> {
         check_side(board, stone)?;
-        self.minimax(board, self.depth, stone, stone)
-            .1
-            .ok_or(BrainError::NoMove)
+        let budget = SearchBudget::start(self.time_limit_s, clock);
+        deepen(self.depth, budget, |depth, budget| {
+            self.minimax(board, depth, stone, stone, budget)
+        })
+        .1
+        .ok_or(BrainError::NoMove)
     }
 
     fn minimax(
@@ -92,10 +118,12 @@ impl<E: Evaluator, G: MoveGenerator> MinimaxBrain<E, G> {
         depth: u8,
         current: Stone,
         root: Stone,
-    ) -> (i64, Option<Move>) {
+        budget: SearchBudget<'_>,
+    ) -> Result<(i64, Option<Move>), SearchTimeout> {
+        budget.checkpoint()?;
         let candidates = self.generator.candidates(board, current);
         if candidates.is_empty() {
-            return (0, None);
+            return Ok((0, None));
         }
         let maximizing = current == root;
         let mut best_score = if maximizing { i64::MIN } else { i64::MAX };
@@ -105,12 +133,12 @@ impl<E: Evaluator, G: MoveGenerator> MinimaxBrain<E, G> {
             let (next, winner) = play(board, mv, current);
             if let Some(winner) = winner {
                 let score = WIN + i64::from(depth);
-                return (if winner == root { score } else { -score }, Some(mv));
+                return Ok((if winner == root { score } else { -score }, Some(mv)));
             }
             let score = if depth <= 1 {
                 self.evaluator.evaluate(&next, root)
             } else {
-                self.minimax(&next, depth - 1, next_side, root).0
+                self.minimax(&next, depth - 1, next_side, root, budget)?.0
             };
             let better = if maximizing {
                 score > best_score
@@ -122,7 +150,7 @@ impl<E: Evaluator, G: MoveGenerator> MinimaxBrain<E, G> {
                 best_move = Some(mv);
             }
         }
-        (best_score, best_move)
+        Ok((best_score, best_move))
     }
 }
 
@@ -145,3 +173,30 @@ impl<E: Evaluator, G: MoveGenerator> Player for MinimaxBrain<E, G> {
 
 /// No decision paths: [`Decide::decide`] reports `None`.
 impl<E: Evaluator, G: MoveGenerator> Decide for MinimaxBrain<E, G> {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The score is not part of what `choose` returns, but it decides between
+    /// two wins or losses: the one with more depth left counts more.
+    #[test]
+    fn a_win_scores_the_depth_that_is_left() {
+        let mut board = Board::new(9).unwrap();
+        for col in 2..6 {
+            board = board.place_stone(Move::new(4, col), Stone::Black).unwrap();
+        }
+        let brain = MinimaxBrain::default();
+        for depth in 1..=3 {
+            let score = |root| {
+                let (score, _) = brain
+                    .minimax(&board, depth, Stone::Black, root, SearchBudget::UNLIMITED)
+                    .unwrap();
+                score
+            };
+            let win = 100_000 + i64::from(depth);
+            assert_eq!(score(Stone::Black), win);
+            assert_eq!(score(Stone::White), -win);
+        }
+    }
+}

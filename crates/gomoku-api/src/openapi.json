@@ -169,7 +169,7 @@
             "description": "The body is not a valid request."
           },
           "429": {
-            "description": "The client has sent more requests than the server allows."
+            "description": "The client has sent more requests than the server allows, or no place for a search got free in time (error `server_busy`)."
           }
         }
       }

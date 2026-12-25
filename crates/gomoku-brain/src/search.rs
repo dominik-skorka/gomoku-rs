@@ -6,7 +6,8 @@
 //! only on the
 //! [`Evaluator`](crate::Evaluator) and [`MoveGenerator`](crate::MoveGenerator)
 //! traits, as generic parameters (ADR 0005); [`SearchSettings`] selects the
-//! phase 1 strategies by Python's names.
+//! phase 1 strategies by Python's names, and [`TimedSearchSettings`] adds the
+//! time limit that `alphabeta_basic` does not have.
 
 use gomoku_core::{Board, Move, Stone, check_winner};
 
@@ -23,8 +24,7 @@ pub(crate) const SEARCH_WIN_LENGTH: usize = 5;
 /// Smallest and largest search depth Python accepts.
 pub const DEPTH_RANGE: std::ops::RangeInclusive<i64> = 1..=10;
 
-/// Settings shared by minimax, negamax and `alphabeta_basic` (Python
-/// `MinimaxBrainSettings`, `NegamaxBrainSettings`).
+/// Settings shared by minimax, negamax and `alphabeta_basic`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchSettings {
     pub(crate) depth: u8,
@@ -80,6 +80,28 @@ impl SearchSettings {
     #[must_use]
     pub fn depth(&self) -> u8 {
         self.depth
+    }
+}
+
+/// Settings of minimax and negamax (Python `MinimaxBrainSettings`,
+/// `NegamaxBrainSettings`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TimedSearchSettings {
+    /// What `alphabeta_basic` has too.
+    pub search: SearchSettings,
+    /// Time limit of a move in seconds, default 0: no limit. With one the
+    /// brain searches depth 1, 2, 3 and so on up to its depth and plays the
+    /// move of the last depth it finished in time.
+    pub time_limit_s: f64,
+}
+
+/// Without a time limit.
+impl From<SearchSettings> for TimedSearchSettings {
+    fn from(search: SearchSettings) -> Self {
+        Self {
+            search,
+            time_limit_s: 0.0,
+        }
     }
 }
 

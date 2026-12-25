@@ -101,7 +101,7 @@ gomoku play --black alphabeta_basic,depth=3 --white negamax,depth=3 --board-size
 gomoku play --black alphabeta,depth=4,lmr=true --white negamax,depth=2
 
 # A time limit per move: the deepest completed iteration within 0.5 s.
-gomoku play --black alphabeta,depth=10,time_limit_s=0.5 --white negamax,depth=2
+gomoku play --black alphabeta,depth=10,time_limit_s=0.5 --white negamax,depth=5,time_limit_s=0.5
 
 # The [brains.alphabeta] alias of gomoku.toml (VCF, selective PNS, breaker
 # probes; tuned in Rust) searches 6 plies deep, up to 10 s per move. The
@@ -136,8 +136,9 @@ ranges, including the VCF and PNS settings (`vcf_depth`, `qs_vcf_depth`,
 `selective_pns_nodes`, `vcf_breaker_pns_nodes`, `vcf_breaker_time_s`,
 `defence_policy`); a non-empty `opening_book` is an error ("not available
 in the Rust port yet").
-`time_limit_s` (seconds, 0 = none) stops the search when it runs out and
-plays the move of the last completed iteration. `threat` takes every
+`minimax`, `negamax` and `alphabeta` have a `time_limit_s` (seconds, 0 = none),
+which stops the search when it runs out and plays the move of the last
+completed iteration; `alphabeta_basic` has none. `threat` takes every
 setting of Python's `ThreatBrainSettings` with its nested tables
 (`threats.own`, `threats.opponent`, `threats.defence`, `threats.forks`,
 `fallback`); its `time_limit_s` covers the whole move, fallback included;
@@ -267,16 +268,20 @@ curl -s http://127.0.0.1:8000/v1/move -H 'Content-Type: application/json' -d '{
 | `GET /v1/openapi.json` | | The OpenAPI document of these `/v1` endpoints |
 | `GET /healthz` | | `{"status": "ok"}` |
 
-A search takes at most `[api] max_time_limit_s` seconds (default 10; `minimax`
-and `negamax` have no time limit, so keep their depth low). One search runs
-per CPU core and further requests wait for a free core. `threat` of the
-repository's `gomoku.toml` may use 4 threads in each search: with several
-players at once set its `probe_threads` to 1. Every reply carries
-`X-Request-ID`, the client's value or a new one, and every reply under `/v1`
-`API-Version: v1`, except answers to CORS preflights. The settings
-`defence_policy`, `defence_search_time_s`, `top_candidates` and
-`opening_book` belong to the server's `gomoku.toml`: no reply shows their
-values and no request can change them.
+A search takes at most `[api] max_time_limit_s` seconds (default 10), whatever
+brain and `brain_overrides` a request names. One search runs per CPU core, or as
+many as `[api] max_parallel_searches` says. A further request waits for its turn
+up to that time limit and one second, so an answer can take about twice the
+limit; then the reply is 429 with the error `server_busy` and `Retry-After`.
+With `max_time_limit_s = 0` it waits without end. The `probe_threads` of a
+request are cut to the server's own value for that brain, which is what the
+settings in the reply show. `threat` of the repository's `gomoku.toml` may use 4
+threads in each search: with several players at once set its `probe_threads` to
+1. Every reply carries `X-Request-ID`, the client's value or a new one, and
+every reply under `/v1` `API-Version: v1`, except answers to CORS preflights.
+The settings `defence_policy`, `defence_search_time_s`, `top_candidates` and
+`opening_book` belong to the server's `gomoku.toml`: no reply shows their values
+and no request can change them.
 
 One client address may send 120 requests per minute to each endpoint
 (`[api] rate_limit_default`) and ask for 30 moves per minute
@@ -296,6 +301,7 @@ Python's server:
 | Variable | Example |
 |---|---|
 | `GOMOKU_API__MAX_TIME_LIMIT_S` | `5` |
+| `GOMOKU_API__MAX_PARALLEL_SEARCHES` | `2` |
 | `GOMOKU_API__RATE_LIMIT_DEFAULT` | `240/minute`; empty for no limit |
 | `GOMOKU_API__RATE_LIMIT_COMPUTE` | `60/minute`; empty for no limit |
 | `GOMOKU_API__CORS_ORIGINS` | `["http://localhost:5173"]` (JSON) |

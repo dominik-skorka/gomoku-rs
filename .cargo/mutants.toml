@@ -11,6 +11,8 @@ exclude_re = [
     'search_state\.rs:\d+:33: replace - with \+ in SearchState::from_board$',
     # Without the map the state scans the board: the same answers, only slower.
     'replace SearchState::map_for .* with None$',
+    # Only the side that has just moved can have won, so this branch never runs.
+    'negamax\.rs:\d+:64: delete - in NegamaxBrain<E, G>::negamax$',
     # A check for debug builds that itself only fails when other code is wrong.
     'replace SearchState::debug_check_map with \(\)$',
 ]

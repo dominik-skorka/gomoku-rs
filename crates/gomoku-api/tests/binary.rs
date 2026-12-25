@@ -19,13 +19,14 @@ struct Server {
 }
 
 impl Server {
-    /// Starts the server on a free port; its searches take `limit`, and it
+    /// Starts the server on a free port; its searches take `limit`, one at a
+    /// time, and it
     /// answers 3 requests of a client to an endpoint.
     fn start(name: &str, limit: Duration) -> Self {
         let file = format!("gomoku-api-{}-{name}.toml", std::process::id());
         let config = std::env::temp_dir().join(file);
         let toml = format!(
-            "[api]\nmax_time_limit_s = {}\nrate_limit_default = \"3/hour\"\n[brains.slow]\ntype = \"alphabeta\"\ndepth = 10\n",
+            "[api]\nmax_time_limit_s = {}\nmax_parallel_searches = 1\nrate_limit_default = \"3/hour\"\n[brains.slow]\ntype = \"alphabeta\"\ndepth = 10\n",
             limit.as_secs_f64()
         );
         std::fs::write(&config, toml).unwrap();
@@ -121,6 +122,27 @@ fn a_stop_signal_lets_a_running_search_finish() {
         let status = server.child.wait().unwrap();
         assert!(status.success(), "SIG{signal}: {status}");
     }
+}
+
+#[test]
+fn a_client_that_leaves_while_it_waits_loses_its_turn() {
+    let server = Server::start("leaves", SEARCH_TIME);
+    let start = Instant::now();
+    let _running = server.request_slow_move();
+    thread::sleep(SEARCH_TIME / 6);
+    let leaves = server.request_slow_move();
+    thread::sleep(SEARCH_TIME / 6);
+    let mut stays = server.request_slow_move();
+    drop(leaves);
+    let mut reply = String::new();
+    stays.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"), "{reply}");
+    // Two searches one after the other, not three.
+    assert!(
+        start.elapsed() < SEARCH_TIME * 5 / 2,
+        "{:?}",
+        start.elapsed()
+    );
 }
 
 #[test]

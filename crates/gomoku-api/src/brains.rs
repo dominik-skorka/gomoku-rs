@@ -15,17 +15,19 @@ use crate::error::ApiError;
 const HIDDEN_TYPES: [&str; 2] = ["alphabeta_basic", "mcts"];
 
 /// The brain called `name` with the request's `overrides`, its search time
-/// limited to `max_time_limit_s` seconds (0: no limit). `brains` is the
-/// `[brains]` table of `gomoku.toml`.
+/// limited to `max_time_limit_s` seconds (0: no limit) and its threads to
+/// those of `gomoku.toml`. `brains` is the `[brains]` table of that file.
 pub fn select(
     name: &str,
     overrides: &Map<String, Value>,
     brains: &Table,
     max_time_limit_s: f64,
 ) -> Result<BrainSpec, ApiError> {
-    let mut spec = configured(name, brains)?;
+    let configured = configured(name, brains)?;
+    let mut spec = configured;
     if !overrides.is_empty() {
         spec = apply_overrides(name, spec.brain_type(), overrides, brains)?;
+        cap_threads(&mut spec, &configured);
     }
     Ok(cap_time(spec, max_time_limit_s))
 }
@@ -303,6 +305,28 @@ fn to_toml(value: &Value) -> Option<toml::Value> {
     })
 }
 
+/// Limits the threads of one search to those the server is configured with: a
+/// search has one place among those that run at the same time.
+fn cap_threads(spec: &mut BrainSpec, configured: &BrainSpec) {
+    let cap = |threads: &mut u8, own: u8| *threads = own.min(*threads);
+    match (spec, configured) {
+        (BrainSpec::AlphaBeta(settings), BrainSpec::AlphaBeta(own)) => {
+            cap(
+                &mut settings.breaker_probes.threads,
+                own.breaker_probes.threads,
+            );
+        }
+        (BrainSpec::Threat(settings), BrainSpec::Threat(own)) => {
+            cap(&mut settings.probe_threads, own.probe_threads);
+            if let Some(fallback) = &mut settings.fallback {
+                let own = own.fallback_settings().breaker_probes.threads;
+                cap(&mut fallback.breaker_probes.threads, own);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Limits the search time to `cap` seconds (0: no limit), like Python's
 /// `_cap_time_budget`. A brain without a time limit gets the cap.
 fn cap_time(mut spec: BrainSpec, cap: f64) -> BrainSpec {
@@ -322,10 +346,11 @@ fn cap_time(mut spec: BrainSpec, cap: f64) -> BrainSpec {
             // move through `time_limit_s`.
             settings.pns_time_s = settings.pns_time_s.min(cap.max(0.1));
         }
-        BrainSpec::AlphaBetaBasic(_)
-        | BrainSpec::Minimax(_)
-        | BrainSpec::Negamax(_)
-        | BrainSpec::Random => {}
+        BrainSpec::Minimax(settings) | BrainSpec::Negamax(settings) => {
+            settings.time_limit_s = capped(settings.time_limit_s);
+        }
+        // `alphabeta_basic` has no time limit; the API does not offer it.
+        BrainSpec::AlphaBetaBasic(_) | BrainSpec::Random => {}
     }
     spec
 }
@@ -429,10 +454,51 @@ mod tests {
     }
 
     #[test]
-    fn brains_without_a_time_limit_are_unchanged() {
-        for name in ["minimax", "negamax", "random"] {
-            let spec = selected(name, &json!({}), "", 5.0).unwrap();
-            assert_eq!(spec, resolve_spec(name, &Table::new()).unwrap());
+    fn minimax_and_negamax_time_is_capped() {
+        for (cap, requested, expected) in LIMITS {
+            for name in ["minimax", "negamax"] {
+                let overrides = json!({"time_limit_s": requested});
+                match selected(name, &overrides, "", cap).unwrap() {
+                    BrainSpec::Minimax(settings) | BrainSpec::Negamax(settings) => {
+                        assert_seconds(settings.time_limit_s, expected);
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_brain_that_searches_gets_the_cap() {
+        for (name, _) in schemas().filter(|(name, _)| *name != "random") {
+            let settings = selected(name, &json!({}), "", 5.0).unwrap().settings_json();
+            assert_eq!(settings.get("time_limit_s"), Some(&json!(5.0)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_request_gets_no_more_threads_than_the_server_s_own() {
+        let toml = "[four]\ntype = \"threat\"\nprobe_threads = 4\n[four.fallback]\n\
+                    probe_threads = 2\n[two]\ntype = \"alphabeta\"\nprobe_threads = 2\n";
+        let asked = |threads: u8| json!({"probe_threads": threads});
+        for (name, own) in [("alphabeta", 1), ("two", 2)] {
+            for threads in [1, 64] {
+                let spec = selected(name, &asked(threads), toml, 5.0).unwrap();
+                let expected = json!(threads.min(own));
+                assert_eq!(spec.settings_json()["probe_threads"], expected, "{name}");
+            }
+        }
+        for (name, own, own_fallback) in [("threat", 1, 1), ("four", 4, 2)] {
+            for (threads, cap) in [(1, 5.0), (64, 5.0), (64, 0.0)] {
+                let mut overrides = asked(threads);
+                overrides["fallback"] = asked(threads);
+                let settings = selected(name, &overrides, toml, cap)
+                    .unwrap()
+                    .settings_json();
+                assert_eq!(settings["probe_threads"], json!(threads.min(own)), "{name}");
+                let fallback = &settings["fallback"]["probe_threads"];
+                assert_eq!(fallback, &json!(threads.min(own_fallback)), "{name}");
+            }
         }
     }
 

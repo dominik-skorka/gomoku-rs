@@ -167,7 +167,7 @@ fn alias_values_are_applied() {
     .unwrap();
     assert_eq!(
         resolve_spec("quick", &brains),
-        Ok(BrainSpec::Negamax(expected))
+        Ok(BrainSpec::Negamax(expected.into()))
     );
     assert_eq!(resolve_spec("rnd", &brains), Ok(BrainSpec::Random));
 }

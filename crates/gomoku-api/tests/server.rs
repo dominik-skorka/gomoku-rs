@@ -35,17 +35,20 @@ fn app_with(settings: &str, parallel_searches: usize) -> Router {
 
 /// A search far deeper than the time limit allows.
 fn long_search() -> Request<Body> {
+    post_move(body_of_long_search().to_string())
+}
+
+fn body_of_long_search() -> Value {
     let mut grid = vec![vec![0; 15]; 15];
     for (row, col, stone) in [(7, 7, 1), (7, 8, 2), (8, 6, 1), (6, 8, 2), (9, 9, 1)] {
         grid[row][col] = stone;
     }
-    let body = json!({
+    json!({
         "board": {"size": 15, "grid": grid},
         "side_to_move": 2,
         "brain": "alphabeta",
         "brain_overrides": {"depth": 10, "max_candidates": 60},
-    });
-    post_move(body.to_string())
+    })
 }
 
 fn post_move(body: String) -> Request<Body> {
@@ -97,6 +100,79 @@ async fn searches_wait_for_a_free_slot_and_keep_their_time() {
     assert_eq!(second.status(), StatusCode::OK);
     // One after the other, each with its whole time limit.
     assert!(start.elapsed() >= SEARCH_TIME * 2, "{:?}", start.elapsed());
+}
+
+#[tokio::test]
+async fn a_request_that_waits_too_long_is_told_that_the_server_is_busy() {
+    let app = app(1);
+    let start = Instant::now();
+    let mut searches = tokio::task::JoinSet::new();
+    for _ in 0..4 {
+        let app = app.clone();
+        searches.spawn(async move { (send(&app, long_search()).await, start.elapsed()) });
+    }
+    let mut served = 0;
+    for (reply, after) in searches.join_all().await {
+        if reply.status() == StatusCode::OK {
+            served += 1;
+            continue;
+        }
+        assert_eq!(reply.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(reply.headers()[header::RETRY_AFTER], "5");
+        assert!(after > SEARCH_TIME, "refused after {after:?}");
+        assert_eq!(json_of(reply).await["detail"]["error"], "server_busy");
+    }
+    // One that ran, one that waited for it, and two that waited in vain.
+    assert_eq!(served, 2);
+}
+
+#[tokio::test]
+async fn without_a_time_limit_a_request_waits_as_long_as_it_takes() {
+    let app = app_with("[api]\nmax_time_limit_s = 0\n", 1);
+    let mut search = body_of_long_search();
+    search["brain_overrides"]["time_limit_s"] = json!(SEARCH_TIME.as_secs_f64());
+    let search = || post_move(search.to_string());
+    let (first, second) = tokio::join!(send(&app, search()), send(&app, search()));
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(second.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_settings_say_how_many_searches_run_at_once() {
+    let time = SEARCH_TIME.as_secs_f64();
+    let settings = format!("[api]\nmax_time_limit_s = {time}\nmax_parallel_searches = 2\n");
+    let app = app_with(&settings, 1);
+    let start = Instant::now();
+    let (first, second) = tokio::join!(send(&app, long_search()), send(&app, long_search()));
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(second.status(), StatusCode::OK);
+    assert!(start.elapsed() < SEARCH_TIME * 2, "{:?}", start.elapsed());
+}
+
+/// Without the limit these take hours. Generous, because the machine may be
+/// busy; `parity_search_timeout.rs` checks the exact stop.
+#[tokio::test]
+async fn the_deepest_full_width_searches_end() {
+    let app = app_with("[api]\nmax_time_limit_s = 0.2\n", 1);
+    for brain in ["minimax", "negamax"] {
+        for size in [15, 25] {
+            let mut grid = vec![vec![0; size]; size];
+            for (row, col, stone) in [(7, 7, 1), (7, 8, 2), (8, 6, 1), (6, 8, 2)] {
+                grid[row][col] = stone;
+            }
+            let body = json!({
+                "board": {"size": size, "grid": grid},
+                "side_to_move": 1,
+                "brain": brain,
+                "brain_overrides": {"depth": 10, "time_limit_s": 0},
+            });
+            let start = Instant::now();
+            let reply = send(&app, post_move(body.to_string())).await;
+            assert_eq!(reply.status(), StatusCode::OK);
+            assert_eq!(json_of(reply).await["settings"]["time_limit_s"], 0.2);
+            assert!(start.elapsed() < Duration::from_secs(5), "{brain}, {size}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -1,13 +1,14 @@
 //! The negamax brain.
 //!
 //! Port of `gomoku_brain/negamax.py`: minimax with the score negated at each
-//! ply, with the same win scores, leaf evaluation and tie-break.
+//! ply, with the same win scores, leaf evaluation, tie-break and time limit.
 
 use gomoku_core::{Board, Move, Player, Stone};
 
 use crate::decision_path::Decide;
 use crate::error::BrainError;
-use crate::search::{SearchOutcome, SearchSettings, WIN, check_depth, check_side, play};
+use crate::search::{SearchOutcome, TimedSearchSettings, WIN, check_depth, check_side, play};
+use crate::search_budget::{Clock, SearchBudget, SearchTimeout, deepen, monotonic_clock};
 use crate::strategies::{Evaluator, MoveGenerator, PatternEvaluator, RadiusGenerator};
 
 /// Negamax: minimax with the score negated at each ply.
@@ -17,6 +18,7 @@ use crate::strategies::{Evaluator, MoveGenerator, PatternEvaluator, RadiusGenera
 #[derive(Debug, Clone)]
 pub struct NegamaxBrain<E = PatternEvaluator, G = RadiusGenerator> {
     depth: u8,
+    time_limit_s: f64,
     evaluator: E,
     generator: G,
 }
@@ -24,23 +26,29 @@ pub struct NegamaxBrain<E = PatternEvaluator, G = RadiusGenerator> {
 impl NegamaxBrain {
     /// A negamax brain with the strategies `settings` names.
     #[must_use]
-    pub fn new(settings: SearchSettings) -> Self {
+    pub fn new(settings: impl Into<TimedSearchSettings>) -> Self {
+        let TimedSearchSettings {
+            search,
+            time_limit_s,
+        } = settings.into();
         Self {
-            depth: settings.depth(),
-            evaluator: settings.evaluator.evaluator(),
-            generator: settings.move_generator.generator(),
+            depth: search.depth(),
+            time_limit_s,
+            evaluator: search.evaluator.evaluator(),
+            generator: search.move_generator.generator(),
         }
     }
 }
 
 impl Default for NegamaxBrain {
     fn default() -> Self {
-        Self::new(SearchSettings::default())
+        Self::new(TimedSearchSettings::default())
     }
 }
 
 impl<E: Evaluator, G: MoveGenerator> NegamaxBrain<E, G> {
-    /// A negamax brain with any evaluator and move generator.
+    /// A negamax brain with any evaluator and move generator, without a time
+    /// limit.
     ///
     /// # Errors
     ///
@@ -49,6 +57,7 @@ impl<E: Evaluator, G: MoveGenerator> NegamaxBrain<E, G> {
         check_depth(depth)?;
         Ok(Self {
             depth,
+            time_limit_s: 0.0,
             evaluator,
             generator,
         })
@@ -87,9 +96,27 @@ impl<E: Evaluator, G: MoveGenerator> NegamaxBrain<E, G> {
     ///
     /// [`BrainError::NoMove`] when the board is full or `stone` is empty.
     pub fn search(&self, board: &Board, stone: Stone) -> Result<SearchOutcome, BrainError> {
+        self.search_with_clock(board, stone, &monotonic_clock())
+    }
+
+    /// [`search`](Self::search) with `time_limit_s` kept on `clock`. The
+    /// node count is that of every depth, the unfinished one included.
+    ///
+    /// # Errors
+    ///
+    /// [`BrainError::NoMove`] when the board is full or `stone` is empty.
+    pub fn search_with_clock(
+        &self,
+        board: &Board,
+        stone: Stone,
+        clock: Clock<'_>,
+    ) -> Result<SearchOutcome, BrainError> {
         check_side(board, stone)?;
         let mut nodes = 0;
-        let (score, best_move) = self.negamax(board, self.depth, stone, &mut nodes);
+        let budget = SearchBudget::start(self.time_limit_s, clock);
+        let (score, best_move) = deepen(self.depth, budget, |depth, budget| {
+            self.negamax(board, depth, stone, &mut nodes, budget)
+        });
         let best_move = best_move.ok_or(BrainError::NoMove)?;
         Ok(SearchOutcome {
             best_move,
@@ -105,10 +132,12 @@ impl<E: Evaluator, G: MoveGenerator> NegamaxBrain<E, G> {
         depth: u8,
         stone: Stone,
         nodes: &mut u64,
-    ) -> (i64, Option<Move>) {
+        budget: SearchBudget<'_>,
+    ) -> Result<(i64, Option<Move>), SearchTimeout> {
+        budget.checkpoint()?;
         let candidates = self.generator.candidates(board, stone);
         if candidates.is_empty() {
-            return (0, None);
+            return Ok((0, None));
         }
         let mut best_score = i64::MIN;
         let mut best_move = None;
@@ -118,19 +147,19 @@ impl<E: Evaluator, G: MoveGenerator> NegamaxBrain<E, G> {
             let (next, winner) = play(board, mv, stone);
             if let Some(winner) = winner {
                 let score = WIN + i64::from(depth);
-                return (if winner == stone { score } else { -score }, Some(mv));
+                return Ok((if winner == stone { score } else { -score }, Some(mv)));
             }
             let score = if depth <= 1 {
                 self.evaluator.evaluate(&next, stone)
             } else {
-                -self.negamax(&next, depth - 1, opponent, nodes).0
+                -self.negamax(&next, depth - 1, opponent, nodes, budget)?.0
             };
             if score > best_score {
                 best_score = score;
                 best_move = Some(mv);
             }
         }
-        (best_score, best_move)
+        Ok((best_score, best_move))
     }
 }
 

@@ -1,6 +1,6 @@
 # ADR 0008: REST API server
 
-- Status: Accepted (framework and endpoints: issue #75; parallel searches: issue #76, option A; OpenAPI document: issue #78, option A; proxies, environment and image: issue #94; accepted by Dominik on 2026-12-22)
+- Status: Accepted (framework and endpoints: issue #75; parallel searches: issue #76, option A; OpenAPI document: issue #78, option A; proxies, environment and image: issue #94; accepted by Dominik on 2026-12-22; time limit of every brain and the wait for a permit: issue #146, accepted on 2026-12-25)
 - Issues: [#75](https://github.com/dominik-skorka/gomoku-rs/issues/75), [#76](https://github.com/dominik-skorka/gomoku-rs/issues/76), [#78](https://github.com/dominik-skorka/gomoku-rs/issues/78), [#94](https://github.com/dominik-skorka/gomoku-rs/issues/94)
 
 ## Context
@@ -46,15 +46,21 @@ A in all three.
 - `axum` without default features (`http1`, `json`, `tokio`): no HTTP/2,
   forms or query strings.
 - A search runs through `tokio::task::spawn_blocking` and owns a permit of a
-  semaphore with one permit per CPU core. Its time limit starts when it
-  starts, not while it waits.
+  semaphore with one permit per CPU core, or as many as
+  `[api] max_parallel_searches`. Its time limit starts when it starts, not
+  while it waits. A request waits for a permit up to the time limit and one
+  second and then gets a 429 `server_busy` with `Retry-After` (#146), as in
+  Python. Not a 503, after which the edge of the website takes the whole
+  server out of use for 30 seconds.
 - Overrides are merged into the alias's TOML table and validated by
   `gomoku_brain::resolve_spec`, the code that validates `gomoku.toml`, so
   the ranges exist once. JSON `null` has no TOML form; it is accepted only
   for the `threat` brain's `fallback`, where it removes the table.
 - Settings Python marks as server-only (`defence_policy`, `top_candidates`,
   `opening_book`) cannot be changed by a request, as in Python.
-- `[api] max_time_limit_s` caps the search time, as in Python.
+- `[api] max_time_limit_s` caps the search time of every brain offered, as in
+  Python; since #146 `minimax` and `negamax` have a time limit too. The
+  server's own `probe_threads` caps that of a request.
 - The JSON Schemas of `GET /v1/brains` come from the lists of settings in
   `gomoku-brain` that `resolve_spec` reads too (option A of #77, accepted
   2026-12-22), so a limit cannot differ between the form and the parser.
@@ -88,9 +94,8 @@ A in all three.
 
 ## Consequences
 
-- With more players than cores, requests queue without a limit on the
-  queue's length; the limit of 30 moves per minute and client slows its
-  growth.
+- With more players than cores, some requests are refused after a wait. With
+  `max_time_limit_s = 0` they queue without end.
 - `X-Forwarded-For` counts only from a peer on the same machine or a listed
   one. Behind any other proxy all clients share one limit. A client in a
   listed network can choose its address, if it connects without the proxy or
@@ -99,13 +104,10 @@ A in all three.
   `rust-toolchain.toml`.
 - A new endpoint or field must be added to `openapi.json` by hand. The test
   finds a missing endpoint only if Python has it too.
-- `minimax` and `negamax` have no time limit, and a client may ask for depth
-  10: such a search keeps a core for as long as it takes, also after the
-  client has gone. Python has the same property.
-- A client may set `probe_threads` up to 64, so one search can use more than
-  its core. The default is 1, but `threat` in the repository's `gomoku.toml`
-  sets 4 (#69), so parallel searches of it share the cores. On a server with
-  several players at once, set 1 there.
+- A search goes on after its client has gone, but not beyond its time limit.
+- `threat` in the repository's `gomoku.toml` uses 4 `probe_threads` (#69), so
+  one search can use more than its core and parallel searches share the
+  cores. On a server with several players at once, set 1 there.
 - The server has no authentication. It listens on `127.0.0.1` unless told
   otherwise.
 - Accepted values follow pydantic only as far as the fixture shows; the
@@ -121,7 +123,7 @@ A in all three.
 - `crates/gomoku-api/tests/parity_service.rs`: limits, CORS, versions,
   evaluation and the OpenAPI document (`api_service.json`).
 - `tests/server.rs`: `/healthz` during a search on a single server thread,
-  two searches behind one permit, an abandoned request, request ids, body
+  searches behind one permit, the 429 of a busy server, an abandoned request, request ids, body
   limit, clients behind a proxy.
 - `tests/binary.rs`: SIGTERM and SIGINT during a search, a second signal, an
   invalid `gomoku.toml`.
