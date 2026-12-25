@@ -27,18 +27,7 @@ Before changes, read `README.md`, `docs/ARCHITECTURE.md`, the relevant ADRs, roo
 
 ### Phases
 
-| Phase | Scope | State |
-|---|---|---|
-| 1 (MVP) | Core, brains `random`, `minimax`, `negamax` with `pattern` evaluator and `radius` generator, CLI `play`/`playback`, docs, CI | Done (#1) |
-| Rust-only brain | `alphabeta_basic` | Done (#12) |
-| `alphabeta` port | Deterministic core, time limit (#14) | Done |
-| `threat` | Threat detection, VCF/VCT, PNS, probe and defence, `threat` brain, `alphabeta` root VCF/PNS (#27) | Done except the file opening book (#34, deferred) |
-| `match` / `review` | Engine worker, `rev=` cache, `match`, decision paths, `review`, CI workflows (#43) | Done |
-| REST API | The endpoints the existing web frontend uses, compatible with Python's API (#75) | Done |
-| Quality | Dependency check, coverage, property tests, mutation tests, speed check in CI (#104) | Done |
-| Later | `mcts`, file opening book (#34) | Not started |
-
-Do not implement scope outside the accepted issue's phase or parent issue.
+Done: phase 1 (#1), `alphabeta_basic` (#12), `alphabeta` (#14), `threat` (#27), `match`/`review` (#43), REST API (#75), quality (#104). Not started: `mcts`, the file opening book (#34). Do not implement scope outside the accepted issue or its parent issue.
 
 ### Releases
 
@@ -108,7 +97,7 @@ If CI commands change, follow CI. If the pinned toolchain cannot be installed, r
 
 When `deny.yml` reports a new advisory, open an issue: update the crate, or, if no fixed version exists or the project is not affected, add an `ignore` entry with the reason to `deny.toml`. Do not add either to an unrelated PR. GitHub switches the weekly run off after 60 days without repository activity; switch it on again under Actions.
 
-Required checks: read them from the live ruleset (`gh api repos/{owner}/{repo}/rulesets`) and `.github/workflows/`; verify them for the exact accepted PR head and for the merge commit.
+Required checks: read them from the live ruleset (`gh api repos/{owner}/{repo}/rulesets`) and `.github/workflows/`; verify them for the exact PR head being merged and for the merge commit.
 
 ## P4. Review checklist (in addition to section 6)
 
@@ -116,4 +105,4 @@ Required checks: read them from the live ruleset (`gh api repos/{owner}/{repo}/r
 - Fixtures edited by hand, regenerated without explanation, or parity tests weakened, skipped or narrowed.
 - Panics reachable from user input in library crates; `unsafe`; new dependencies without approval.
 - Board state left modified after a search returns early.
-- Scope outside the accepted issue's phase or parent issue.
+- Scope outside the accepted issue or its parent issue.
