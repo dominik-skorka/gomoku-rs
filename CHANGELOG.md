@@ -2,6 +2,22 @@
 
 What changes for users of the engines, the CLI and the REST API, newest version first. A version has a section `## X.Y.Z - YYYY-MM-DD`, written by the pull request that releases it; its text becomes the text of the [GitHub Release](https://github.com/dominik-skorka/gomoku-rs/releases). Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.2.0 - 2026-12-25
+
+The same changes as in [gomoku 0.7.0](https://github.com/dominik-skorka/gomoku/releases/tag/v0.7.0), as far as this port has these parts.
+
+Changes of the REST API that a client may notice:
+
+- `minimax` and `negamax` now end near the server's `max_time_limit_s` (10 seconds by default), as `alphabeta` and `threat` did before. They play the move of the last depth they finished, so with a large depth it may be a weaker move than in 0.1.0 ([#147](https://github.com/dominik-skorka/gomoku-rs/pull/147)).
+- A request no longer waits without end for a free core: after the time limit and one second it is answered with status 429, `server_busy` and `Retry-After`. `[api] max_parallel_searches` sets how many searches run at once; by default it is still one per CPU core ([#147](https://github.com/dominik-skorka/gomoku-rs/pull/147)).
+- `probe_threads` of a request is cut to the server's own value for that engine ([#147](https://github.com/dominik-skorka/gomoku-rs/pull/147)).
+
+New:
+
+- `time_limit_s` for `minimax` and `negamax`, also in `gomoku.toml` and in the program. Without it they choose the same moves as before. Recorded games and match reports name the setting ([#147](https://github.com/dominik-skorka/gomoku-rs/pull/147)).
+
+Internal: rules for contributors ([#143](https://github.com/dominik-skorka/gomoku-rs/pull/143), [#145](https://github.com/dominik-skorka/gomoku-rs/pull/145)).
+
 ## 0.1.0 - 2026-12-24
 
 The first release of the Rust port of [gomoku](https://github.com/dominik-skorka/gomoku).
