@@ -2,6 +2,13 @@
 
 What changes for users of the engines, the CLI and the REST API, newest version first. A version has a section `## X.Y.Z - YYYY-MM-DD`, written by the pull request that releases it; its text becomes the text of the [GitHub Release](https://github.com/dominik-skorka/gomoku-rs/releases). Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.2.1 - 2026-12-26
+
+The engines, the program and the REST API work as in 0.2.0.
+
+- Fixed: the libraries `rustix` 1.1.7 and `smallvec` 1.16.7 replace versions with four published security advisories, three of low and one of medium severity ([#152](https://github.com/dominik-skorka/gomoku-rs/pull/152)).
+- README links to [gomoku-deploy](https://github.com/dominik-skorka/gomoku-deploy), the entrance to the whole project ([#149](https://github.com/dominik-skorka/gomoku-rs/pull/149)).
+
 ## 0.2.0 - 2026-12-25
 
 The same changes as in [gomoku 0.7.0](https://github.com/dominik-skorka/gomoku/releases/tag/v0.7.0), as far as this port has these parts.
