@@ -80,7 +80,7 @@ Agents act in the roles below. Each skill is a step-by-step procedure in `.agent
 | Tester | `verify-change` | Evidence recorded; PR marked ready after review |
 | Reviewer | `independent-review` (fresh session only) | Review verdict |
 | Integrator | `merge-pr`, `revert-change` | Post-merge checks; revert PR acceptance |
-| Release manager | `prepare-release`, `publish-release` and, where the project has it, `compose-release` | Release PR acceptance |
+| Release manager | `prepare-release`, `publish-release` and, where the project has them, `compose-release`, `deploy-release` | Release PR acceptance; consent to each deployment |
 | DevOps, Security officer | planned; until then follow sections 1 and 4 and ask Dominik | - |
 
 ## 3. Issues and Definition of Ready
@@ -306,13 +306,14 @@ If CI commands change, follow CI. If the pinned toolchain cannot be installed, r
 | `review.yml` | PR changing `crates/`, `Cargo.*` or the toolchain; manual | `gomoku review`: 20 games, `threat` at the PR base (`rev=`) versus the PR head |
 | `match.yml` | PR label `match`; manual | 20-game review gate, then `gomoku match`: 1000 games with `--fail-if-weaker` |
 | `deny.yml` | PR, push to `main`; advisories only: weekly, manual | `cargo deny check` with the rules in `deny.toml` (not a required check) |
+| `vulnerabilities.yml` | PR, push to `main`, daily, manual | Known vulnerabilities of the crates in `Cargo.lock`, from OSV and from the crates' authors, with the action of `gomoku-deploy` (not a required check) |
 | `coverage.yml` | PR changing Rust code, fixtures or the coverage tools; push to `main`; manual | Line coverage without the slow parity test files (`.config/nextest.toml`), no threshold (not a required check) |
 | `mutants.yml` | PR changing `crates/` or the mutation test tools; manual | Changes the PR's lines one at a time; red when no test notices a change: add a test, or an entry with a reason in `.cargo/mutants.toml` (not a required check) |
 | `speed.yml` | PR changing engine code, dependencies, the toolchain or the check; manual | Instructions of `threat_bench` and `alphabeta_bench` at the PR base versus the PR head; red when the same results need over 5% more: make it cheaper or give the reason in the PR (not a required check) |
 
 `review.yml` and `match.yml` pass `config=.github/gomoku-ci.toml` (no aliases) to both engines, so CI runs default brain settings regardless of the root `gomoku.toml`. They are not required checks.
 
-When `deny.yml` reports a new advisory, open an issue: update the crate, or, if no fixed version exists or the project is not affected, add an `ignore` entry with the reason to `deny.toml`. Do not add either to an unrelated PR. GitHub switches the weekly run off after 60 days without repository activity; switch it on again under Actions.
+When `deny.yml` reports a new advisory, open an issue: update the crate, or, if no fixed version exists or the project is not affected, add an `ignore` entry with the reason to `deny.toml`. When `vulnerabilities.yml` does, the same, but its exceptions are in `gomoku-deploy` (`actions/known-vulnerabilities/osv-scanner.toml`) and count here after a new pin of the action. Do not add either to an unrelated PR. GitHub switches the scheduled runs off after 60 days without repository activity; switch them on again under Actions.
 
 Required checks: read them from the live ruleset (`gh api repos/{owner}/{repo}/rulesets`) and `.github/workflows/`; verify them for the exact PR head being merged and for the merge commit.
 

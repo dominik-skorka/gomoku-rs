@@ -397,6 +397,14 @@ cargo install --locked cargo-deny@0.22.2
 cargo deny --all-features check
 ```
 
+A daily run of the workflow
+[Vulnerabilities](https://github.com/dominik-skorka/gomoku-rs/actions/workflows/vulnerabilities.yml)
+also looks for known vulnerabilities in the crates of `Cargo.lock`, in the
+database [OSV](https://osv.dev/) and in the advisories that the authors of the
+crates publish on GitHub. It fails for every one: take a newer version of the
+crate. If there is none, or the fault does not reach this program, `gomoku-deploy`
+[says what to do](https://github.com/dominik-skorka/gomoku-deploy/blob/main/docs/DEPLOYMENT.md#when-the-daily-check-finds-a-vulnerability).
+
 To see which lines the tests run, as CI does (7 to 15 minutes on 4 cores,
 because the counters slow the searches down):
 
@@ -483,12 +491,13 @@ What it does not see:
 | `review.yml` (Blunder review) | Pull requests that change `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, the workflow or `.github/gomoku-ci.toml`; by hand | `gomoku review` of the PR's `threat` against the PR's base (`rev=`), 20 games. FAIL fails the job. The report is in the run's summary, `review.json` in the `review` artifact |
 | `match.yml` (Strength match) | Adding the `match` label to a pull request (remove and re-add it to run again); by hand | The same review as a gate, then `gomoku match --fail-if-weaker` of the PR's `threat` against its base, 1000 games (about 15 min). Fails only when the PR is significantly weaker. Reports in the run's summary, JSON files in the `match` artifact |
 | `deny.yml` (Dependencies) | Every pull request and every push to `main`; advisories only: every Monday and by hand | `cargo deny check` of the crates in `Cargo.lock` with the rules in `deny.toml` |
+| `vulnerabilities.yml` (Vulnerabilities) | Every pull request and every push to `main`; every day; by hand | Known vulnerabilities of the crates in `Cargo.lock`, from OSV and from the crates' authors. The findings and their sources are in the run's summary |
 | `coverage.yml` (Coverage) | Pull requests that change Rust code, the parity fixtures or the coverage tools; every push to `main`; by hand | Line coverage per crate and the files with the most uncovered lines, in the run's summary; the HTML report in the `coverage` artifact. No threshold: it fails only when a test fails. The slow parity test files listed in `.config/nextest.toml` are left out |
 | `mutants.yml` (Mutation tests) | Pull requests that change `crates/` or the mutation test tools; by hand | The [mutation tests](#mutation-tests) of the changed lines, or by hand of any files, in parallel jobs of at most 45 minutes. A table per file in the run's summary. Red when a change is unnoticed or was not tried |
 | `speed.yml` (Speed check) | Pull requests that change the code of `gomoku-core` or `gomoku-brain`, the dependencies, the toolchain or the check; by hand | The [speed check](#speed-check) against the PR's base. The table is in the run's summary. Red when a benchmark needs over 5% more instructions for the same results |
 
-`review.yml`, `match.yml`, `deny.yml`, `coverage.yml`, `mutants.yml` and
-`speed.yml` are not required checks. By hand (Actions, Run workflow, on `main` or
+`review.yml`, `match.yml`, `deny.yml`, `vulnerabilities.yml`, `coverage.yml`,
+`mutants.yml` and `speed.yml` are not required checks. By hand (Actions, Run workflow, on `main` or
 a branch) `review.yml`, `match.yml` and `speed.yml` take a `base` revision
 (default `origin/main`), the first two also a game count. Built `rev=` engines are cached by base SHA (`actions/cache` of `~/.cache/gomoku-match`, saved also when the review or
 match fails). A pull request's cache entry is visible only to that pull
