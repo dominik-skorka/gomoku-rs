@@ -3,6 +3,9 @@
 A **Gomoku (Five in a Row)** engine in Rust: a port of the Python reference
 implementation [`dominik-skorka/gomoku`](https://github.com/dominik-skorka/gomoku).
 
+Part of the [Gomoku project](https://github.com/dominik-skorka/gomoku-deploy): start
+there for the map of all repositories and the documentation of the whole.
+
 ## About this project
 
 Two goals:
