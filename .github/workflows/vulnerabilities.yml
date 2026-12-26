@@ -1,0 +1,37 @@
+name: Vulnerabilities
+
+# Looks for known vulnerabilities in the crates of Cargo.lock, in the database
+# OSV and in what the authors of the crates publish on GitHub. deny.yml knows
+# only the RustSec advisories, but also checks licences, sources and unsound or
+# unmaintained crates. New ones are published without any change here, hence
+# the daily run. Not a required check, for the same reason. gomoku-deploy checks
+# the published image and the crates of the released version.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "27 5 * * *" # Daily, 05:27 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vulnerabilities-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Third-party actions are pinned to commit SHAs, as in ci.yml.
+jobs:
+  crates:
+    name: crates
+    runs-on: ubuntu-latest
+    # Slow: crates.io allows one request a second.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dominik-skorka/gomoku-deploy/actions/known-vulnerabilities@41436b43308f9375a02c729d8842049b9555978b # main
+        with:
+          lockfiles: Cargo.lock

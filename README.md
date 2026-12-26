@@ -397,6 +397,14 @@ cargo install --locked cargo-deny@0.22.2
 cargo deny --all-features check
 ```
 
+A daily run of the workflow
+[Vulnerabilities](https://github.com/dominik-skorka/gomoku-rs/actions/workflows/vulnerabilities.yml)
+also looks for known vulnerabilities in the crates of `Cargo.lock`, in the
+database [OSV](https://osv.dev/) and in the advisories that the authors of the
+crates publish on GitHub. It fails for every one: take a newer version of the
+crate. If there is none, or the fault does not reach this program, `gomoku-deploy`
+[says what to do](https://github.com/dominik-skorka/gomoku-deploy/blob/main/docs/DEPLOYMENT.md#when-the-daily-check-finds-a-vulnerability).
+
 To see which lines the tests run, as CI does (7 to 15 minutes on 4 cores,
 because the counters slow the searches down):
 
