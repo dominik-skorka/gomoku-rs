@@ -103,8 +103,9 @@ reply it prefers is probed first. The repository's `gomoku.toml` sets 1.
 ### Several threads
 
 `probe_threads` (1-64, default 1) of `threat` and `alphabeta` checks the replies
-to the opponent's forced win on several threads. The move is the same, unless a
-time limit is reached, and comes sooner.
+to the opponent's forced win on several threads. The move is the same and
+comes sooner, unless a time limit is reached; `pns_time_s` and
+`vcf_breaker_time_s` count too, also with `time_limit_s = 0`.
 
 - Use at most as many threads as the computer has cores: more slow each probe
   down.
