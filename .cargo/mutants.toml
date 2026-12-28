@@ -1,4 +1,4 @@
-# Changes that the mutation tests skip (see "Mutation tests" in the README).
+# Changes that the mutation tests skip (see "Mutation tests" in docs/DEVELOPMENT.md).
 # Every entry needs a reason: why no test could or should notice the change.
 exclude_re = [
     # `sign` is 1 or -1, so `* sign` and `/ sign` are the same.

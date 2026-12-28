@@ -1,5 +1,5 @@
 # Rules of `cargo deny check` for the crates in Cargo.lock (#99).
-# CI: .github/workflows/deny.yml. By hand: see "Build and test" in the README.
+# CI: .github/workflows/deny.yml. By hand: see "Dependencies" in docs/DEVELOPMENT.md.
 
 [graph]
 # The laptop, CI and the container image. Crates that only other platforms

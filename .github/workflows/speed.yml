@@ -1,7 +1,7 @@
 name: Speed check
 
 # Do the searches need more work than before? Counts the instructions of two
-# benchmarks at the PR's base and at its head (see "Speed check" in the README).
+# benchmarks at the PR's base and at its head (see "Speed check" in docs/DEVELOPMENT.md).
 # Red when the head needs over 5% more for the same results. Not a required check.
 on:
   pull_request:

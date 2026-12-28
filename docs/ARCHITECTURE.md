@@ -595,7 +595,7 @@ sequenceDiagram
   signal stops it at once. A client that never finishes sending its request
   also holds the server until the second signal.
 - `Dockerfile` builds the image: a stage with the Rust toolchain, then Debian
-  slim with the binary and `gomoku.toml` ([README](../README.md#docker)).
+  slim with the binary and `gomoku.toml` ([API.md](API.md#docker)).
 
 ### Check with the web frontend
 
@@ -604,12 +604,13 @@ The website's page is in [gomoku-web](https://github.com/dominik-skorka/gomoku-w
 this server and the Python one, each from a pinned commit, and checks them
 together in its CI: the API against the document the page was built from, and
 whole games in a browser. A local checkout can be checked there the same way
-(see the README).
+([DEVELOPMENT.md](DEVELOPMENT.md#check-with-the-website)).
 
 ## CI workflows
 
-`.github/workflows/` holds three workflows (#48; see the README's CI
-section): `ci.yml` (fmt, clippy, tests, docs, all required; and the Docker image), `review.yml`
+`.github/workflows/` holds three workflows (#48; see
+[DEVELOPMENT.md](DEVELOPMENT.md#ci)): `ci.yml` (fmt, clippy, tests, docs, all
+required; and the Docker image), `review.yml`
 (`gomoku review` of the PR's `threat` against its base on engine pull
 requests) and `match.yml` (review gate plus `gomoku match --fail-if-weaker`,
 on the `match` label). The last two build the PR with `cargo build --release`
