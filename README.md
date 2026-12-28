@@ -61,7 +61,7 @@ gomoku play --black minimax --white negamax --board-size 9 --record
 gomoku play --black alphabeta,depth=4 --white threat,time_limit_s=2
 ```
 
-Inside the repository, games and brains take their settings from
+Inside the repository, brains and `gomoku play` take their settings from
 [`gomoku.toml`](gomoku.toml); elsewhere the built-in defaults apply. All options
 and settings: [docs/CLI.md](docs/CLI.md).
 
