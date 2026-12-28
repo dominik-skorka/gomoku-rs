@@ -1,7 +1,7 @@
 name: Mutation tests
 
 # Would a test notice a mistake? cargo-mutants makes small mistakes in the code,
-# one at a time, and runs the tests (see "Mutation tests" in the README). A pull
+# one at a time, and runs the tests (see "Mutation tests" in docs/DEVELOPMENT.md). A pull
 # request tries its changed lines. Red when no test notices a change, or when
 # some changes were not tried. Not a required check.
 on:

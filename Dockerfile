@@ -41,7 +41,7 @@ RUN useradd --uid 1000 --user-group --no-create-home --shell /usr/sbin/nologin a
 
 COPY --from=builder /usr/local/bin/gomoku-api /usr/local/bin/gomoku-api
 # Mount another file over it to change the settings of the brains; the [api]
-# section also reads environment variables (README.md, "Docker").
+# section also reads environment variables (docs/API.md).
 COPY gomoku.toml /etc/gomoku/gomoku.toml
 ENV GOMOKU_CONFIG=/etc/gomoku/gomoku.toml \
     GOMOKU_BUILD_REVISION=${REVISION}

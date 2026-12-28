@@ -1,7 +1,7 @@
 name: Blunder review
 
 # A few games of the PR's threat brain against its base revision, every move
-# checked by an independent proof search (see `gomoku review` in the README).
+# checked by an independent proof search (see `gomoku review` in docs/CLI.md).
 # Fails when the PR adds blunders that no setting fixes. Not a required check.
 on:
   pull_request:

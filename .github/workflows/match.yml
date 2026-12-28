@@ -1,7 +1,7 @@
 name: Strength match
 
 # A long engine match of the PR's threat brain against its base revision
-# (see `gomoku match` in the README). Too slow for every push, so it runs
+# (see `gomoku match` in docs/CLI.md). Too slow for every push, so it runs
 # when the `match` label is added to a pull request (remove and re-add it to
 # run again) or by hand. The blunder review runs first, as a gate. Fails only
 # when this revision is significantly weaker than the base. Not a required
