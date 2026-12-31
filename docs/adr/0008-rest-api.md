@@ -137,7 +137,10 @@ A in all four.
 - `crates/gomoku-api/tests/parity_service.rs`: limits, CORS, versions,
   evaluation (`api_service.json`).
 - `crates/gomoku-api/tests/contract.rs`: replies and every error against the
-  OpenAPI document, with the crate `jsonschema`, which only tests use.
+  OpenAPI document. The test checks the few keywords that the document
+  uses. The crate `jsonschema` was tried: its dependencies break `deny.toml`
+  (`syn` in two versions, a licence that is not allowed), and it needs more
+  memory to build than the mutation tests give a process.
 - `tools/clients/check.sh`, run by the workflow `clients.yml`: a Kotlin and a
   Swift client, generated and compiled, play a move and read an error.
 - `tests/server.rs`: `/healthz` during a search on a single server thread,

@@ -54,20 +54,146 @@ fn references(value: &Value, found: &mut BTreeSet<String>) {
     }
 }
 
-/// Fails unless `body` fits the schema and has no field that is missing there.
-fn check_schema(document: &Value, schema: &Value, body: &Value, context: &str) {
-    let mut whole = schema.clone();
-    whole["components"] = document["components"].clone();
-    let validator = jsonschema::draft202012::new(&whole).unwrap();
-    let errors: Vec<_> = validator.iter_errors(body).map(|e| e.to_string()).collect();
-    assert!(errors.is_empty(), "{context}: {errors:?}");
-    let known = &resolved(document, schema)["properties"];
-    for field in body.as_object().unwrap().keys() {
-        assert!(
-            known.get(field).is_some(),
-            "{context}: {field} is not described"
+/// Adds to `problems` where `value` does not fit `schema` of the document, or
+/// has a field that is not described. Knows the keywords that the document
+/// uses and fails on any other, so that none is passed over.
+fn check(document: &Value, schema: &Value, value: &Value, at: &str, problems: &mut Vec<String>) {
+    let mut wrong = |text: String| problems.push(format!("{at}: {text}"));
+    let limit = |limit: &Value| limit.as_f64().unwrap();
+    let schema_of = schema.as_object().unwrap();
+    for (keyword, rule) in schema_of {
+        match keyword.as_str() {
+            "type" if !has_type(value, rule.as_str().unwrap()) => wrong(format!("not {rule}")),
+            "enum" if !rule.as_array().unwrap().contains(value) => wrong(format!("not in {rule}")),
+            "minimum" if value.as_f64() < Some(limit(rule)) => wrong(format!("below {rule}")),
+            "maximum" if value.as_f64() > Some(limit(rule)) => wrong(format!("above {rule}")),
+            "format" if !is_date(value) => wrong(format!("not a {rule}")),
+            "format" => assert_eq!(rule, "date"),
+            "required" => {
+                let names = rule.as_array().unwrap().iter();
+                for name in names.filter(|name| value[name.as_str().unwrap()].is_null()) {
+                    // No required field of this API may be null.
+                    wrong(format!("no {name}"));
+                }
+            }
+            "description"
+            | "default"
+            | "readOnly"
+            | "type"
+            | "enum"
+            | "minimum"
+            | "maximum"
+            | "properties"
+            | "additionalProperties"
+            | "items"
+            | "anyOf"
+            | "$ref" => {}
+            other => panic!("{at}: the test does not know {other}"),
+        }
+    }
+    if schema_of.contains_key("$ref") {
+        check(document, resolved(document, schema), value, at, problems);
+    }
+    if let Some(options) = schema["anyOf"].as_array() {
+        let fits = options.iter().any(|option| {
+            let mut problems = Vec::new();
+            check(document, option, value, at, &mut problems);
+            problems.is_empty()
+        });
+        if !fits {
+            problems.push(format!("{at}: fits no part of {}", schema["anyOf"]));
+        }
+    }
+    for (index, item) in value.as_array().into_iter().flatten().enumerate() {
+        check(
+            document,
+            &schema["items"],
+            item,
+            &format!("{at}/{index}"),
+            problems,
         );
     }
+    // Free fields, such as the settings of a brain, are not looked at.
+    let is_free = schema["additionalProperties"] == true || schema["type"] != "object";
+    for (name, field) in value.as_object().filter(|_| !is_free).into_iter().flatten() {
+        let at = format!("{at}/{name}");
+        match schema["properties"].get(name) {
+            Some(schema) => check(document, schema, field, &at, problems),
+            None => problems.push(format!("{at}: not described")),
+        }
+    }
+}
+
+fn has_type(value: &Value, name: &str) -> bool {
+    match name {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "integer" => value.is_i64() || value.is_u64(),
+        "number" => value.is_number(),
+        "boolean" => value.is_boolean(),
+        "null" => value.is_null(),
+        other => panic!("the test does not know the type {other}"),
+    }
+}
+
+/// `YYYY-MM-DD`.
+fn is_date(value: &Value) -> bool {
+    let parts: Vec<_> = value.as_str().unwrap_or_default().split('-').collect();
+    let digits = |text: &&str| text.bytes().all(|byte| byte.is_ascii_digit());
+    parts.iter().all(digits) && parts.iter().map(|part| part.len()).eq([4, 2, 2])
+}
+
+fn problems(document: &Value, schema: &Value, value: &Value) -> Vec<String> {
+    let mut problems = Vec::new();
+    check(document, schema, value, "#", &mut problems);
+    problems
+}
+
+fn check_schema(document: &Value, schema: &Value, body: &Value, context: &str) {
+    let problems = problems(document, schema, body);
+    assert!(problems.is_empty(), "{context}: {problems:?}");
+}
+
+/// The other tests are worth something only if the check finds these.
+#[tokio::test]
+async fn a_reply_that_does_not_fit_is_found() {
+    let document = document().await;
+    let found = |name: &str, value: Value| {
+        let schema = json!({"$ref": format!("#/components/schemas/{name}")});
+        problems(&document, &schema, &value)
+    };
+    let version = |field: &str, value: Value| {
+        let mut version = json!({
+            "version": "v1", "path": "/v1", "openapi": "/v1/openapi.json", "status": "stable",
+            "released": "2026-12-31", "deprecated": null, "sunset": null, "successor": null,
+        });
+        version[field] = value;
+        found("VersionInfo", version)
+    };
+    assert_eq!(version("path", json!("/v1")), [""; 0]);
+    assert_eq!(version("path", json!(1)), ["#/path: not \"string\""]);
+    assert_eq!(
+        version("status", json!("new"))[0],
+        "#/status: not in [\"stable\",\"deprecated\"]"
+    );
+    assert_eq!(
+        version("released", json!("today")),
+        ["#/released: not a \"date\""]
+    );
+    assert_eq!(version("extra", json!(1)), ["#/extra: not described"]);
+    assert_eq!(version("sunset", json!(1)).len(), 1, "anyOf");
+    let cell = |row: i32| json!({"row": row, "col": 0, "position": "A1"});
+    assert_eq!(found("Move", cell(-1)), ["#/row: below 0.0"]);
+    assert_eq!(
+        found("Move", json!({"row": 0, "col": 0})),
+        ["#: no \"position\""]
+    );
+    assert_eq!(found("Board", json!({"size": 26})), ["#/size: above 25.0"]);
+    assert_eq!(
+        found("Board", json!({"grid": [[0, 3]]})),
+        ["#/grid/0/1: not in [0,1,2]"]
+    );
 }
 
 /// Sends the request and checks the reply against the document; the status
