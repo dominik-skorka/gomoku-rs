@@ -1,7 +1,7 @@
 # ADR 0008: REST API server
 
-- Status: Accepted (framework and endpoints: issue #75; parallel searches: issue #76, option A; OpenAPI document: issue #78, option A; proxies, environment and image: issue #94; accepted by Dominik on 2026-12-22; time limit of every brain and the wait for a permit: issue #146, accepted on 2026-12-25)
-- Issues: [#75](https://github.com/dominik-skorka/gomoku-rs/issues/75), [#76](https://github.com/dominik-skorka/gomoku-rs/issues/76), [#78](https://github.com/dominik-skorka/gomoku-rs/issues/78), [#94](https://github.com/dominik-skorka/gomoku-rs/issues/94)
+- Status: Accepted (framework and endpoints: issue #75; parallel searches: issue #76, option A; OpenAPI document: issue #78, option A; proxies, environment and image: issue #94; accepted by Dominik on 2026-12-22; time limit of every brain and the wait for a permit: issue #146, accepted on 2026-12-25; a contract of its own: issue #163, accepted on 2026-12-31)
+- Issues: [#75](https://github.com/dominik-skorka/gomoku-rs/issues/75), [#76](https://github.com/dominik-skorka/gomoku-rs/issues/76), [#78](https://github.com/dominik-skorka/gomoku-rs/issues/78), [#94](https://github.com/dominik-skorka/gomoku-rs/issues/94), [#163](https://github.com/dominik-skorka/gomoku-rs/issues/163)
 
 ## Context
 
@@ -36,9 +36,16 @@ with pydantic, which reports every problem of a request at once.
 | A. By hand over `serde_json::Value` | Every problem in one reply, with pydantic's `type` and `loc` | About 300 lines |
 | B. `serde` derive | Little code | Stops at the first problem; its messages carry no `type` or `loc`; pydantic's lax numbers need custom code anyway |
 
+**Errors** (#163)
+
+| Option | Pros | Cons |
+|---|---|---|
+| A. RFC 9457 with `code` | A standard; one type for every client | The page has to change with it |
+| B. A field `code` beside Python's `detail` | The page works unchanged | `detail` stays a text, a list or an object, which typed clients cannot read |
+
 ## Decision
 
-A in all three.
+A in all four.
 
 - A new crate `gomoku-api`: a library whose only public item is `router`,
   and a thin binary. `gomoku-core` and `gomoku-brain` get no HTTP types and
@@ -88,6 +95,12 @@ A in all three.
   names, because containers are configured that way. They pass through the
   parser of `gomoku.toml`. Only `gomoku-api` reads them, so they cannot
   change or stop the `gomoku` command.
+- The contract is this server's own since #163, no longer a copy of Python's.
+  The page does not offer the Python engines any more, and clients for phones
+  are to be generated from the document. Python stays the reference for which
+  requests are accepted and for the moves. `code` is a text in the document,
+  not an `enum`: a generated client fails on a value that its `enum` lacks, so
+  a new code would break it.
 - The container image is Debian slim with the binary and `gomoku.toml`. Its
   health check uses `bash`, which the base image has; `curl` would be one more
   package to update.
@@ -102,8 +115,9 @@ A in all three.
   if the first proxy adds to the client's header instead of replacing it.
 - The image pins the Rust version a second time; CI compares it with
   `rust-toolchain.toml`.
-- A new endpoint or field must be added to `openapi.json` by hand. The test
-  finds a missing endpoint only if Python has it too.
+- A new endpoint or field must be added to `openapi.json` by hand.
+  `contract.rs` finds a field that a reply has and the document lacks; a new
+  endpoint needs a line there.
 - A search goes on after its client has gone, but not beyond its time limit.
 - `threat` in the repository's `gomoku.toml` uses 4 `probe_threads` (#69), so
   one search can use more than its core and parallel searches share the
@@ -121,7 +135,14 @@ A in all three.
   settings (`api_brains.json`); `crates/gomoku-brain/tests/settings_schema.rs`:
   schemas against the parser.
 - `crates/gomoku-api/tests/parity_service.rs`: limits, CORS, versions,
-  evaluation and the OpenAPI document (`api_service.json`).
+  evaluation (`api_service.json`).
+- `crates/gomoku-api/tests/contract.rs`: replies and every error against the
+  OpenAPI document. The test checks the few keywords that the document
+  uses. The crate `jsonschema` was tried: its dependencies break `deny.toml`
+  (`syn` in two versions, a licence that is not allowed), and it needs more
+  memory to build than the mutation tests give a process.
+- `tools/clients/check.sh`, run by the workflow `clients.yml`: a Kotlin and a
+  Swift client, generated and compiled, play a move and read an error.
 - `tests/server.rs`: `/healthz` during a search on a single server thread,
   searches behind one permit, the 429 of a busy server, an abandoned request, request ids, body
   limit, clients behind a proxy.

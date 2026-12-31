@@ -1,0 +1,50 @@
+name: Clients
+
+# Generates the Kotlin and the Swift client from the OpenAPI document, compiles
+# them and lets each play a move on the server. Not a required check.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "crates/gomoku-api/**"
+      - "tools/clients/**"
+      - ".github/workflows/clients.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clients-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Third-party actions are pinned to commit SHAs, as in ci.yml. Java, Gradle and
+# Swift are those of the runner.
+jobs:
+  client:
+    name: client (${{ matrix.language }})
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [kotlin, swift]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Maven Central refuses clients that download too often.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/gomoku-clients
+            ~/.gradle/caches/modules-2
+          key: clients-${{ matrix.language }}-${{ hashFiles('tools/clients/**') }}
+          restore-keys: clients-${{ matrix.language }}-
+      - run: tools/clients/check.sh ${{ matrix.language }}

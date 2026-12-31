@@ -1,4 +1,7 @@
-//! `POST /v1/move` against Python's replies (`api_move.json`).
+//! `POST /v1/move` against Python's replies (`api_move.json`). Its field
+//! `diagnostics` is not part of this API (`contract.rs`), so it is left out.
+
+mod common;
 
 use std::fs;
 use std::num::NonZeroUsize;
@@ -26,12 +29,14 @@ fn fixture() -> Value {
 }
 
 async fn reply(app: &Router, case: &Value) -> (u64, Value) {
-    let (body, content_type) = match case.get("raw") {
-        Some(raw) => (
-            raw.as_str().unwrap().to_owned(),
-            case["content_type"].as_str(),
-        ),
-        None => (case["body"].to_string(), Some("application/json")),
+    let (body, content_type) = if let Some(raw) = case.get("raw") {
+        let raw = raw.as_str().unwrap();
+        let raw = raw.replace(",\"diagnostics\":false", "");
+        (raw, case["content_type"].as_str())
+    } else {
+        let mut body = case["body"].clone();
+        body.as_object_mut().unwrap().remove("diagnostics");
+        (body.to_string(), Some("application/json"))
     };
     let mut request = Request::post("/v1/move");
     if let Some(content_type) = content_type {
@@ -42,25 +47,6 @@ async fn reply(app: &Router, case: &Value) -> (u64, Value) {
     let status = response.status().as_u16().into();
     let body = response.into_body().collect().await.unwrap().to_bytes();
     (status, serde_json::from_slice(&body).unwrap())
-}
-
-/// The reply as the fixture keeps it: without the texts for people.
-fn without_messages(mut reply: Value) -> Value {
-    match reply.get_mut("detail") {
-        Some(Value::Array(issues)) => {
-            for issue in issues {
-                let msg = issue.as_object_mut().unwrap().remove("msg");
-                assert!(msg.is_some_and(|msg| msg.is_string()));
-            }
-        }
-        Some(Value::Object(detail)) => {
-            let message = detail.remove("message");
-            let expected = detail["error"] != "unknown_brain";
-            assert_eq!(message.is_some_and(|text| text.is_string()), expected);
-        }
-        _ => {}
-    }
-    reply
 }
 
 /// What Rust must answer where it differs from Python on purpose.
@@ -84,11 +70,19 @@ fn expected(case: &Value) -> (u64, Value) {
         assert_eq!(reply["detail"][0]["type"], "less_than_equal");
         reply["detail"][0]["type"] = json!("int_parsing_size");
     }
-    // mcts is not ported.
-    if let Some(Value::Array(available)) = reply.pointer_mut("/detail/available") {
-        available.retain(|name| name != "mcts");
+    if let Some(Value::Array(issues)) = reply.get_mut("detail") {
+        issues.retain(|issue| issue["loc"][1] != "diagnostics");
     }
-    (status, reply)
+    if status == 200 {
+        reply
+            .as_object_mut()
+            .unwrap()
+            .remove("diagnostics")
+            .unwrap();
+        (status, reply)
+    } else {
+        (status, common::problem(status, &reply))
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -96,17 +90,23 @@ async fn replies_match_python() {
     let fixture = fixture();
     let settings = Settings::from_toml_str(fixture["config"].as_str().unwrap()).unwrap();
     let app = gomoku_api::router(settings, NonZeroUsize::new(2).unwrap(), None).unwrap();
-    let cases = fixture["cases"].as_array().unwrap();
+    let about_diagnostics =
+        |case: &&Value| case["name"].as_str().unwrap().starts_with("diagnostics ");
+    let cases = fixture["cases"].as_array().unwrap().iter();
+    let cases: Vec<_> = cases.filter(|case| !about_diagnostics(case)).collect();
     assert!(cases.len() > 300, "{} cases", cases.len());
     let mut failures = Vec::new();
-    for case in cases {
+    for case in &cases {
         let (status, mut reply) = reply(&app, case).await;
         // Only Rust says what a move was played with (`server.rs`).
         for field in ["settings", "engine"] {
             let value = reply.as_object_mut().unwrap().remove(field);
             assert_eq!(value.is_some(), status == 200, "{}: {field}", case["name"]);
         }
-        let actual = (status, without_messages(reply));
+        if status != 200 {
+            reply = common::without_texts(reply, &case["reply"]);
+        }
+        let actual = (status, reply);
         let expected = expected(case);
         if actual != expected {
             failures.push(format!(

@@ -536,11 +536,11 @@ sequenceDiagram
     R->>R: wait for a search permit, or 429 server_busy
     R->>T: spec.build().get_move(board, side)
     T-->>R: Move, permit released
-    R-->>C: {move, brain, diagnostics: null, settings, engine}
+    R-->>C: {move, brain, settings, engine}
 ```
 
 - `request.rs` validates the JSON by hand, so that one reply lists every
-  problem with pydantic's error type and location, in Python's order.
+  problem with its place and pydantic's error type, in Python's order.
 - `brains.rs` hides `alphabeta_basic` and `mcts`, writes the overrides over
   the alias's table (a nested table is replaced whole) and lets
   `resolve_spec` validate the result. The settings of
@@ -561,8 +561,7 @@ sequenceDiagram
 - `POST /v1/brains/{name}/settings` (#130) answers whether the settings of
   an old game are still valid: the lookup of a move with these overrides, up
   to the settings its reply would show, without the search. A refusal is the
-  move's (`ApiError::SettingsRefused`) with `fields` added, the settings it
-  is about.
+  move's.
 - `routes.rs` holds a semaphore with one permit per CPU core, or as many as
   `[api] max_parallel_searches`. A request waits for one up to the time limit
   and one second, because by then a search that runs now has ended, and is
@@ -572,7 +571,8 @@ sequenceDiagram
   search owns its permit: a client that disconnects does not stop the
   search, and its core stays counted until the search ends. A panic in a
   search is a 500 for that request only.
-- `error.rs` turns an `ApiError` into the status and `{"detail": ...}`.
+- `error.rs` turns an `ApiError` into the status and a problem of RFC 9457
+  with a `code` ([API.md](API.md#errors)).
 - `request_id.rs` puts `X-Request-ID` on every reply that is not a preflight's.
 - `rate_limit.rs` counts requests in fixed windows, one map from client
   address to window per limit and endpoint; ended windows are removed. The
@@ -585,8 +585,8 @@ sequenceDiagram
 - `cors.rs` builds the layer of `tower-http` from `cors_origins`.
 - `versions.rs` describes the only version, `v1`. Its OpenAPI document is the
   file `openapi.json`, embedded in the binary: change it together with an
-  endpoint. `parity_service.rs` compares it with Python's document and with
-  the endpoints served.
+  endpoint. `contract.rs` checks replies and errors against it, and
+  `tools/clients` generates clients from it.
 - `router` returns an error for an invalid limit, origin or proxy, so the server
   does not start with one.
 - `main.rs` loads `gomoku.toml` once at the start and puts the `[api]`

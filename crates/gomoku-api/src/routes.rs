@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, PathRejection};
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::http::{HeaderMap, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
 use axum::{Json, Router, middleware};
@@ -24,8 +24,8 @@ use crate::rate_limit::{self, Client, Limit, RateLimiter};
 use crate::request::{EvaluateRequest, MoveRequest, SettingsRequest};
 use crate::{brains, cors, request_id, versions};
 
-/// Largest request body in bytes. A full 25x25 board, indented and with
-/// Python's list of occupied cells, takes less than a third of it.
+/// Largest request body in bytes. A full 25x25 board, indented, takes
+/// less than a third of it.
 const MAX_BODY: usize = 256 * 1024;
 
 /// How much longer than the time limit a request waits for a place.
@@ -49,8 +49,6 @@ struct MoveReply {
     mv: Move,
     /// The brain's type, also when the request named an alias.
     brain: &'static str,
-    /// Always null: move diagnostics are not ported.
-    diagnostics: Option<Value>,
     /// What the move was played with: after the request's overrides and the
     /// time cap, without the settings only the server may choose.
     settings: Map<String, Value>,
@@ -178,9 +176,7 @@ pub fn router(
             limited(get(brain_settings)).merge(limited(post(check_settings))),
         )
         .fallback(not_found)
-        .method_not_allowed_fallback(async || {
-            detail(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
-        })
+        .method_not_allowed_fallback(async || ApiError::MethodNotAllowed)
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn_with_state(
             proxies,
@@ -208,17 +204,11 @@ fn limits(field: &str, text: &str) -> Result<Vec<Limit>, SettingsError> {
     })
 }
 
-async fn not_found(uri: Uri) -> Response {
-    let Some(version) = versions::unknown(uri.path()) else {
-        return detail(StatusCode::NOT_FOUND, "Not Found").into_response();
-    };
-    let detail = format!("API version {version} is not served. Supported versions: v1.");
-    let reply = json!({"detail": detail, "versions": "/versions"});
-    (StatusCode::NOT_FOUND, Json(reply)).into_response()
-}
-
-fn detail(status: StatusCode, text: &str) -> (StatusCode, Json<Value>) {
-    (status, Json(json!({"detail": text})))
+async fn not_found(uri: Uri) -> ApiError {
+    match versions::unknown(uri.path()) {
+        Some(version) => ApiError::UnsupportedVersion(version.to_owned()),
+        None => ApiError::NotFound,
+    }
 }
 
 async fn list_brains() -> Json<BrainsReply> {
@@ -237,7 +227,7 @@ async fn brain_settings(
 ) -> Response {
     // Not UTF-8, so no brain has that name.
     let Ok(Path(name)) = name else {
-        return detail(StatusCode::NOT_FOUND, "Not Found").into_response();
+        return ApiError::NotFound.into_response();
     };
     brains::effective_settings(
         &name,
@@ -264,7 +254,7 @@ async fn check_settings(
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
     let Ok(Path(name)) = name else {
-        return detail(StatusCode::NOT_FOUND, "Not Found").into_response();
+        return ApiError::NotFound.into_response();
     };
     body.map_err(|_| ApiError::BodyTooLarge)
         .and_then(|body| SettingsRequest::parse(content_type(&headers), &body))
@@ -275,7 +265,6 @@ async fn check_settings(
                 &state.settings.brains,
                 state.settings.api.max_time_limit_s,
             )
-            .map_err(|error| ApiError::SettingsRefused(Box::new(error)))
         })
         .map(|spec| {
             Json(BrainSettingsReply {
@@ -359,7 +348,6 @@ async fn choose_move(
         Ok(mv) => Ok(Json(MoveReply {
             mv,
             brain: spec.brain_type(),
-            diagnostics: None,
             settings: brains::played_settings(spec),
             engine: state.engine,
         })),
