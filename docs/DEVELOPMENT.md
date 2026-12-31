@@ -169,3 +169,7 @@ change the version.
 CI also publishes the container image of every commit on `main`, once the
 other jobs of `ci.yml` have passed, as `ghcr.io/dominik-skorka/gomoku-api-rust:sha-<commit>`. A
 release gives that same image its version as a second name.
+
+A release has the file `test-results.zip`: the result of every test, documentation tests
+included, as JUnit XML, from the CI run that published it. `tools/test_results/junit.py` makes it
+from the output of `cargo test`; every CI run has it as the artifact `test-results`.

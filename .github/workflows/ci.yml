@@ -58,7 +58,29 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --workspace --locked
+      - name: Test the script for the results
+        run: python3 -m unittest discover tools/test_results
+      # One stream, so that the names of the test programs stay in order.
+      - name: Test
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked 2>&1 | tee cargo-test.log
+      # For `release`, also after a failed test. A zip of our own, so that the
+      # file of the release is the same after a rerun of that job.
+      - name: Collect the test results
+        if: "!cancelled() && hashFiles('cargo-test.log') != ''"
+        run: |
+          status=0
+          python3 tools/test_results/junit.py cargo-test.log rust.xml || status=$?
+          zip test-results.zip rust.xml
+          exit "$status"
+      - name: Save the test results
+        if: "!cancelled() && hashFiles('test-results.zip') != ''"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: test-results.zip
+          overwrite: true # by a rerun
 
   doc:
     name: doc
@@ -128,7 +150,11 @@ jobs:
         with:
           fetch-depth: 2 # the version is compared with the one before
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-results
       - uses: dominik-skorka/gomoku-deploy/actions/component-release@01bb15d3536f407324b4ea1fae4f712f570e869a # main
         with:
           mode: publish
           image: ghcr.io/dominik-skorka/gomoku-api-rust
+          files: test-results.zip
