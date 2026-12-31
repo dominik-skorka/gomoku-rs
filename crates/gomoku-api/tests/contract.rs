@@ -494,8 +494,10 @@ async fn requests_are_as_described() {
             cases.push((path, with(body, "side_to_move", json!(side)), valid));
         }
     }
+    // With every field that the server takes.
+    let whole = with(&request, "brain_overrides", json!({}));
     for (path, body) in [
-        ("/v1/move", &request),
+        ("/v1/move", &whole),
         ("/v1/evaluate", &position),
         (RANDOM, &settings),
     ] {
@@ -504,6 +506,11 @@ async fn requests_are_as_described() {
         let schema = request_schema(&document["paths"][template]["post"]);
         let closed = &resolved(&document, schema)["additionalProperties"];
         assert_eq!(closed, false, "{path}: unknown fields are refused");
+        let names = |fields: &Value| -> BTreeSet<String> {
+            fields.as_object().unwrap().keys().cloned().collect()
+        };
+        let described = &resolved(&document, schema)["properties"];
+        assert_eq!(names(described), names(body), "{path}");
     }
     for (path, body, valid) in cases {
         let (status, _) = call(&app, &document, "POST", path, &body).await;
