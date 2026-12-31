@@ -85,7 +85,7 @@ If CI commands change, follow CI. If the pinned toolchain cannot be installed, r
 
 | Workflow | Trigger | Runs |
 |---|---|---|
-| `ci.yml` | PR, push to `main`, manual | `fmt` (on a PR also: only a release changes the version), `clippy`, `test`, `doc` on Linux; `image` (Docker image, not a required check); on a push to `main` only, after the others: `publish-image` publishes the checked image as `ghcr.io/dominik-skorka/gomoku-api-rust:sha-<commit>`, `release` publishes a merged `chore(release): vX.Y.Z` and skips other commits |
+| `ci.yml` | PR, push to `main`, manual | `fmt` (on a PR also: only a release changes the version), `clippy`, `test`, `doc` on Linux; `image` (Docker image, not a required check); on a push to `main` only, after the others: `publish-image` publishes the checked image as `ghcr.io/dominik-skorka/gomoku-api-rust:sha-<commit>`, `release` publishes a merged `chore(release): vX.Y.Z` with its `test-results.zip` and skips other commits |
 | `review.yml` | PR changing `crates/`, `Cargo.*` or the toolchain; manual | `gomoku review`: 20 games, `threat` at the PR base (`rev=`) versus the PR head |
 | `match.yml` | PR label `match`; manual | 20-game review gate, then `gomoku match`: 1000 games with `--fail-if-weaker` |
 | `deny.yml` | PR, push to `main`; advisories only: weekly, manual | `cargo deny check` with the rules in `deny.toml` (not a required check) |

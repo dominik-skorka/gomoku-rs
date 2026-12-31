@@ -434,10 +434,15 @@ pub(crate) mod tests {
                     .args(["--message-format", "json-render-diagnostics"])
                     .arg("--manifest-path")
                     .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
-                    .stderr(Stdio::inherit())
                     .output()
                     .expect("cargo runs");
-                assert!(output.status.success(), "cargo build of gomoku failed");
+                // Only after a failure: it would land inside the lines of
+                // other tests, which CI reads (tools/test_results).
+                assert!(
+                    output.status.success(),
+                    "cargo build of gomoku failed:\n{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
                 String::from_utf8_lossy(&output.stdout)
                     .lines()
                     .filter_map(|line| serde_json::from_str::<Json>(line).ok())
