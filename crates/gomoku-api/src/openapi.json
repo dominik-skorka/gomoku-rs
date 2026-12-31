@@ -644,7 +644,7 @@
             "type": "string"
           },
           "released": {
-            "description": "The date of the first release.",
+            "description": "The date of the last incompatible change.",
             "format": "date",
             "type": "string"
           },
@@ -696,7 +696,7 @@
     },
     "responses": {
       "UnknownBrain": {
-        "description": "No brain has this name (code `unknown_brain`).",
+        "description": "No brain has this name (code `unknown_brain`, or `not_found` if the name in the path is not UTF-8).",
         "content": {
           "application/problem+json": {
             "schema": {

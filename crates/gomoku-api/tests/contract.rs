@@ -196,6 +196,12 @@ async fn a_reply_that_does_not_fit_is_found() {
     );
 }
 
+fn request_schema(operation: &Value) -> &Value {
+    let schema = &operation["requestBody"]["content"]["application/json"]["schema"];
+    assert!(schema.is_object(), "no request body: {operation}");
+    schema
+}
+
 /// Sends the request and checks the reply against the document; the status
 /// and the body.
 async fn call(
@@ -235,6 +241,10 @@ async fn call(
         None => path,
     };
     let operation = &document["paths"][template][method.to_lowercase()];
+    if status == 200 && *body != Value::Null {
+        // What the server takes, a client must be able to send.
+        check_schema(document, request_schema(operation), body, &context);
+    }
     if operation.is_null() {
         // Not in the document, e.g. an unknown path: still the same schema.
         let schema = json!({"$ref": "#/components/schemas/Problem"});
@@ -426,6 +436,83 @@ async fn the_document_lists_every_code() {
     let named = text.split('`').skip(1).step_by(2);
     let listed: BTreeSet<_> = named.filter(|name| *name != "status").collect();
     assert_eq!(listed, codes);
+}
+
+/// The document and the server must agree on which requests are valid.
+#[tokio::test]
+async fn requests_are_as_described() {
+    let document = document().await;
+    let app = app("");
+    let position = json!({"board": {"size": 5}, "side_to_move": 1});
+    let with = |body: &Value, field: &str, value: Value| {
+        let mut body = body.clone();
+        body[field] = value;
+        body
+    };
+    let request = with(&position, "brain", json!("random"));
+    let settings = json!({"brain_overrides": {}});
+    let mut cases = vec![
+        ("/v1/move", request.clone(), true),
+        (
+            "/v1/move",
+            with(&request, "brain_overrides", json!({})),
+            true,
+        ),
+        (
+            "/v1/move",
+            with(&request, "brain_overrides", json!(null)),
+            true,
+        ),
+        (
+            "/v1/move",
+            with(&request, "brain_overrides", json!(1)),
+            false,
+        ),
+        ("/v1/move", with(&request, "brain", json!(1)), false),
+        ("/v1/evaluate", position.clone(), true),
+        (RANDOM, settings.clone(), true),
+        (RANDOM, json!({}), true),
+        (RANDOM, json!({"brain_overrides": null}), true),
+        (RANDOM, json!({"brain_overrides": 1}), false),
+    ];
+    for (path, body) in [("/v1/move", &request), ("/v1/evaluate", &position)] {
+        for name in body.as_object().unwrap().keys() {
+            let mut body = body.clone();
+            body.as_object_mut().unwrap().remove(name);
+            cases.push((path, body, false));
+        }
+        for (size, valid) in [(4, false), (5, true), (25, true), (26, false)] {
+            cases.push((path, with(body, "board", json!({"size": size})), valid));
+        }
+        for (cell, valid) in [(0, true), (1, true), (2, true), (3, false), (-1, false)] {
+            let mut grid = vec![vec![0; 5]; 5];
+            grid[2][2] = cell;
+            let board = json!({"size": 5, "grid": grid});
+            cases.push((path, with(body, "board", board), valid));
+        }
+        for (side, valid) in [(1, true), (2, true), (3, false)] {
+            cases.push((path, with(body, "side_to_move", json!(side)), valid));
+        }
+    }
+    for (path, body) in [
+        ("/v1/move", &request),
+        ("/v1/evaluate", &position),
+        (RANDOM, &settings),
+    ] {
+        cases.push((path, with(body, "extra", json!(1)), false));
+        let template = path.replace("/random/", "/{name}/");
+        let schema = request_schema(&document["paths"][template]["post"]);
+        let closed = &resolved(&document, schema)["additionalProperties"];
+        assert_eq!(closed, false, "{path}: unknown fields are refused");
+    }
+    for (path, body, valid) in cases {
+        let (status, _) = call(&app, &document, "POST", path, &body).await;
+        assert_eq!(status, if valid { 200 } else { 422 }, "{path}: {body}");
+        let template = path.replace("/random/", "/{name}/");
+        let schema = request_schema(&document["paths"][template]["post"]);
+        let problems = problems(&document, schema, &body);
+        assert_eq!(problems.is_empty(), valid, "{path}: {body}: {problems:?}");
+    }
 }
 
 #[tokio::test]
