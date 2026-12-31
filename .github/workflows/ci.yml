@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - name: Only a release changes the version
         if: github.event_name == 'pull_request'
-        uses: dominik-skorka/gomoku-deploy/actions/component-release@01bb15d3536f407324b4ea1fae4f712f570e869a # main
+        uses: dominik-skorka/gomoku-deploy/actions/component-release@5cd8c8956e399f7e663fc3e59d05ff06bac214c6 # main
         with:
           mode: check
       - run: cargo fmt --all --check
@@ -113,7 +113,7 @@ jobs:
       # For `publish-image`: exactly the image that was checked.
       - name: Save the checked image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: dominik-skorka/gomoku-deploy/actions/component-image@01bb15d3536f407324b4ea1fae4f712f570e869a # main
+        uses: dominik-skorka/gomoku-deploy/actions/component-image@5cd8c8956e399f7e663fc3e59d05ff06bac214c6 # main
         with:
           mode: save
           image: ghcr.io/dominik-skorka/gomoku-api-rust
@@ -129,7 +129,7 @@ jobs:
     permissions:
       packages: write
     steps:
-      - uses: dominik-skorka/gomoku-deploy/actions/component-image@01bb15d3536f407324b4ea1fae4f712f570e869a # main
+      - uses: dominik-skorka/gomoku-deploy/actions/component-image@5cd8c8956e399f7e663fc3e59d05ff06bac214c6 # main
         with:
           mode: publish
           image: ghcr.io/dominik-skorka/gomoku-api-rust
@@ -153,7 +153,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test-results
-      - uses: dominik-skorka/gomoku-deploy/actions/component-release@01bb15d3536f407324b4ea1fae4f712f570e869a # main
+      - uses: dominik-skorka/gomoku-deploy/actions/component-release@5cd8c8956e399f7e663fc3e59d05ff06bac214c6 # main
         with:
           mode: publish
           image: ghcr.io/dominik-skorka/gomoku-api-rust

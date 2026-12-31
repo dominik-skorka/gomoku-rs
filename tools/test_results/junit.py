@@ -23,6 +23,8 @@ RESULT = re.compile(r"test (?P<name>.+?) \.\.\. (?P<result>ok|FAILED|ignored)(?:
 END = re.compile(
     r"test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored; .* finished in ([\d.]+)s$",
 )
+# `cargo test` adds it to the name in the list of results only.
+SHOULD_PANIC = " - should panic"
 DETAILS = re.compile(r"---- (?P<name>.+) stdout ----$")
 # What XML 1.0 cannot hold.
 FORBIDDEN = re.compile(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
@@ -39,6 +41,10 @@ class Suite:
     counted: tuple[int, int, int] = (0, 0, 0)
     results: list[tuple[str, str, str]] = field(default_factory=list)
     details: dict[str, list[str]] = field(default_factory=dict)
+
+    def message(self, name: str) -> str:
+        lines = self.details.get(name) or self.details.get(name.removesuffix(SHOULD_PANIC), [])
+        return "\n".join(lines).strip()
 
     def count(self, result: str) -> int:
         return sum(found == result for _, found, _ in self.results)
@@ -66,7 +72,7 @@ def parse(text: str) -> list[Suite]:
     name = "unknown"
     current: Suite | None = None
     details: list[str] | None = None
-    for line in COLOUR.sub("", text).splitlines():
+    for line in FORBIDDEN.sub("?", COLOUR.sub("", text)).splitlines():
         if program := PROGRAM.match(line):
             name = program_name(program)
         elif (start := START.match(line)) and details is None:  # also after a program that was killed
@@ -109,7 +115,7 @@ def junit(suites: list[Suite]) -> ET.ElementTree:
                 ET.SubElement(case, "skipped", message=reason)
             elif result == "FAILED":
                 failure = ET.SubElement(case, "failure", message="failed")
-                failure.text = FORBIDDEN.sub("?", "\n".join(suite.details.get(name, [])).strip())
+                failure.text = suite.message(name)
         if problem := suite.problem():
             ET.SubElement(element, "system-err").text = problem
     tree = ET.ElementTree(root)

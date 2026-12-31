@@ -173,3 +173,5 @@ release gives that same image its version as a second name.
 A release has the file `test-results.zip`: the result of every test, documentation tests
 included, as JUnit XML, from the CI run that published it. `tools/test_results/junit.py` makes it
 from the output of `cargo test`; every CI run has it as the artifact `test-results`.
+Once a version is published, rerun at most the job `release`: a new test run makes another file, and
+that job then fails because it is not the published one.

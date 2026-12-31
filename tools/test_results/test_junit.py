@@ -74,6 +74,14 @@ class JunitTest(unittest.TestCase):
         self.assertEqual((root.get("tests"), root.get("failures")), ("2", "1"))
         self.assertIn("1 < 2 & ?", root.find(".//failure").text)
 
+    def test_a_test_that_should_panic_and_does_not(self) -> None:
+        log = FAILED.replace("test stops ... FAILED", "test stops - should panic ... FAILED")
+        self.assertIn("1 < 2", self.convert(log)[1].find(".//failure").text)
+
+    def test_characters_that_xml_cannot_hold(self) -> None:
+        status, root = self.convert(PASSED.replace("takes a minute", "takes \x07 a minute"))
+        self.assertEqual((status, root.find(".//skipped").get("message")), (0, "takes ? a minute"))
+
     def test_a_program_that_was_killed(self) -> None:
         status, root = self.convert(FAILED.split("\nfailures:")[0] + PASSED)
         self.assertEqual(status, 1)
