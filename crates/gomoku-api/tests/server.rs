@@ -120,7 +120,7 @@ async fn a_request_that_waits_too_long_is_told_that_the_server_is_busy() {
         assert_eq!(reply.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(reply.headers()[header::RETRY_AFTER], "5");
         assert!(after > SEARCH_TIME, "refused after {after:?}");
-        assert_eq!(json_of(reply).await["detail"]["error"], "server_busy");
+        assert_eq!(json_of(reply).await["code"], "server_busy");
     }
     // One that ran, one that waited for it, and two that waited in vain.
     assert_eq!(served, 2);
@@ -191,22 +191,20 @@ async fn unknown_paths_and_methods() {
     let app = app(1);
     let response = send(&app, get("/v1/nothing")).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(json_of(response).await, json!({"detail": "Not Found"}));
+    assert_eq!(json_of(response).await["code"], "not_found");
     let mut wrong_method = post_move(String::new());
     *wrong_method.method_mut() = Method::PUT;
     let response = send(&app, wrong_method).await;
     assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(response.headers()[header::ALLOW], "POST");
-    let detail = json!({"detail": "Method Not Allowed"});
-    assert_eq!(json_of(response).await, detail);
+    assert_eq!(json_of(response).await["code"], "method_not_allowed");
 }
 
 #[tokio::test]
 async fn a_huge_body_is_refused() {
     let response = send(&app(1), post_move(" ".repeat((256 << 10) + 1))).await;
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    let detail = json!({"detail": "request body too large"});
-    assert_eq!(json_of(response).await, detail);
+    assert_eq!(json_of(response).await["code"], "body_too_large");
 }
 
 #[tokio::test]
@@ -261,7 +259,7 @@ async fn brain_names_in_a_path_are_decoded() {
 
     let response = send(&app, get("/v1/brains/%FF/settings")).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(json_of(response).await, json!({"detail": "Not Found"}));
+    assert_eq!(json_of(response).await["code"], "not_found");
 }
 
 #[tokio::test]
@@ -454,21 +452,19 @@ async fn settings_that_do_not_fit_are_named() {
         let context = format!("{brain}, {overrides}");
         let (status, reply) = checked(&app, brain, &overrides).await;
         assert_eq!(status, 422, "{context}: {reply}");
-        let detail = &reply["detail"];
-        assert_eq!(detail["error"], "invalid_brain_overrides", "{context}");
-        let mut named = detail["fields"].clone();
+        assert_eq!(reply["code"], "invalid_brain_overrides", "{context}");
+        let mut named = reply["fields"].clone();
         named
             .as_array_mut()
             .unwrap()
             .sort_by_key(ToString::to_string);
         assert_eq!(named, fields, "{context}");
 
-        // A move with them is refused with the same words.
+        // A move with them is refused in the same way.
         let body = json!({"board": {"size": 5}, "side_to_move": 1, "brain": brain,
                           "brain_overrides": overrides});
         let refused = json_of(send(&app, post_move(body.to_string())).await).await;
-        assert_eq!(refused["detail"]["message"], detail["message"], "{context}");
-        assert!(refused["detail"].get("fields").is_none(), "{context}");
+        assert_eq!(refused, reply, "{context}");
     }
 }
 
@@ -479,12 +475,12 @@ async fn a_question_about_settings_that_cannot_be_answered() {
     for brain in ["none", "mcts", "alphabeta_basic"] {
         let (status, reply) = checked(&app, brain, &json!({})).await;
         assert_eq!(status, 404, "{brain}");
-        assert_eq!(reply["detail"]["error"], "unknown_brain", "{brain}");
+        assert_eq!(reply["code"], "unknown_brain", "{brain}");
     }
     let (status, reply) = checked(&app, "broken", &json!({"depth": 1})).await;
     assert_eq!(status, 422);
-    assert_eq!(reply["detail"]["error"], "brain_resolution_failed");
-    assert!(reply["detail"].get("fields").is_none(), "not the client's");
+    assert_eq!(reply["code"], "brain_resolution_failed");
+    assert!(reply.get("fields").is_none(), "not the client's");
 
     let path = "/v1/brains/quick/settings";
     for (body, kind, field) in [
@@ -497,9 +493,9 @@ async fn a_question_about_settings_that_cannot_be_answered() {
     ] {
         let response = send(&app, post(path, body.to_string())).await;
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-        let issue = &json_of(response).await["detail"][0];
-        assert_eq!(issue["type"], kind);
-        assert_eq!(issue["loc"], json!(["body", field]));
+        let issue = &json_of(response).await["errors"][0];
+        assert_eq!(issue["code"], kind);
+        assert_eq!(issue["pointer"], format!("#/{field}"));
     }
     let response = send(&app, post("/v1/brains/%FF/settings", "{}".into())).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);

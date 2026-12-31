@@ -2,27 +2,21 @@
 //! `POST /v1/brains/{name}/settings`, validated like Python's `MoveRequest`,
 //! `EvaluateRequest` and `BrainSettingsRequest`.
 //!
-//! The reply to an invalid body lists every problem with pydantic's error
-//! type and location, in Python's field order. A `serde` derive stops at the
+//! The reply to an invalid body lists every problem with its place and
+//! pydantic's error type, in Python's field order. A `serde` derive stops at the
 //! first problem, so the fields are read by hand from the parsed JSON.
 
-use gomoku_core::settings::{lax_bool, lax_usize};
+use gomoku_core::settings::lax_usize;
 use gomoku_core::{Board, MAX_BOARD_SIZE, MIN_BOARD_SIZE, Move, Stone};
 use serde_json::{Map, Value, json};
 
-use crate::error::{ApiError, Issue};
+use crate::error::{ApiError, InvalidField};
 
 /// Python's default for `board.size`.
 const DEFAULT_SIZE: usize = 15;
 
 /// The top-level fields of a move request; any other is an error.
-const FIELDS: [&str; 5] = [
-    "board",
-    "side_to_move",
-    "brain",
-    "brain_overrides",
-    "diagnostics",
-];
+const FIELDS: [&str; 4] = ["board", "side_to_move", "brain", "brain_overrides"];
 
 /// A valid request for a move.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,10 +48,6 @@ impl MoveRequest {
             name.map(str::to_owned)
         });
         let overrides = issues.overrides(&mut fields);
-        // Move diagnostics are not ported: the flag is checked and ignored.
-        if let Some(kind) = fields.get("diagnostics").and_then(bool_issue) {
-            issues.add(kind, &["diagnostics".into()], "expected a boolean");
-        }
         issues.unknown_fields(&fields, &FIELDS);
 
         // A field that could not be read has left an issue.
@@ -134,12 +124,12 @@ impl EvaluateRequest {
 
 /// The problems found so far, in Python's order.
 #[derive(Default)]
-struct Issues(Vec<Issue>);
+struct Issues(Vec<InvalidField>);
 
 impl Issues {
     /// Adds a problem at `path` inside the body.
     fn add(&mut self, kind: &'static str, path: &[Value], msg: &str) {
-        self.0.push(issue(kind, path, msg));
+        self.0.push(InvalidField::new(kind, path, msg));
     }
 
     /// The value of a required field, or a `missing` issue.
@@ -207,10 +197,9 @@ fn json_object(content_type: Option<&str>, body: &[u8]) -> Result<Map<String, Va
             "expected a JSON object with content type application/json",
         ));
     }
-    let json: Value = serde_json::from_slice(body).map_err(|error| {
-        let position = json!(error_position(body, &error));
-        invalid_body("json_invalid", &[position], &error.to_string())
-    })?;
+    // The text of the error names the line and the column.
+    let json: Value = serde_json::from_slice(body)
+        .map_err(|error| invalid_body("json_invalid", &[], &error.to_string()))?;
     let Value::Object(fields) = json else {
         return Err(invalid_body(
             "model_attributes_type",
@@ -221,18 +210,8 @@ fn json_object(content_type: Option<&str>, body: &[u8]) -> Result<Map<String, Va
     Ok(fields)
 }
 
-fn issue(kind: &'static str, path: &[Value], msg: &str) -> Issue {
-    let mut loc = vec![json!("body")];
-    loc.extend_from_slice(path);
-    Issue {
-        kind,
-        loc,
-        msg: msg.to_owned(),
-    }
-}
-
 fn invalid_body(kind: &'static str, path: &[Value], msg: &str) -> ApiError {
-    ApiError::InvalidBody(vec![issue(kind, path, msg)])
+    ApiError::InvalidBody(vec![InvalidField::new(kind, path, msg)])
 }
 
 /// `application/json` or `application/*+json`, as `FastAPI` decides it.
@@ -244,25 +223,8 @@ fn is_json(content_type: &str) -> bool {
     })
 }
 
-/// Byte offset of a JSON error. `serde_json` counts the bytes of the line
-/// read so far: past the unexpected byte, or all of them at the end of input.
-fn error_position(body: &[u8], error: &serde_json::Error) -> usize {
-    let line_start: usize = body
-        .split_inclusive(|&byte| byte == b'\n')
-        .take(error.line().saturating_sub(1))
-        .map(<[u8]>::len)
-        .sum();
-    let read = line_start + error.column();
-    if error.is_eof() {
-        read
-    } else {
-        read.saturating_sub(1)
-    }
-}
-
 /// The board of the request; `None` when an issue was added. Keys other
-/// than `size` and `grid` (Python's clients also send `occupied`) are
-/// ignored.
+/// than `size` and `grid` are ignored, as in Python.
 fn read_board(board: &Map<String, Value>, issues: &mut Issues) -> Option<Board> {
     let size = match board.get("size").map_or(Ok(DEFAULT_SIZE), board_size) {
         Ok(size) => Some(size),
@@ -414,36 +376,14 @@ fn lax_int(value: &Value) -> Result<LaxInt, (&'static str, &'static str)> {
     }
 }
 
-/// pydantic's error type for a value that is not a lax boolean.
-fn bool_issue(value: &Value) -> Option<&'static str> {
-    let scalar = match value {
-        Value::Bool(_) => return None,
-        Value::Number(number) => match number.as_i64() {
-            Some(n) => toml::Value::Integer(n),
-            None => toml::Value::Float(number.as_f64().unwrap_or(f64::NAN)),
-        },
-        Value::String(text) => toml::Value::String(text.clone()),
-        Value::Null | Value::Array(_) | Value::Object(_) => return Some("bool_type"),
-    };
-    if lax_bool(&scalar).is_some() {
-        return None;
-    }
-    let fraction = scalar.as_float().is_some_and(|f| f.fract() != 0.0);
-    Some(if fraction {
-        "bool_type"
-    } else {
-        "bool_parsing"
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn issues(body: &Value) -> Vec<(&'static str, Vec<Value>)> {
+    fn issues(body: &Value) -> Vec<(&'static str, String)> {
         match MoveRequest::parse(Some("application/json"), body.to_string().as_bytes()) {
             Err(ApiError::InvalidBody(issues)) => {
-                issues.into_iter().map(|i| (i.kind, i.loc)).collect()
+                issues.into_iter().map(|i| (i.code, i.pointer)).collect()
             }
             other => panic!("expected an invalid body, got {other:?}"),
         }
@@ -456,7 +396,7 @@ mod tests {
     #[test]
     fn a_grid_must_have_the_board_s_shape() {
         let grid = |rows: usize, cols: usize| vec![vec![0; cols]; rows];
-        let whole = vec![json!("body"), json!("board"), json!("grid")];
+        let whole = "#/board/grid".to_owned();
         for rows in [1, 4, 6] {
             let found = issues(&with_grid(&json!(grid(rows, 5))));
             assert_eq!(found, [("grid_shape", whole.clone())], "{rows} rows");
@@ -465,7 +405,7 @@ mod tests {
             let mut uneven = grid(5, 5);
             uneven[1] = vec![0; cols];
             uneven[3] = vec![0; cols];
-            let row = |r: usize| ("grid_shape", [whole.clone(), vec![json!(r)]].concat());
+            let row = |r: usize| ("grid_shape", format!("{whole}/{r}"));
             assert_eq!(issues(&with_grid(&json!(uneven))), [row(1), row(3)]);
         }
     }
@@ -508,22 +448,5 @@ mod tests {
         assert_eq!(request.board.stone_count(), 2);
         assert_eq!(request.board.get(1, 3), Some(Stone::Black));
         assert_eq!(request.board.get(4, 0), Some(Stone::White));
-    }
-
-    #[test]
-    fn json_errors_point_at_the_byte() {
-        for (body, position) in [
-            ("{", 1),
-            ("{\n  \"a\": x}", 9),
-            ("[1] 2", 4),
-            ("\n\n[1,", 5),
-        ] {
-            let error = serde_json::from_str::<Value>(body).unwrap_err();
-            assert_eq!(
-                error_position(body.as_bytes(), &error),
-                position,
-                "{body:?}"
-            );
-        }
     }
 }

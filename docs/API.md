@@ -1,6 +1,6 @@
 # REST API
 
-`gomoku-api` answers move requests over HTTP like Python's `gomoku-api`, on
+`gomoku-api` answers move requests over HTTP, on
 <http://127.0.0.1:8000> (`--host` and `--port` change it). It reads the same
 `gomoku.toml` as `gomoku`, found the same way.
 
@@ -18,21 +18,67 @@ curl -s http://127.0.0.1:8000/v1/move -H 'Content-Type: application/json' -d '{
   "side_to_move": 2,
   "brain": "alphabeta",
   "brain_overrides": {"depth": 4}}'
-# {"move":{"row":1,"col":2,"position":"C2"},"brain":"alphabeta","diagnostics":null,"settings":{"depth":4,...},"engine":{"name":"gomoku-rs",...}}
+# {"move":{"row":1,"col":2,"position":"C2"},"brain":"alphabeta","settings":{"depth":4,...},"engine":{"name":"gomoku-rs",...}}
 ```
 
 ## Endpoints
 
 | Endpoint | Request | Reply |
 |---|---|---|
-| `POST /v1/move` | `board` (`size` 5-25, default 15; `grid` of rows with 0 empty, 1 black, 2 white; no grid is an empty board), `side_to_move` (1 or 2), `brain` (a brain type or an alias), optional `brain_overrides` and `diagnostics` | 200 with `move`, `brain` (its type), `diagnostics` (always `null`), `settings` (every setting the move was played with, after `brain_overrides` and the time cap, except those only the server may choose; the `fallback` of a `threat` brain is always complete) and `engine` (as below); 404 for an unknown brain; 422 for an invalid request |
+| `POST /v1/move` | `board` (`size` 5-25, default 15; `grid` of rows with 0 empty, 1 black, 2 white; no grid is an empty board), `side_to_move` (1 or 2), `brain` (a brain type or an alias), optional `brain_overrides` | 200 with `move`, `brain` (its type), `settings` (every setting the move was played with, after `brain_overrides` and the time cap, except those only the server may choose; the `fallback` of a `threat` brain is always complete) and `engine` (as below); 404 for an unknown brain; 422 for an invalid request |
 | `GET /v1/brains` | | 200 with `brains`: the brain types, each with `name` and `settings_schema`, the JSON Schema of its settings (limits, defaults, descriptions), from which a client can build a form |
 | `GET /v1/brains/{name}/settings` | `name`: a brain type or an alias | 200 with `name`, `type`, `settings` (what a move without `brain_overrides` plays with, `gomoku.toml` and the time cap included) and `engine` (`name` `gomoku-rs`, `version` and `revision`, the commit the server was built from or `unknown`); 404 for an unknown brain; 422 for an invalid alias |
-| `POST /v1/brains/{name}/settings` | `name` as above and optional `brain_overrides` | The question whether a move with these settings, for example those of a saved game, is possible; nothing is searched or stored. 200 with the reply of `GET`, where `settings` are those a move would report; 404 for an unknown brain; 422 when a setting is not valid here, with its dotted path in `detail.fields` (only the first one that is unknown or out of range), or for an invalid request or alias |
+| `POST /v1/brains/{name}/settings` | `name` as above and optional `brain_overrides` | The question whether a move with these settings, for example those of a saved game, is possible; nothing is searched or stored. 200 with the reply of `GET`, where `settings` are those a move would report; 404 for an unknown brain; 422 when a setting is not valid here, with its dotted path in `fields` (only the first one that is unknown or out of range), or for an invalid request or alias |
 | `POST /v1/evaluate` | `board` and `side_to_move` as for a move | 200 with `score`, the static score of the position for that side (no search); 422 for an invalid request |
 | `GET /v1` and `GET /versions` | | The API version with its path, status and release date; the list of versions |
 | `GET /v1/openapi.json` | | The OpenAPI document of these `/v1` endpoints |
 | `GET /healthz` | | `{"status": "ok"}` |
+
+## Errors
+
+Every error is a problem of [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
+with the content type `application/problem+json`:
+
+```json
+{
+  "title": "Not Found",
+  "status": 404,
+  "detail": "unknown brain \"nobody\"",
+  "code": "unknown_brain",
+  "available": ["alphabeta", "minimax", "negamax", "random", "threat"]
+}
+```
+
+A program decides by `code`; `detail` is for a person, and its text may change.
+
+| Status | `code` | When | More |
+|---|---|---|---|
+| 404 | `not_found` | No such path | |
+| 404 | `unsupported_version` | The path starts with another API version | |
+| 404 | `unknown_brain` | No brain has this name | `available`: the names a request may use |
+| 405 | `method_not_allowed` | The path does not take this method | |
+| 413 | `body_too_large` | The body has more than 256 KiB | |
+| 422 | `invalid_body` | The body is not JSON, or a field is missing, unknown or has a wrong value | `errors`: every problem with `pointer` (where, as a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901#section-6), e.g. `#/board/size`; `#` is the whole body), `code` and `detail` |
+| 422 | `invalid_side_to_move` | `side_to_move` is 0 | |
+| 422 | `board_full` | There is no empty cell | |
+| 422 | `invalid_brain_overrides` | A setting is unknown, out of range or the server's own | `fields`: the settings as dotted paths; of unknown ones and of ones out of range only the first |
+| 422 | `brain_resolution_failed` | The alias in the server's `gomoku.toml` is invalid | |
+| 429 | `rate_limit_exceeded` | More requests than the server allows | Header `Retry-After` in seconds |
+| 429 | `server_busy` | No place for a search got free in time | Header `Retry-After` in seconds |
+| 500 | `internal_error` | The search failed | |
+
+## Clients in other languages
+
+The OpenAPI document describes every reply and error, so a client can be
+generated from it. CI does that for Kotlin and Swift
+([DEVELOPMENT.md](DEVELOPMENT.md#clients)). A client must
+
+- ignore fields that it does not know, because new ones may be added;
+- treat a `code` that it does not know by its `status`, because new ones may
+  be added;
+- wait as long as `Retry-After` says after a 429.
+
+Until the first official release `v1` may still change incompatibly.
 
 ## Time limit and settings
 
@@ -40,7 +86,7 @@ A search takes at most `[api] max_time_limit_s` seconds (default 10), whatever
 brain and `brain_overrides` a request names. One search runs per CPU core, or as
 many as `[api] max_parallel_searches` says. A further request waits for its turn
 up to that time limit and one second, so an answer can take about twice the
-limit; then the reply is 429 with the error `server_busy` and `Retry-After`.
+limit; then the reply is 429 with the code `server_busy` and `Retry-After`.
 With `max_time_limit_s = 0` it waits without end. The `probe_threads` of a
 request are cut to the server's own value for that brain, which is what the
 settings in the reply show.
@@ -68,8 +114,8 @@ directly or if the proxy adds to the client's `X-Forwarded-For` instead of
 replacing it.
 
 Web pages of other origins cannot call the API until `cors_origins` lists them. The
-server has no authentication: keep it on the local machine. The differences
-from Python's API are listed in [PARITY.md](PARITY.md).
+server has no authentication: keep it on the local machine. What it accepts and
+plays differently from Python's API is listed in [PARITY.md](PARITY.md).
 
 ## Environment variables
 

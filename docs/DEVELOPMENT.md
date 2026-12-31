@@ -65,6 +65,25 @@ They compare the API with what the page expects and play a game on each level
 in a browser. They need Docker, and the last one a browser, installed once
 ([details](https://github.com/dominik-skorka/gomoku-deploy#take-a-newer-version-of-a-component)).
 
+## Clients
+
+To check that clients generated from the OpenAPI document compile and can use
+the server, as CI does:
+
+```bash
+tools/clients/check.sh kotlin
+tools/clients/check.sh swift
+```
+
+The script downloads [OpenAPI Generator](https://openapi-generator.tech/),
+generates the client into a temporary directory, compiles it with the small
+program in `tools/clients` and lets that play a move on the server of this
+checkout, on port 8019 (`PORT` changes it). It needs Java, for Kotlin also
+[Gradle](https://gradle.org/), for Swift also [Swift](https://www.swift.org/) 6.
+
+For a client of your own, take the `generate` commands from the script. For
+Kotlin, `--name-mappings size=size` keeps the name of the board's `size`.
+
 ## Mutation tests
 
 Coverage shows which lines the tests run, not whether a test would notice a
@@ -143,9 +162,10 @@ What it does not see:
 | `coverage.yml` (Coverage) | Pull requests that change Rust code, the parity fixtures or the coverage tools; every push to `main`; by hand | Line coverage per crate and the files with the most uncovered lines, in the run's summary; the HTML report in the `coverage` artifact. No threshold: it fails only when a test fails. The slow parity test files listed in `.config/nextest.toml` are left out |
 | `mutants.yml` (Mutation tests) | Pull requests that change `crates/` or the mutation test tools; by hand | The [mutation tests](#mutation-tests) of the changed lines, or by hand of any files, in parallel jobs of at most 45 minutes. A table per file in the run's summary. Red when a change is unnoticed or was not tried |
 | `speed.yml` (Speed check) | Pull requests that change the code of `gomoku-core` or `gomoku-brain`, the dependencies, the toolchain or the check; by hand | The [speed check](#speed-check) against the PR's base. The table is in the run's summary. Red when a benchmark needs over 5% more instructions for the same results |
+| `clients.yml` (Clients) | Pull requests and pushes to `main` that change `crates/gomoku-api` or `tools/clients`; by hand | The Kotlin and the Swift [client](#clients), each in a job of its own |
 
 `review.yml`, `match.yml`, `deny.yml`, `vulnerabilities.yml`, `coverage.yml`,
-`mutants.yml` and `speed.yml` are not required checks.
+`mutants.yml`, `speed.yml` and `clients.yml` are not required checks.
 
 By hand (Actions, Run workflow, on `main` or a branch) `review.yml`, `match.yml` and `speed.yml` take a `base` revision
 (default `origin/main`), the first two also a game count.

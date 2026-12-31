@@ -9,7 +9,7 @@
     "/v1": {
       "get": {
         "summary": "This API version",
-        "operationId": "version_home_v1_get",
+        "operationId": "getVersion",
         "tags": [
           "meta"
         ],
@@ -23,6 +23,9 @@
               }
             },
             "description": "The reply."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -30,7 +33,7 @@
     "/v1/brains": {
       "get": {
         "summary": "The brains and the JSON Schemas of their settings",
-        "operationId": "list_brains_v1_brains_get",
+        "operationId": "listBrains",
         "tags": [
           "brains"
         ],
@@ -44,6 +47,9 @@
               }
             },
             "description": "The reply."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -51,7 +57,7 @@
     "/v1/brains/{name}/settings": {
       "get": {
         "summary": "The settings a brain plays with on this server",
-        "operationId": "get_brain_settings_v1_brains__name__settings_get",
+        "operationId": "getBrainSettings",
         "tags": [
           "brains"
         ],
@@ -78,17 +84,27 @@
             "description": "The reply."
           },
           "404": {
-            "description": "No brain has this name."
+            "$ref": "#/components/responses/UnknownBrain"
           },
           "422": {
-            "description": "The alias in the server's `gomoku.toml` is invalid."
+            "description": "The alias in the server's `gomoku.toml` is invalid (code `brain_resolution_failed`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
       "post": {
         "summary": "Whether a brain can play with given settings",
         "description": "Asks what a move with these `brain_overrides` would be played with, for example with the settings of a saved game. No move is searched, and nothing is changed or stored on the server. Unlike `GET`, the reply always writes out the whole `fallback` of a `threat` brain, as `POST /v1/move` does.",
-        "operationId": "post_brain_settings_v1_brains__name__settings_post",
+        "operationId": "checkBrainSettings",
         "tags": [
           "brains"
         ],
@@ -125,10 +141,23 @@
             "description": "The reply."
           },
           "404": {
-            "description": "No brain has this name."
+            "$ref": "#/components/responses/UnknownBrain"
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
           },
           "422": {
-            "description": "The settings are not valid here: `detail.fields` names them, with dots for nested ones. Not every invalid setting has to be listed. Also for an invalid body or alias, without `fields`."
+            "description": "A setting is not valid here (code `invalid_brain_overrides`, with `fields`), the body is not a valid request (`invalid_body`), or the alias in the server's `gomoku.toml` is invalid (`brain_resolution_failed`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -137,7 +166,7 @@
       "post": {
         "summary": "The move of a brain in a position",
         "description": "The server keeps no games: every request carries the whole board. The search time is limited by the server; a request may wait for a free processor.",
-        "operationId": "post_move_v1_move_post",
+        "operationId": "chooseMove",
         "tags": [
           "moves"
         ],
@@ -163,13 +192,50 @@
             "description": "The reply."
           },
           "404": {
-            "description": "No brain has this name."
+            "$ref": "#/components/responses/UnknownBrain"
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
           },
           "422": {
-            "description": "The body is not a valid request."
+            "description": "No move can be played for this request (codes `invalid_body`, `invalid_side_to_move`, `board_full`, `invalid_brain_overrides`, `brain_resolution_failed`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "429": {
-            "description": "The client has sent more requests than the server allows, or no place for a search got free in time (error `server_busy`)."
+            "description": "The client has sent more requests than the server allows (code `rate_limit_exceeded`), or no place for a search got free in time (`server_busy`).",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before the next try.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The search failed (code `internal_error`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -178,7 +244,7 @@
       "post": {
         "summary": "The static score of a position",
         "description": "No brain and no search.",
-        "operationId": "post_evaluate_v1_evaluate_post",
+        "operationId": "evaluate",
         "tags": [
           "evaluate"
         ],
@@ -203,8 +269,21 @@
             },
             "description": "The reply."
           },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
           "422": {
-            "description": "The body is not a valid request."
+            "description": "The body is not a valid request (codes `invalid_body`, `invalid_side_to_move`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -224,24 +303,6 @@
               "type": "array"
             },
             "type": "array"
-          },
-          "occupied": {
-            "description": "Not used; accepted because Python's clients send it.",
-            "items": {
-              "maxItems": 2,
-              "minItems": 2,
-              "prefixItems": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "integer"
-                }
-              ],
-              "type": "array"
-            },
-            "type": "array",
-            "uniqueItems": true
           },
           "size": {
             "default": 15,
@@ -334,26 +395,6 @@
         ],
         "type": "object"
       },
-      "CandidateInfo": {
-        "description": "A move with its score.",
-        "properties": {
-          "move": {
-            "$ref": "#/components/schemas/Move-Output"
-          },
-          "score": {
-            "type": "number"
-          },
-          "score_type": {
-            "default": "eval",
-            "type": "string"
-          }
-        },
-        "required": [
-          "move",
-          "score"
-        ],
-        "type": "object"
-      },
       "Engine": {
         "description": "The program that answers. Other programs have brains of the same names, and the commit gives the settings of a brain their meaning.",
         "properties": {
@@ -409,7 +450,30 @@
         ],
         "type": "object"
       },
-      "Move-Output": {
+      "InvalidField": {
+        "description": "Something wrong in a request body.",
+        "type": "object",
+        "properties": {
+          "pointer": {
+            "description": "Where: a JSON Pointer as a URI fragment, e.g. `#/board/size`; `#` is the whole body.",
+            "type": "string"
+          },
+          "code": {
+            "description": "What is wrong, for a program, e.g. `missing`. New codes may be added.",
+            "type": "string"
+          },
+          "detail": {
+            "description": "What is wrong, for a person.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pointer",
+          "code",
+          "detail"
+        ]
+      },
+      "Move": {
         "description": "A cell; `row` and `col` count from 0.",
         "properties": {
           "col": {
@@ -430,107 +494,6 @@
           "row",
           "col",
           "position"
-        ],
-        "type": "object"
-      },
-      "MoveDiagnostics": {
-        "description": "How a move was chosen. This server does not send it yet.",
-        "properties": {
-          "alternative_best": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CandidateInfo"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "board_stones": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "chosen_move": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Move-Output"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "decision_path": {
-            "default": "",
-            "type": "string"
-          },
-          "eval_after": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "eval_before": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "move_number": {
-            "minimum": 1.0,
-            "type": "integer"
-          },
-          "notes": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "opp_threats": {
-            "$ref": "#/components/schemas/ThreatInfo",
-            "default": {
-              "four_threats": 0,
-              "three_threats": 0
-            }
-          },
-          "our_threats": {
-            "$ref": "#/components/schemas/ThreatInfo",
-            "default": {
-              "four_threats": 0,
-              "three_threats": 0
-            }
-          },
-          "search_stats": {
-            "$ref": "#/components/schemas/SearchStats",
-            "default": {}
-          },
-          "stone": {
-            "$ref": "#/components/schemas/Stone"
-          },
-          "think_time_ms": {
-            "default": 0,
-            "type": "integer"
-          },
-          "top_candidates": {
-            "items": {
-              "$ref": "#/components/schemas/CandidateInfo"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "move_number",
-          "stone"
         ],
         "type": "object"
       },
@@ -558,11 +521,6 @@
               }
             ]
           },
-          "diagnostics": {
-            "description": "Accepted, without effect: this server does not send diagnostics yet.",
-            "default": false,
-            "type": "boolean"
-          },
           "side_to_move": {
             "description": "The side to play: 1 black, 2 white.",
             "$ref": "#/components/schemas/Stone"
@@ -582,20 +540,9 @@
             "description": "The brain type, also when the request named an alias.",
             "type": "string"
           },
-          "diagnostics": {
-            "description": "Always null.",
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MoveDiagnostics"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "move": {
             "description": "The move.",
-            "$ref": "#/components/schemas/Move-Output"
+            "$ref": "#/components/schemas/Move"
           },
           "settings": {
             "description": "Every setting the move was played with, after `brain_overrides` and the server's time limit, except those only the server may choose.",
@@ -615,101 +562,54 @@
         ],
         "type": "object"
       },
-      "SearchStats": {
-        "description": "Counters of a search.",
+      "Problem": {
+        "description": "An error, as RFC 9457 describes it.",
+        "type": "object",
         "properties": {
-          "aspiration_resets": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "title": {
+            "description": "The phrase of the HTTP status.",
+            "type": "string"
           },
-          "depth_reached": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "status": {
+            "description": "The HTTP status.",
+            "type": "integer"
           },
-          "iterations": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "detail": {
+            "description": "What went wrong, for a person. The text may change.",
+            "type": "string"
           },
-          "nodes_searched": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "code": {
+            "description": "What went wrong, for a program: `not_found`, `method_not_allowed`, `unsupported_version`, `body_too_large`, `invalid_body`, `invalid_side_to_move`, `board_full`, `unknown_brain`, `brain_resolution_failed`, `invalid_brain_overrides`, `rate_limit_exceeded`, `server_busy` or `internal_error`. New codes may be added: treat an unknown one by its `status`.",
+            "type": "string"
           },
-          "qs_nodes_searched": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "errors": {
+            "description": "With `invalid_body`: everything that is wrong with the body.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvalidField"
+            }
           },
-          "time_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "fields": {
+            "description": "With `invalid_brain_overrides`: the settings that are refused, as dotted paths; of unknown ones and of ones out of range only the first.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
-          "tt_hits": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "tt_probes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "tt_size": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "available": {
+            "description": "With `unknown_brain`: the names a request may use.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
-        "type": "object"
+        "required": [
+          "title",
+          "status",
+          "detail",
+          "code"
+        ]
       },
       "Stone": {
         "description": "0 empty, 1 black, 2 white.",
@@ -719,40 +619,6 @@
           2
         ],
         "type": "integer"
-      },
-      "ThreatInfo": {
-        "description": "The threats of one side.",
-        "properties": {
-          "four_threats": {
-            "default": 0,
-            "type": "integer"
-          },
-          "three_threats": {
-            "default": 0,
-            "type": "integer"
-          },
-          "vcf_result": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "vct_result": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "type": "object"
       },
       "VersionInfo": {
         "description": "An API version.",
@@ -826,6 +692,48 @@
           "released"
         ],
         "type": "object"
+      }
+    },
+    "responses": {
+      "UnknownBrain": {
+        "description": "No brain has this name (code `unknown_brain`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "BodyTooLarge": {
+        "description": "The body has more than 256 KiB (code `body_too_large`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "The client has sent more requests than the server allows (code `rate_limit_exceeded`).",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait before the next try.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
       }
     }
   }

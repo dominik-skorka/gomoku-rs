@@ -2,6 +2,8 @@
 //! replies (`api_brains.json`). That file is older than the time limit of
 //! `minimax` and `negamax`, which `search_timeout.json` has.
 
+mod common;
+
 use std::fs;
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -35,15 +37,6 @@ async fn get(config: &str, path: &str) -> (u64, String) {
     (status, String::from_utf8(body.to_vec()).unwrap())
 }
 
-/// The reply without the text for people of an invalid alias.
-fn without_message(mut reply: Value) -> Value {
-    if reply["detail"]["error"] == "brain_resolution_failed" {
-        let message = reply["detail"].as_object_mut().unwrap().remove("message");
-        assert!(message.is_some_and(|text| text.is_string()));
-    }
-    reply
-}
-
 /// Adds the time limit of `minimax` and `negamax` to a reply from before it.
 fn add_time_limit(reply: &mut Value, cap: &Value, newer: &Value) {
     let brains = reply.get_mut("brains").and_then(Value::as_array_mut);
@@ -72,10 +65,11 @@ fn expected(case: &Value, newer: &Value) -> (u64, Value) {
     if let Some(Value::Array(brains)) = reply.get_mut("brains") {
         brains.retain(|brain| brain["name"] != "mcts");
     }
-    if let Some(Value::Array(available)) = reply.pointer_mut("/detail/available") {
-        available.retain(|name| name != "mcts");
+    let status = case["status"].as_u64().unwrap();
+    if status != 200 {
+        reply = common::problem(status, &reply);
     }
-    (case["status"].as_u64().unwrap(), without_message(reply))
+    (status, reply)
 }
 
 #[tokio::test]
@@ -93,16 +87,24 @@ async fn replies_match_python() {
         for name in ["defence_policy", "top_candidates", "opening_book"] {
             assert!(!text.contains(name), "{path} shows {name}");
         }
-        let mut actual = without_message(serde_json::from_str(&text).unwrap());
+        let mut actual: Value = serde_json::from_str(&text).unwrap();
         if path == "/v1/brains/mcts/settings" {
-            assert_eq!((status, &actual["detail"]["name"]), (404, &json!("mcts")));
+            assert_eq!((status, &actual["code"]), (404, &json!("unknown_brain")));
             continue;
         }
         let (expected_status, expected) = expected(case, newer);
         assert_eq!(status, expected_status, "{path}, {cap}");
+        if status != 200 {
+            assert_eq!(
+                common::without_texts(actual, &json!({})),
+                expected,
+                "{path}, {cap}"
+            );
+            continue;
+        }
         // Only Rust says which engine answers (`server.rs`).
         let engine = actual.as_object_mut().unwrap().shift_remove("engine");
-        let has_settings = path.ends_with("/settings") && status == 200;
+        let has_settings = path.ends_with("/settings");
         assert_eq!(engine.is_some(), has_settings, "{path}, {cap}");
         // As text: the order of the settings is the order in the form.
         assert_eq!(actual.to_string(), expected.to_string(), "{path}, {cap}");

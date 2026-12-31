@@ -35,8 +35,8 @@ fn v1() -> Value {
         "path": "/v1",
         "openapi": "/v1/openapi.json",
         "status": "stable",
-        // The date of Python's v1, which this server is compatible with.
-        "released": "2026-05-01",
+        // The date of its last incompatible change.
+        "released": "2026-12-31",
         "deprecated": null,
         "sunset": null,
         "successor": null,
