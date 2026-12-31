@@ -78,7 +78,8 @@ tools/clients/check.sh swift
 The script downloads [OpenAPI Generator](https://openapi-generator.tech/),
 generates the client into a temporary directory, compiles it with the small
 program in `tools/clients` and lets that play a move on the server of this
-checkout, on port 8019 (`PORT` changes it). It needs Java, for Kotlin also
+checkout, on port 8019 (`PORT` changes it). A second argument names the address
+of a server that already runs, without `/v1`, e.g. a website. It needs Java, for Kotlin also
 [Gradle](https://gradle.org/), for Swift also [Swift](https://www.swift.org/) 6.
 
 For a client of your own, take the `generate` commands from the script. For

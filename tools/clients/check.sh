@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Generates a client from the OpenAPI document of this commit, compiles it and
-# lets it play a move and read an error of the server of this commit.
+# lets it play a move and read an error of the server of this commit, or of the
+# one at URL, the address before /v1.
 #
-#   tools/clients/check.sh kotlin|swift
+#   tools/clients/check.sh kotlin|swift [URL]
 #
 # Needs Java and curl; for kotlin also Gradle, for swift also Swift 6.
 set -euo pipefail
 
-language=${1:?usage: tools/clients/check.sh kotlin|swift}
+language=${1:?usage: tools/clients/check.sh kotlin|swift [URL]}
+url=${2:-}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 document=$root/crates/gomoku-api/src/openapi.json
 
@@ -65,18 +67,20 @@ case $language in
 esac
 echo "ok    the $language client compiles"
 
-cargo build --quiet --locked --manifest-path "$root/Cargo.toml" --package gomoku-api
-target=$(cargo metadata --no-deps --format-version 1 --manifest-path "$root/Cargo.toml" |
-  sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
-url=http://127.0.0.1:${PORT:=8019}
-(cd "$root" && exec "$target/debug/gomoku-api" --port "$PORT") >"$work/server.log" 2>&1 &
-server=$!
-for _ in $(seq 50); do
-  curl --silent --fail --output /dev/null "$url/healthz" && break
-  sleep 0.1
-done
-# Otherwise something else may answer at the port.
-kill -0 "$server" 2>/dev/null || fail "no server: $(cat "$work/server.log")"
+if [ -z "$url" ]; then
+  cargo build --quiet --locked --manifest-path "$root/Cargo.toml" --package gomoku-api
+  target=$(cargo metadata --no-deps --format-version 1 --manifest-path "$root/Cargo.toml" |
+    sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
+  url=http://127.0.0.1:${PORT:=8019}
+  (cd "$root" && exec "$target/debug/gomoku-api" --port "$PORT") >"$work/server.log" 2>&1 &
+  server=$!
+  for _ in $(seq 50); do
+    curl --silent --fail --output /dev/null "$url/healthz" && break
+    sleep 0.1
+  done
+  # Otherwise something else may answer at the port.
+  kill -0 "$server" 2>/dev/null || fail "no server: $(cat "$work/server.log")"
+fi
 
 "${play[@]}" "$url" || fail "the $language client cannot use the server"
 echo "ok    the $language client plays a move and reads an error"
