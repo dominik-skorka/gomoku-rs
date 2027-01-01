@@ -56,6 +56,7 @@ Skills: `prepare-release`, `publish-release`. The parent issue is dominik-skorka
 - Keep test oracles independent of production move generation, win detection and search.
 - If a change introduces or reveals significant code duplication, point it out and propose a better solution; ask before taking that approach.
 - Use the smallest coherent change that matches the existing architecture. ADRs state alternatives, consequences and validation.
+- Do not require backward compatibility (API, config formats, saved games, own levels) before the first official release, unless the issue says so.
 
 ### Parity with the Python implementation
 
