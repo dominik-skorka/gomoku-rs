@@ -6,14 +6,15 @@
 //!
 //! A parallel probe (#68) can also be stopped before its deadline, when an
 //! earlier candidate makes its result useless (in place of Python's
-//! stop events).
+//! stop events), and any search when its result is no longer wanted
+//! ([`Decide::decide_unless_cancelled`](crate::Decide::decide_unless_cancelled)).
 //!
 //! The clock is a function returning seconds, injected like Python's
 //! `clock` argument: [`monotonic_clock`] in play, a counting clock in the
 //! parity tests, where it makes timeouts reproducible move for move.
 
 use std::fmt;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 /// The search ran out of time (Python's `SearchTimeout`): the interrupted
@@ -63,6 +64,8 @@ pub struct SearchBudget<'c> {
     clock: Clock<'c>,
     /// Set only for parallel probes; children inherit it.
     stop: Option<Stop<'c>>,
+    /// Ends the whole search once it is true; children inherit it.
+    cancel: Option<&'c AtomicBool>,
 }
 
 impl fmt::Debug for SearchBudget<'_> {
@@ -70,6 +73,7 @@ impl fmt::Debug for SearchBudget<'_> {
         f.debug_struct("SearchBudget")
             .field("deadline", &self.deadline)
             .field("stop", &self.stop)
+            .field("cancel", &self.cancel)
             .finish_non_exhaustive()
     }
 }
@@ -80,6 +84,7 @@ impl SearchBudget<'static> {
         deadline: None,
         clock: &unread_clock,
         stop: None,
+        cancel: None,
     };
 }
 
@@ -94,6 +99,7 @@ impl<'c> SearchBudget<'c> {
             deadline,
             clock,
             stop: None,
+            cancel: None,
         }
     }
 
@@ -105,11 +111,25 @@ impl<'c> SearchBudget<'c> {
             deadline: (deadline < f64::INFINITY).then_some(deadline),
             clock,
             stop: Some(stop),
+            cancel: None,
         }
     }
 
+    /// The same budget, which also ends once `cancel` is true.
+    pub(crate) fn cancelled_by(self, cancel: Option<&'c AtomicBool>) -> Self {
+        Self { cancel, ..self }
+    }
+
+    /// What [`cancelled_by`](Self::cancelled_by) set.
+    pub(crate) fn cancel(&self) -> Option<&'c AtomicBool> {
+        self.cancel
+    }
+
     fn stopped(&self) -> bool {
-        self.stop.is_some_and(Stop::is_set)
+        // The flag guards no other data, so no ordering is needed.
+        self.cancel
+            .is_some_and(|cancel| cancel.load(Ordering::Relaxed))
+            || self.stop.is_some_and(Stop::is_set)
     }
 
     /// A budget of at most `seconds` from now within this one (Python's
@@ -173,8 +193,8 @@ impl<'c> SearchBudget<'c> {
         }
     }
 
-    /// Whether the deadline has passed (`clock() >= deadline`), or the
-    /// parallel probe this budget belongs to has been stopped. Reads the
+    /// Whether the deadline has passed (`clock() >= deadline`), or the search
+    /// or parallel probe this budget belongs to has been stopped. Reads the
     /// clock once if there is a deadline, never otherwise or once stopped.
     #[must_use]
     pub fn expired(&self) -> bool {
@@ -192,10 +212,10 @@ impl<'c> SearchBudget<'c> {
 
     /// Seconds left before the deadline, never negative (Python's
     /// `remaining`: `max(0, deadline - clock())`); infinite without a
-    /// deadline; 0 once a parallel probe has been stopped.
+    /// deadline; 0 once the search or a parallel probe has been stopped.
     ///
     /// Reads the clock once, also on a budget without a deadline, as Python
-    /// does; a stopped probe's budget does not read it.
+    /// does; a stopped budget does not read it.
     ///
     /// # Examples
     ///
@@ -248,23 +268,30 @@ impl<'c> SearchBudget<'c> {
 /// The result of `search` at `depth`, or at the last depth it finished within
 /// `budget` (Python's `deepen`).
 ///
-/// Depth 1 gets no deadline, so there is always a result. Without a deadline
-/// only `depth` itself is searched.
+/// Depth 1 gets no deadline, so there is always a result unless the search is
+/// cancelled. Without a deadline only `depth` itself is searched.
+///
+/// # Errors
+///
+/// [`SearchTimeout`] when the search was cancelled before it had a result.
 pub(crate) fn deepen<T>(
     depth: u8,
     budget: SearchBudget<'_>,
     mut search: impl FnMut(u8, SearchBudget<'_>) -> Result<T, SearchTimeout>,
-) -> T {
+) -> Result<T, SearchTimeout> {
     let first = if budget.deadline.is_none() { depth } else { 1 };
-    let mut result =
-        search(first, SearchBudget::UNLIMITED).expect("a search without a deadline ends");
+    let endless = SearchBudget {
+        deadline: None,
+        ..budget
+    };
+    let mut result = search(first, endless)?;
     for deeper in first + 1..=depth {
         match search(deeper, budget) {
             Ok(finished) => result = finished,
             Err(SearchTimeout) => break,
         }
     }
-    result
+    Ok(result)
 }
 
 /// A monotonic clock in seconds since this call, for play.
@@ -374,6 +401,53 @@ mod tests {
         assert_eq!(reads.get(), 2);
         assert!(!earlier.expired() && !same.expired());
         assert_eq!(earlier.remaining(), f64::INFINITY);
+    }
+
+    #[test]
+    fn a_cancelled_budget_has_no_time_left_and_reads_no_clock() {
+        let reads = Cell::new(0);
+        let clock = counting(&reads);
+        let cancel = AtomicBool::new(false);
+        let open = SearchBudget::start(0.0, &clock).cancelled_by(Some(&cancel));
+        let timed = SearchBudget::start(100.0, &clock).cancelled_by(Some(&cancel)); // read 1
+        let budgets = [open, timed, timed.child(50.0), timed.shortened(1.0)]; // read 2
+        assert!(budgets.iter().all(|budget| !budget.expired())); // reads 3-5
+        cancel.store(true, Ordering::Relaxed);
+        for budget in budgets {
+            assert_eq!(budget.checkpoint(), Err(SearchTimeout));
+            assert_eq!(budget.remaining(), 0.0);
+        }
+        assert_eq!(reads.get(), 5);
+    }
+
+    /// The clock is a function and cannot be shown.
+    #[test]
+    fn debug_shows_what_ends_a_budget() {
+        let clock = || 1.0;
+        let cancel = AtomicBool::new(true);
+        let budget = SearchBudget::start(2.0, &clock).cancelled_by(Some(&cancel));
+        assert_eq!(
+            format!("{budget:?}"),
+            "SearchBudget { deadline: Some(3.0), stop: None, cancel: Some(true), .. }"
+        );
+    }
+
+    #[test]
+    fn deepening_ends_without_a_result_only_when_cancelled() {
+        let clock = || 0.0;
+        let cancel = AtomicBool::new(false);
+        for seconds in [0.0, 5.0] {
+            let budget = SearchBudget::start(seconds, &clock).cancelled_by(Some(&cancel));
+            let run = || {
+                deepen(3, budget, |depth, budget| {
+                    budget.checkpoint().map(|()| depth)
+                })
+            };
+            cancel.store(false, Ordering::Relaxed);
+            assert_eq!(run(), Ok(3), "{seconds}");
+            cancel.store(true, Ordering::Relaxed);
+            assert_eq!(run(), Err(SearchTimeout), "{seconds}");
+        }
     }
 
     #[test]

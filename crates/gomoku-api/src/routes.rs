@@ -2,7 +2,8 @@
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, PathRejection};
@@ -11,14 +12,15 @@ use axum::http::{HeaderMap, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
 use axum::{Json, Router, middleware};
+use gomoku_brain::Choice;
 use gomoku_brain::evaluate::{PatternWeights, evaluate};
 use gomoku_core::Move;
 use gomoku_core::settings::{Settings, SettingsError};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::error::ApiError;
+use crate::places::Places;
 use crate::proxies::TrustedProxies;
 use crate::rate_limit::{self, Client, Limit, RateLimiter};
 use crate::request::{EvaluateRequest, MoveRequest, SettingsRequest};
@@ -28,16 +30,12 @@ use crate::{brains, cors, request_id, versions};
 /// less than a third of it.
 const MAX_BODY: usize = 256 * 1024;
 
-/// How much longer than the time limit a request waits for a place.
-const WAIT_MARGIN: Duration = Duration::from_secs(1);
-
 /// What every request shares.
 #[derive(Debug, Clone)]
 struct AppState {
     settings: Arc<Settings>,
     engine: Engine,
-    /// One permit per search that may run at the same time.
-    searches: Arc<Semaphore>,
+    searches: Arc<Places>,
     /// `[api] rate_limit_compute`.
     move_limit: Arc<RateLimiter>,
 }
@@ -113,7 +111,8 @@ struct EvaluateReply {
 /// moves are searched at the same time, unless `[api] max_parallel_searches`
 /// says otherwise; further requests wait their turn, and get a 429 if it does
 /// not come soon after the time limit of a search. That limit starts when the
-/// search does. `revision` is the
+/// search does. One client gets a share of the places, `[api]
+/// max_searches_per_client`. A search stops when its client goes away. `revision` is the
 /// commit the server was built from, if known; clients see it with the
 /// settings of a brain.
 ///
@@ -153,7 +152,7 @@ pub fn router(
     let proxies = Arc::new(TrustedProxies::parse(&api.trusted_proxies)?);
     let cors = cors::layer(&api.cors_origins)?;
     let permits = NonZeroUsize::new(api.max_parallel_searches).unwrap_or(parallel_searches);
-    let permits = permits.get().min(Semaphore::MAX_PERMITS);
+    let per_client = NonZeroUsize::new(api.max_searches_per_client);
 
     // Every endpoint counts on its own; a wrong method does not count.
     let limited = |endpoint: MethodRouter<AppState>| {
@@ -187,7 +186,7 @@ pub fn router(
         .with_state(AppState {
             settings: Arc::new(settings),
             engine: Engine::new(revision),
-            searches: Arc::new(Semaphore::new(permits)),
+            searches: Arc::new(Places::new(permits, per_client)),
             move_limit: Arc::new(RateLimiter::new(move_limits)),
         });
     Ok(match cors {
@@ -295,24 +294,14 @@ async fn evaluate_board(
     Ok(Json(EvaluateReply { score }))
 }
 
-/// A place for a search. A search ends a little after `time_limit_s`, so one
-/// that runs now has made room before the wait ends (0: no limit, wait as long
-/// as it takes). Not a 503, after which a proxy would take the whole server
-/// for broken.
-async fn place(
-    searches: Arc<Semaphore>,
-    time_limit_s: f64,
-) -> Result<OwnedSemaphorePermit, ApiError> {
-    let place = searches.acquire_owned();
-    let place = if time_limit_s > 0.0 {
-        let wait = Duration::from_secs_f64(time_limit_s) + WAIT_MARGIN;
-        tokio::time::timeout(wait, place)
-            .await
-            .map_err(|_| ApiError::ServerBusy)?
-    } else {
-        place.await
-    };
-    Ok(place.expect("the semaphore is never closed"))
+/// Sets the flag when it is dropped: with the request, when the client goes
+/// away.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 async fn choose_move(
@@ -336,16 +325,21 @@ async fn choose_move(
         state.settings.api.max_time_limit_s,
     )?;
 
-    let permit = place(state.searches, state.settings.api.max_time_limit_s).await?;
+    let time_limit_s = state.settings.api.max_time_limit_s;
+    let place = state.searches.take(client, time_limit_s).await?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _cancel = CancelOnDrop(Arc::clone(&cancel));
     let search = tokio::task::spawn_blocking(move || {
-        // Held by the search, not by the request: a client that goes away
-        // does not stop the search, so its slot stays taken.
-        let _permit = permit;
+        // Held by the search, not by the request: when the client goes away,
+        // the place is free once the search has stopped.
+        let _place = place;
         spec.build(None)
-            .get_move(&request.board, request.side_to_move)
+            .decide_unless_cancelled(&request.board, request.side_to_move, &cancel)
     });
     match search.await {
-        Ok(mv) => Ok(Json(MoveReply {
+        // Cancelled only when this function is no longer there to see it.
+        Ok(None) => Err(ApiError::Internal),
+        Ok(Some(Choice { mv, .. })) => Ok(Json(MoveReply {
             mv,
             brain: spec.brain_type(),
             settings: brains::played_settings(spec),

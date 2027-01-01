@@ -78,7 +78,8 @@ generated from it. CI does that for Kotlin and Swift
   be added;
 - wait as long as `Retry-After` says after a 429.
 
-Until the first official release `v1` may still change incompatibly.
+`v1` may still change incompatibly until the first official release or the first
+published app, whichever comes first.
 
 ## Time limit and settings
 
@@ -87,7 +88,20 @@ brain and `brain_overrides` a request names. One search runs per CPU core, or as
 many as `[api] max_parallel_searches` says. A further request waits for its turn
 up to that time limit and one second, so an answer can take about twice the
 limit; then the reply is 429 with the code `server_busy` and `Retry-After`.
-With `max_time_limit_s = 0` it waits without end. The `probe_threads` of a
+With `max_time_limit_s = 0` it waits without end.
+
+One client address gets half of these places, at least one, or as many as
+`[api] max_searches_per_client` says. Its further requests wait for its own
+earlier ones first, within the same time, so a client that sends many does not
+keep the others from being served. Clients that share an address, such as
+players in one home or behind an unlisted proxy ([below](#rate-limits-and-access)),
+share its places.
+
+A client that no longer needs a move closes the connection: the search stops and
+its place is free again at once. Send nothing after the request on that
+connection: with further bytes unread, the server does not notice that it closed.
+
+The `probe_threads` of a
 request are cut to the server's own value for that brain, which is what the
 settings in the reply show.
 
@@ -125,7 +139,8 @@ Python's server:
 | Variable | Example |
 |---|---|
 | `GOMOKU_API__MAX_TIME_LIMIT_S` | `5` |
-| `GOMOKU_API__MAX_PARALLEL_SEARCHES` | `2` |
+| `GOMOKU_API__MAX_PARALLEL_SEARCHES` | `4` |
+| `GOMOKU_API__MAX_SEARCHES_PER_CLIENT` | `2` |
 | `GOMOKU_API__RATE_LIMIT_DEFAULT` | `240/minute`; empty for no limit |
 | `GOMOKU_API__RATE_LIMIT_COMPUTE` | `60/minute`; empty for no limit |
 | `GOMOKU_API__CORS_ORIGINS` | `["http://localhost:5173"]` (JSON) |
@@ -158,8 +173,8 @@ gomoku-api-rust` checks a built image, as CI does.
 ## Play in the browser
 
 The page of the website, [gomoku-web](https://github.com/dominik-skorka/gomoku-web),
-plays on `gomoku-api` and on the Python server. The whole site, with both
-servers, is run by [gomoku-deploy](https://github.com/dominik-skorka/gomoku-deploy).
+plays on `gomoku-api`. The whole site is run by
+[gomoku-deploy](https://github.com/dominik-skorka/gomoku-deploy).
 
 To try the page with a server from this repository, you need
 [Node.js](https://nodejs.org/) 22.12 or later and

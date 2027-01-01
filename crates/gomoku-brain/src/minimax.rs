@@ -5,9 +5,11 @@
 //! `±(100_000 + depth)` at once; leaves are scored by the evaluator; ties
 //! keep the first candidate. With a time limit the last depth finished counts.
 
+use std::sync::atomic::AtomicBool;
+
 use gomoku_core::{Board, Move, Player, Stone};
 
-use crate::decision_path::Decide;
+use crate::decision_path::{Choice, Decide, unless_cancelled};
 use crate::error::BrainError;
 use crate::search::{TimedSearchSettings, WIN, check_depth, check_side, play};
 use crate::search_budget::{Clock, SearchBudget, SearchTimeout, deepen, monotonic_clock};
@@ -103,11 +105,24 @@ impl<E: Evaluator, G: MoveGenerator> MinimaxBrain<E, G> {
         stone: Stone,
         clock: Clock<'_>,
     ) -> Result<Move, BrainError> {
+        self.run(board, stone, clock, None)
+    }
+
+    /// [`choose_with_clock`](Self::choose_with_clock);
+    /// [`BrainError::Timeout`] when `cancel` ended it before it had a move.
+    fn run(
+        &self,
+        board: &Board,
+        stone: Stone,
+        clock: Clock<'_>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Move, BrainError> {
         check_side(board, stone)?;
-        let budget = SearchBudget::start(self.time_limit_s, clock);
+        let budget = SearchBudget::start(self.time_limit_s, clock).cancelled_by(cancel);
         deepen(self.depth, budget, |depth, budget| {
             self.minimax(board, depth, stone, stone, budget)
         })
+        .map_err(|SearchTimeout| BrainError::Timeout)?
         .1
         .ok_or(BrainError::NoMove)
     }
@@ -172,7 +187,20 @@ impl<E: Evaluator, G: MoveGenerator> Player for MinimaxBrain<E, G> {
 }
 
 /// No decision paths: [`Decide::decide`] reports `None`.
-impl<E: Evaluator, G: MoveGenerator> Decide for MinimaxBrain<E, G> {}
+impl<E: Evaluator, G: MoveGenerator> Decide for MinimaxBrain<E, G> {
+    fn decide_unless_cancelled(
+        &mut self,
+        board: &Board,
+        stone: Stone,
+        cancel: &AtomicBool,
+    ) -> Option<Choice> {
+        let clock = monotonic_clock();
+        let found = self
+            .run(board, stone, &clock, Some(cancel))
+            .map(|mv| Choice { mv, path: None });
+        unless_cancelled("minimax", cancel, found)
+    }
+}
 
 #[cfg(test)]
 mod tests {

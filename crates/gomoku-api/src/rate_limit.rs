@@ -160,6 +160,12 @@ impl Counter {
 pub struct Client(Option<IpAddr>);
 
 impl Client {
+    /// The client at an address.
+    #[cfg(test)]
+    pub(crate) fn at(address: impl Into<IpAddr>) -> Self {
+        Self(Some(address.into()))
+    }
+
     /// The client behind the connection from `peer`. A trusted proxy names
     /// its client in `X-Forwarded-For`. From another peer the header is
     /// ignored: a client could avoid the limits by changing it.

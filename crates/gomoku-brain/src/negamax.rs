@@ -3,9 +3,11 @@
 //! Port of `gomoku_brain/negamax.py`: minimax with the score negated at each
 //! ply, with the same win scores, leaf evaluation, tie-break and time limit.
 
+use std::sync::atomic::AtomicBool;
+
 use gomoku_core::{Board, Move, Player, Stone};
 
-use crate::decision_path::Decide;
+use crate::decision_path::{Choice, Decide, unless_cancelled};
 use crate::error::BrainError;
 use crate::search::{SearchOutcome, TimedSearchSettings, WIN, check_depth, check_side, play};
 use crate::search_budget::{Clock, SearchBudget, SearchTimeout, deepen, monotonic_clock};
@@ -111,12 +113,25 @@ impl<E: Evaluator, G: MoveGenerator> NegamaxBrain<E, G> {
         stone: Stone,
         clock: Clock<'_>,
     ) -> Result<SearchOutcome, BrainError> {
+        self.run(board, stone, clock, None)
+    }
+
+    /// [`search_with_clock`](Self::search_with_clock);
+    /// [`BrainError::Timeout`] when `cancel` ended it before it had a move.
+    fn run(
+        &self,
+        board: &Board,
+        stone: Stone,
+        clock: Clock<'_>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<SearchOutcome, BrainError> {
         check_side(board, stone)?;
         let mut nodes = 0;
-        let budget = SearchBudget::start(self.time_limit_s, clock);
+        let budget = SearchBudget::start(self.time_limit_s, clock).cancelled_by(cancel);
         let (score, best_move) = deepen(self.depth, budget, |depth, budget| {
             self.negamax(board, depth, stone, &mut nodes, budget)
-        });
+        })
+        .map_err(|SearchTimeout| BrainError::Timeout)?;
         let best_move = best_move.ok_or(BrainError::NoMove)?;
         Ok(SearchOutcome {
             best_move,
@@ -181,4 +196,20 @@ impl<E: Evaluator, G: MoveGenerator> Player for NegamaxBrain<E, G> {
 }
 
 /// No decision paths: [`Decide::decide`] reports `None`.
-impl<E: Evaluator, G: MoveGenerator> Decide for NegamaxBrain<E, G> {}
+impl<E: Evaluator, G: MoveGenerator> Decide for NegamaxBrain<E, G> {
+    fn decide_unless_cancelled(
+        &mut self,
+        board: &Board,
+        stone: Stone,
+        cancel: &AtomicBool,
+    ) -> Option<Choice> {
+        let clock = monotonic_clock();
+        let found = self
+            .run(board, stone, &clock, Some(cancel))
+            .map(|outcome| Choice {
+                mv: outcome.best_move,
+                path: None,
+            });
+        unless_cancelled("negamax", cancel, found)
+    }
+}

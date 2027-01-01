@@ -292,9 +292,9 @@ field may sit elsewhere: `alphabeta_settings.rs` groups related settings
 | `AlphaBetaBasicBrain<E, G>` | brain | Rust only (`alphabeta_basic`): negamax with a fail-soft alpha-beta window, no move ordering or tables; same move and score as negamax, fewer positions | none |
 | `AlphaBetaBrain<E, G>`, `AlphaBetaSettings` with `NullMove`, `Lmr`, `EarlyGame` and `BreakerProbes`, `DefencePolicy`, `emergency_move` | brain | `alphabeta` with its time limit: book, the root stages, iterative deepening with aspiration, TT, null move, LMR, futility, threat extensions (the mover's fours, split or not, and blocks of an unbroken four), quiescence (with its VCF probe); Python's moves (`alphabeta.json`, `alphabeta_vcf.json`). `AlphaBetaSettings` holds all 28 fields of Python's model; settings that belong together are grouped in types of their own (#97); only the file `opening_book` is not ported (#34). `search_on_budget` (a caller's budget) and `search_defence` (a constrained root) for the `threat` brain; `emergency_move` its last resort | `gomoku_brain.alphabeta`, `gomoku.settings.AlphaBetaBrainSettings` |
 | `ThreatBrain`, `ThreatSettings`, `ThreatSpaces`, `ThreatAttack`, `ThreatDefence`, `ThreatForks`, `ThreatSearchKind` | brain | The `threat` brain and its settings with the nested `threats` tables and the optional `fallback` (`AlphaBetaSettings`); `choose_with_clock` on an injected clock, `decide_move` / `decide_with_clock` with the decision path; Python's moves (`threat.json`) and paths (`decision_paths.json`) | `gomoku_brain.threat`, `gomoku.settings.ThreatBrainSettings` |
-| `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock; `expired()` and `checkpoint()` never read it without a limit, `checkpoint()` returns `Err(SearchTimeout)` once it has passed; `child(seconds)` a shorter deadline within it; `shortened(seconds)` an earlier one without a read; `remaining()` the seconds left; `deadline()` | `gomoku_brain.search_budget` |
+| `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock; `expired()` and `checkpoint()` never read it without a limit, `checkpoint()` returns `Err(SearchTimeout)` once it has passed or the search was cancelled; `child(seconds)` a shorter deadline within it; `shortened(seconds)` an earlier one without a read; `remaining()` the seconds left; `deadline()` | `gomoku_brain.search_budget` |
 | `SearchOutcome` | brain | `search()` result of negamax, `alphabeta_basic` and `alphabeta`: move, score, positions searched, decision path (`alphabeta` only) | none |
-| `DecisionPath`, `Choice`, `Decide` (trait) | brain | Which stage chose a move, with Python's `decision_path` names; `Decide: Player` adds `decide(&Board, Stone) -> Choice` (move and path), `None` by default, a path from `alphabeta` and `threat` (see "Decision paths") | `MoveDiagnostics.decision_path` |
+| `DecisionPath`, `Choice`, `Decide` (trait) | brain | Which stage chose a move, with Python's `decision_path` names; `Decide: Player` adds `decide(&Board, Stone) -> Choice` (move and path), `None` by default, a path from `alphabeta` and `threat` (see "Decision paths"), and `decide_unless_cancelled`, which another thread can stop (#164) | `MoveDiagnostics.decision_path` |
 | `RandomBrain` | brain | Seeded `SplitMix64` | `gomoku_brain.random` |
 | `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`, `Threat`); `build(seed)` gives a `Box<dyn Decide>`, usable as a `Player`. Settings of `alphabeta` features not ported yet (also in the `threat` fallback) are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |
 | `PlayerSpec`, `Resolved` | cli | `NAME[,KEY=VALUE...]` on the command line; `keyboard` | `gomoku_cli.brain_spec` |
@@ -533,9 +533,9 @@ sequenceDiagram
     R->>R: count the move for rate_limit_compute
     R->>B: select(name, overrides, [brains], max_time_limit_s)
     B-->>R: BrainSpec with the time cap
-    R->>R: wait for a search permit, or 429 server_busy
-    R->>T: spec.build().get_move(board, side)
-    T-->>R: Move, permit released
+    R->>R: Places::take(client): wait for a place, or 429 server_busy
+    R->>T: decide_unless_cancelled(board, side, flag)
+    T-->>R: Move, place free again
     R-->>C: {move, brain, settings, engine}
 ```
 
@@ -562,15 +562,17 @@ sequenceDiagram
   an old game are still valid: the lookup of a move with these overrides, up
   to the settings its reply would show, without the search. A refusal is the
   move's.
-- `routes.rs` holds a semaphore with one permit per CPU core, or as many as
-  `[api] max_parallel_searches`. A request waits for one up to the time limit
-  and one second, because by then a search that runs now has ended, and is
-  then a 429 `server_busy`. A client that disconnects while it waits loses its
-  turn. A search runs
-  through `spawn_blocking`, so other requests are answered meanwhile. The
-  search owns its permit: a client that disconnects does not stop the
-  search, and its core stays counted until the search ends. A panic in a
-  search is a 500 for that request only.
+- `places.rs` holds a semaphore with one permit per CPU core, or as many as
+  `[api] max_parallel_searches`, and one for each client that searches or waits,
+  with `max_searches_per_client` permits. A request waits for a permit of its
+  client and then for a common one, together up to the time limit and one
+  second, because by then a search that runs now has ended, and is then a 429
+  `server_busy`. A client that disconnects while it waits loses its turn.
+- A search runs through `spawn_blocking`, so other requests are answered
+  meanwhile. When the client disconnects, the handler is dropped and sets the
+  flag of `Decide::decide_unless_cancelled`, which ends the search at its next
+  checkpoint. The search owns its permits, so a place is free only once the
+  search has ended. A panic in a search is a 500 for that request only.
 - `error.rs` turns an `ApiError` into the status and a problem of RFC 9457
   with a `code` ([API.md](API.md#errors)).
 - `request_id.rs` puts `X-Request-ID` on every reply that is not a preflight's.

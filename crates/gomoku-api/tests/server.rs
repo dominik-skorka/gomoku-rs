@@ -13,10 +13,16 @@ use axum::response::Response;
 use gomoku_core::settings::Settings;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tower::ServiceExt;
 
 /// Longer than any reply that needs no search takes.
 const SEARCH_TIME: Duration = Duration::from_millis(1500);
+
+/// How long a search may take to stop after its client has gone: 0.5 s in a
+/// release build, more in a debug build on a busy machine.
+const SOON: Duration = Duration::from_millis(if cfg!(debug_assertions) { 3000 } else { 500 });
 
 /// A server where every `alphabeta` search takes [`SEARCH_TIME`].
 fn app(parallel_searches: usize) -> Router {
@@ -49,6 +55,14 @@ fn body_of_long_search() -> Value {
         "brain": "alphabeta",
         "brain_overrides": {"depth": 10, "max_candidates": 60},
     })
+}
+
+fn body_of_quick_move() -> Value {
+    json!({"board": {}, "side_to_move": 1, "brain": "random"})
+}
+
+fn quick_move() -> Request<Body> {
+    post_move(body_of_quick_move().to_string())
 }
 
 fn post_move(body: String) -> Request<Body> {
@@ -140,7 +154,9 @@ async fn without_a_time_limit_a_request_waits_as_long_as_it_takes() {
 #[tokio::test]
 async fn the_settings_say_how_many_searches_run_at_once() {
     let time = SEARCH_TIME.as_secs_f64();
-    let settings = format!("[api]\nmax_time_limit_s = {time}\nmax_parallel_searches = 2\n");
+    let settings = format!(
+        "[api]\nmax_time_limit_s = {time}\nmax_parallel_searches = 2\nmax_searches_per_client = 2\n"
+    );
     let app = app_with(&settings, 1);
     let start = Instant::now();
     let (first, second) = tokio::join!(send(&app, long_search()), send(&app, long_search()));
@@ -175,15 +191,125 @@ async fn the_deepest_full_width_searches_end() {
     }
 }
 
+/// Two searches of one client, one after the other although there are two
+/// places: half of them are one client's.
 #[tokio::test]
-async fn an_abandoned_request_frees_its_slot_when_the_search_ends() {
-    let app = app(1);
-    let abandoned = tokio::time::timeout(SEARCH_TIME / 5, send(&app, long_search())).await;
-    assert!(abandoned.is_err(), "the search ended too early");
-    let quick = json!({"board": {}, "side_to_move": 1, "brain": "random"}).to_string();
+async fn a_client_has_half_of_the_places_by_default() {
+    let app = app(2);
     let start = Instant::now();
-    assert_eq!(send(&app, post_move(quick)).await.status(), StatusCode::OK);
-    assert!(start.elapsed() >= SEARCH_TIME / 2, "{:?}", start.elapsed());
+    let (first, second) = tokio::join!(send(&app, long_search()), send(&app, long_search()));
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(second.status(), StatusCode::OK);
+    assert!(start.elapsed() >= SEARCH_TIME * 2, "{:?}", start.elapsed());
+}
+
+/// One client sends more searches than one place can serve in time: some of
+/// them are refused, while another client is served.
+#[tokio::test]
+async fn a_busy_client_does_not_keep_others_from_being_served() {
+    let app = app(1);
+    let from = |last: u8, mut request: Request<Body>| {
+        let peer = SocketAddr::from(([192, 0, 2, last], 5000));
+        request.extensions_mut().insert(ConnectInfo(peer));
+        let app = app.clone();
+        async move { send(&app, request).await }
+    };
+    let mut busy = tokio::task::JoinSet::new();
+    for _ in 0..4 {
+        busy.spawn(from(1, long_search()));
+    }
+    tokio::time::sleep(SEARCH_TIME / 5).await;
+    let start = Instant::now();
+    assert_eq!(from(2, quick_move()).await.status(), StatusCode::OK);
+    assert!(start.elapsed() < SEARCH_TIME, "{:?}", start.elapsed());
+    let mut refused = 0;
+    for reply in busy.join_all().await {
+        if reply.status() == StatusCode::TOO_MANY_REQUESTS {
+            assert_eq!(json_of(reply).await["code"], "server_busy");
+            refused += 1;
+        }
+    }
+    assert!(refused >= 1);
+}
+
+/// A server on a port of its own, with one place for searches.
+async fn listen(settings: &str) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = app_with(settings, 1).into_make_service_with_connect_info::<SocketAddr>();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    address
+}
+
+/// Sends a move over a connection of its own.
+async fn connect(address: SocketAddr, body: &Value) -> TcpStream {
+    let body = body.to_string();
+    let length = body.len();
+    let head = "POST /v1/move HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\
+                Content-Type: application/json\r\n";
+    let request = format!("{head}Content-Length: {length}\r\n\r\n{body}");
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    stream
+}
+
+/// Asks for a random move. Returns how long it took.
+async fn quick_move_over_tcp(address: SocketAddr) -> Duration {
+    let start = Instant::now();
+    let mut stream = connect(address, &body_of_quick_move()).await;
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).await.unwrap();
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+    start.elapsed()
+}
+
+/// The server has no time limit here, so without the connection a search
+/// would go on for minutes.
+#[tokio::test]
+async fn a_closed_connection_stops_its_search() {
+    let address = listen("[api]\nmax_time_limit_s = 0\nrate_limit_compute = \"\"\n").await;
+    let wide = json!({"depth": 10, "max_candidates": 60, "time_limit_s": 0});
+    for (brain, overrides) in [
+        ("minimax", json!({"depth": 10, "time_limit_s": 0})),
+        ("negamax", json!({"depth": 10, "time_limit_s": 0})),
+        ("alphabeta", wide.clone()),
+        (
+            "alphabeta",
+            json!({"depth": 10, "max_candidates": 60, "time_limit_s": 300}),
+        ),
+        (
+            "threat",
+            json!({"time_limit_s": 0, "probe_threads": 4, "fallback": wide}),
+        ),
+    ] {
+        let mut body = body_of_long_search();
+        body["brain"] = json!(brain);
+        body["brain_overrides"] = overrides;
+        let abandoned = connect(address, &body).await;
+        let running = tokio::time::timeout(SEARCH_TIME / 5, quick_move_over_tcp(address)).await;
+        assert!(running.is_err(), "{brain} left its place by itself");
+        drop(abandoned);
+        let took = quick_move_over_tcp(address).await;
+        assert!(took < SOON, "{brain}: {took:?}");
+    }
+}
+
+/// A client that leaves while it waits is not served later.
+#[tokio::test]
+async fn a_closed_connection_loses_its_turn() {
+    let address = listen("[api]\nmax_time_limit_s = 0\nrate_limit_compute = \"\"\n").await;
+    // Endless, so that one that is served later would keep the place.
+    let mut search = body_of_long_search();
+    search["brain_overrides"]["time_limit_s"] = json!(0);
+    let running = connect(address, &search).await;
+    tokio::time::sleep(SEARCH_TIME / 10).await;
+    let waiting = connect(address, &search).await;
+    tokio::time::sleep(SEARCH_TIME / 10).await;
+    drop(waiting);
+    tokio::time::sleep(SEARCH_TIME / 10).await;
+    drop(running);
+    let took = quick_move_over_tcp(address).await;
+    assert!(took < SOON, "{took:?}");
 }
 
 #[tokio::test]
