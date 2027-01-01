@@ -33,6 +33,7 @@
 
 use std::collections::HashSet;
 use std::mem;
+use std::sync::atomic::AtomicBool;
 
 use gomoku_core::{Board, Move, Player, SearchBoard, Stone};
 
@@ -40,7 +41,7 @@ use crate::alphabeta::{AlphaBetaBrain, DefencePolicy, emergency_move};
 use crate::alphabeta_ordering::{ScoringTimeout, scored_moves};
 use crate::alphabeta_settings::AlphaBetaSettings;
 use crate::candidates::radius;
-use crate::decision_path::{Choice, Decide, DecisionPath, PathSlot};
+use crate::decision_path::{Choice, Decide, DecisionPath, PathSlot, unless_cancelled};
 use crate::defence::{DefenceLimits, compare_breakers};
 use crate::error::BrainError;
 use crate::evaluate::find_fork_cells;
@@ -447,6 +448,18 @@ impl ThreatBrain {
         stone: Stone,
         clock: Clock<'_>,
     ) -> Result<Choice, BrainError> {
+        self.decide_until(board, stone, clock, None)
+    }
+
+    /// [`decide_with_clock`](Self::decide_with_clock), ended early by
+    /// `cancel`, then with any result.
+    fn decide_until(
+        &self,
+        board: &Board,
+        stone: Stone,
+        clock: Clock<'_>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Choice, BrainError> {
         let opponent = check_side(board, stone)?;
         // Python's models reject such settings when they are built; checking
         // here keeps every path (also the defence searches) failing alike.
@@ -463,7 +476,7 @@ impl ThreatBrain {
             other => other,
         })?;
         let limit = self.settings.time_limit_s;
-        let parent = SearchBudget::start(limit, clock);
+        let parent = SearchBudget::start(limit, clock).cancelled_by(cancel);
         let tactics = if limit == 0.0 {
             parent
         } else {
@@ -611,6 +624,17 @@ impl Decide for ThreatBrain {
             Ok(choice) => choice,
             Err(err) => panic!("threat called outside its contract: {err}"),
         }
+    }
+
+    fn decide_unless_cancelled(
+        &mut self,
+        board: &Board,
+        stone: Stone,
+        cancel: &AtomicBool,
+    ) -> Option<Choice> {
+        let clock = monotonic_clock();
+        let found = self.decide_until(board, stone, &clock, Some(cancel));
+        unless_cancelled("threat", cancel, found)
     }
 }
 

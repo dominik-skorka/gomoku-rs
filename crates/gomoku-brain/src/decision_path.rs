@@ -13,8 +13,11 @@
 
 use std::fmt;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gomoku_core::{Board, Move, Player, Stone};
+
+use crate::error::BrainError;
 
 /// The stage that chose a move, with Python's names ([`Self::as_str`]).
 ///
@@ -159,6 +162,61 @@ pub trait Decide: Player {
             mv: self.get_move(board, stone),
             path: None,
         }
+    }
+
+    /// [`decide`](Self::decide), which another thread can stop by setting
+    /// `cancel`: `None` once it is true, soon after it was set. While it
+    /// stays false, the choice is that of `decide`.
+    ///
+    /// The default looks at `cancel` only when the move is found, which is
+    /// right for a brain that takes no time (`random`). `alphabeta_basic`,
+    /// kept to compare searches, does so too.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::atomic::AtomicBool;
+    ///
+    /// use gomoku_brain::resolve_brain;
+    /// use gomoku_core::{Board, Stone};
+    ///
+    /// let mut brain = resolve_brain("negamax", &toml::Table::new(), None).unwrap();
+    /// let board = Board::new(15).unwrap();
+    /// let mut choose = |cancel| {
+    ///     brain.decide_unless_cancelled(&board, Stone::Black, &AtomicBool::new(cancel))
+    /// };
+    /// assert!(choose(false).is_some());
+    /// assert!(choose(true).is_none());
+    /// ```
+    fn decide_unless_cancelled(
+        &mut self,
+        board: &Board,
+        stone: Stone,
+        cancel: &AtomicBool,
+    ) -> Option<Choice> {
+        let choice = self.decide(board, stone);
+        (!cancel.load(Ordering::Relaxed)).then_some(choice)
+    }
+}
+
+/// The reply of [`Decide::decide_unless_cancelled`] after a search by `brain`
+/// that ended with `result`. A cancelled search may end with any result.
+///
+/// # Panics
+///
+/// When the search failed although it was not cancelled: the brain was called
+/// outside its contract.
+pub(crate) fn unless_cancelled(
+    brain: &str,
+    cancel: &AtomicBool,
+    result: Result<Choice, BrainError>,
+) -> Option<Choice> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    match result {
+        Ok(choice) => Some(choice),
+        Err(err) => panic!("{brain} called outside its contract: {err}"),
     }
 }
 

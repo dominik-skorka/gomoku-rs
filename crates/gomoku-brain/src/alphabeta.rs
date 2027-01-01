@@ -16,6 +16,7 @@
 //! PNS features came with #33, the file opening book waits for #34.
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 
 use gomoku_core::{Board, BoardView, Move, Player, SearchBoard, Stone};
 
@@ -28,7 +29,7 @@ use crate::alphabeta_quiescence::{
 };
 use crate::alphabeta_root::{RootVcfLimits, root_vcf, selective_pns};
 use crate::alphabeta_settings::AlphaBetaSettings;
-use crate::decision_path::{Choice, Decide, DecisionPath, PathSlot};
+use crate::decision_path::{Choice, Decide, DecisionPath, PathSlot, unless_cancelled};
 use crate::error::BrainError;
 use crate::opening::{deduplicate_by_symmetry, lookup_opening_book};
 use crate::priors::compute_priors;
@@ -248,9 +249,21 @@ impl<E: Evaluator, G: MoveGenerator> AlphaBetaBrain<E, G> {
         stone: Stone,
         clock: Clock<'_>,
     ) -> Result<SearchOutcome, BrainError> {
+        self.search_until(board, stone, clock, None)
+    }
+
+    /// [`search_with_clock`](Self::search_with_clock), ended early by
+    /// `cancel`, then with any result.
+    fn search_until(
+        &self,
+        board: &Board,
+        stone: Stone,
+        clock: Clock<'_>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<SearchOutcome, BrainError> {
         check_depth(self.settings.depth)?;
         check_side(board, stone)?;
-        let budget = SearchBudget::start(self.settings.time_limit_s, clock);
+        let budget = SearchBudget::start(self.settings.time_limit_s, clock).cancelled_by(cancel);
         self.run(board, stone, budget, false, &mut PathSlot::default())
     }
 
@@ -548,6 +561,22 @@ impl<E: Evaluator, G: MoveGenerator> Decide for AlphaBetaBrain<E, G> {
             },
             Err(err) => panic!("alphabeta called outside its contract: {err}"),
         }
+    }
+
+    fn decide_unless_cancelled(
+        &mut self,
+        board: &Board,
+        stone: Stone,
+        cancel: &AtomicBool,
+    ) -> Option<Choice> {
+        let clock = monotonic_clock();
+        let found = self
+            .search_until(board, stone, &clock, Some(cancel))
+            .map(|outcome| Choice {
+                mv: outcome.best_move,
+                path: outcome.path,
+            });
+        unless_cancelled("alphabeta", cancel, found)
     }
 }
 

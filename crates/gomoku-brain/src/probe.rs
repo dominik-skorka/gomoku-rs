@@ -225,6 +225,7 @@ where
     // The clock starts after the read, so once a probe runs out of time,
     // `budget` has expired too.
     let seconds = budget.remaining();
+    let cancel = budget.cancel();
     let clock = monotonic_clock();
     let next = AtomicUsize::new(0);
     let first_safe = AtomicUsize::new(usize::MAX);
@@ -242,7 +243,7 @@ where
                 first_safe: &first_safe,
                 index,
             };
-            let budget = SearchBudget::for_probe(seconds, &clock, stop);
+            let budget = SearchBudget::for_probe(seconds, &clock, stop).cancelled_by(cancel);
             if budget.expired() {
                 break;
             }
@@ -409,6 +410,29 @@ mod tests {
         });
         assert_eq!((result.probed, result.timed_out), (2, true));
         assert_eq!(reads.get(), 4);
+    }
+
+    /// The probes have a clock of their own, but the flag reaches them.
+    #[test]
+    fn cancelling_stops_the_probes_of_every_thread() {
+        let cancel = AtomicBool::new(false);
+        let clock = || 0.0;
+        let budget = SearchBudget::start(0.0, &clock).cancelled_by(Some(&cancel));
+        let started = Barrier::new(2);
+        let result = probe_in_parallel(&empty_state(), Stone::Black, &[A, B], budget, 2, || {
+            |_: &mut SearchState, budget: SearchBudget<'_>| {
+                // Both probes run; then the first one cancels the search.
+                if started.wait().is_leader() {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                loop {
+                    budget.checkpoint()?;
+                    thread::yield_now();
+                }
+            }
+        });
+        assert_eq!((result.probed, result.unproven), (2, Some(A)));
+        assert!(result.timed_out);
     }
 
     #[test]
