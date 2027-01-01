@@ -2,6 +2,27 @@
 
 What changes for users of the engines, the CLI and the REST API, newest version first. A version has a section `## X.Y.Z - YYYY-MM-DD`, written by the pull request that releases it; its text becomes the text of the [GitHub Release](https://github.com/dominik-skorka/gomoku-rs/releases). Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.3.0 - 2026-12-31
+
+Incompatible changes of the REST API. `v1` is now a contract of its own and no longer a copy of the Python server's; until the first official release it may still change ([#168](https://github.com/dominik-skorka/gomoku-rs/pull/168)):
+
+- Every error has the form of [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457): `title`, `status`, `detail` and `code`, sent as `application/problem+json`. A client that read `detail.error` now reads `code`. The list of errors is in [API.md](https://github.com/dominik-skorka/gomoku-rs/blob/v0.3.0/docs/API.md#errors).
+- The problems of an invalid request are in `errors`, each with its place as a JSON Pointer, such as `#/board/size`, in `pointer`, instead of `loc`.
+- Refused settings are in `fields` for a move too, instead of `server_only`.
+- A request with `diagnostics` is refused with status 422, like any other unknown field. Before, the field was checked and then ignored.
+- The operations have names of their own in the OpenAPI document, such as `chooseMove`, so the methods of generated clients change.
+
+New:
+
+- The OpenAPI document describes every error and `Retry-After`. CI generates a Kotlin and a Swift client from it and plays a move with each ([#168](https://github.com/dominik-skorka/gomoku-rs/pull/168)).
+- A release has the file `test-results.zip` with the result of every test ([#170](https://github.com/dominik-skorka/gomoku-rs/pull/170)).
+
+The engines and the program `gomoku` work as in 0.2.1.
+
+Documentation: a short README, with the details in [docs/](https://github.com/dominik-skorka/gomoku-rs/tree/v0.3.0/docs) ([#159](https://github.com/dominik-skorka/gomoku-rs/pull/159), [#161](https://github.com/dominik-skorka/gomoku-rs/pull/161)), and a link to the AI diligence statement ([#156](https://github.com/dominik-skorka/gomoku-rs/pull/156)).
+
+Internal: a check of `Cargo.lock` against published advisories and rules for contributors ([#154](https://github.com/dominik-skorka/gomoku-rs/pull/154), [#157](https://github.com/dominik-skorka/gomoku-rs/pull/157)).
+
 ## 0.2.1 - 2026-12-26
 
 The engines, the program and the REST API work as in 0.2.0.
