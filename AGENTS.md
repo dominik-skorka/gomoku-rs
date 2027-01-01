@@ -75,7 +75,7 @@ Agents act in the roles below. Each skill is a step-by-step procedure in `.agent
 |---|---|---|
 | Owner (Dominik) | none: decides at the gates | - |
 | Coordinator | `review-backlog`, `status-report` | Dominik's decision on priorities, roadmap, next task |
-| Analyst | `draft-issue` | Issue acceptance |
+| Analyst | `draft-issue`, `triage-feedback` | Issue acceptance |
 | Architect | `plan-task` | Plan acceptance (M, L) |
 | Developer | `implement-task` | Draft PR ready for verification |
 | Tester | `verify-change` | Evidence recorded; PR marked ready after review |
