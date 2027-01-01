@@ -420,6 +420,18 @@ mod tests {
         assert_eq!(reads.get(), 5);
     }
 
+    /// The clock is a function and cannot be shown.
+    #[test]
+    fn debug_shows_what_ends_a_budget() {
+        let clock = || 1.0;
+        let cancel = AtomicBool::new(true);
+        let budget = SearchBudget::start(2.0, &clock).cancelled_by(Some(&cancel));
+        assert_eq!(
+            format!("{budget:?}"),
+            "SearchBudget { deadline: Some(3.0), stop: None, cancel: Some(true), .. }"
+        );
+    }
+
     #[test]
     fn deepening_ends_without_a_result_only_when_cancelled() {
         let clock = || 0.0;
