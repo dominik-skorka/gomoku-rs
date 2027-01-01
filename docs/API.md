@@ -98,7 +98,8 @@ players in one home or behind an unlisted proxy ([below](#rate-limits-and-access
 share its places.
 
 A client that no longer needs a move closes the connection: the search stops and
-its place is free again at once.
+its place is free again at once. Send nothing after the request on that
+connection: with further bytes unread, the server does not notice that it closed.
 
 The `probe_threads` of a
 request are cut to the server's own value for that brain, which is what the
