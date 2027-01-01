@@ -59,6 +59,17 @@ A in all four.
   second and then gets a 429 `server_busy` with `Retry-After` (#146), as in
   Python. Not a 503, after which the edge of the website takes the whole
   server out of use for 30 seconds.
+- When a request is dropped, because its client has gone, a flag in the
+  search's budget is set and the search ends at its next checkpoint (#164). A
+  clock that jumps past the deadline would need no flag, but would not stop
+  searches without a time limit, the first depth or parallel probes, which
+  have a clock of their own. The flag costs at most 0.1% more instructions.
+- One client address gets a share of the permits, `[api]
+  max_searches_per_client`, by default half (#164). Its further requests wait
+  for the client's own permits before they stand in line for a common one, so
+  another client is next even with one permit. Refusing them at once was the
+  alternative: then players who share an address, at home or in a mobile
+  network, would disturb each other while places are free.
 - Overrides are merged into the alias's TOML table and validated by
   `gomoku_brain::resolve_spec`, the code that validates `gomoku.toml`, so
   the ranges exist once. JSON `null` has no TOML form; it is accepted only
@@ -118,7 +129,8 @@ A in all four.
 - A new endpoint or field must be added to `openapi.json` by hand.
   `contract.rs` finds a field that a reply has and the document lacks; a new
   endpoint needs a line there.
-- A search goes on after its client has gone, but not beyond its time limit.
+- Players who share an address share its places for searches, as they share
+  its rate limits.
 - `threat` in the repository's `gomoku.toml` uses 4 `probe_threads` (#69), so
   one search can use more than its core and parallel searches share the
   cores. On a server with several players at once, set 1 there.

@@ -23,6 +23,7 @@
 mod brains;
 mod cors;
 mod error;
+mod places;
 mod proxies;
 mod rate_limit;
 mod request;
