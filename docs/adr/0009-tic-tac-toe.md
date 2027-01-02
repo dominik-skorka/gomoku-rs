@@ -30,8 +30,13 @@ Option B.
 - `MIN_BOARD_SIZE` is 3. `GameConfig` refuses, as before, a win length above
   the board.
 - `BrainSpec::plays(GameConfig)` says whether a brain plays a game. Its `match`
-  names every brain, so a new one has to answer. Today's brains play five in a
-  row.
+  names every brain, so a new one has to answer.
+- The brain `tictactoe` plays three in a row on 3x3, and nothing else; the
+  other brains play five in a row. Its setting `strength` is `easy` (a random
+  cell), `medium` (wins, else blocks, else random) or `hard` (the default: it
+  searches the whole game, wins as soon as it can and never loses). Equally
+  good moves are chosen at random. It is not called `level`, because saved games
+  of the website keep the name of the difficulty level in `settings.level`.
 - `POST /v1/move` has `win_length`, 5 if left out. A brain that does not play
   the game is refused with 422 `unsupported_game`, before the request waits for
   a place. `POST /v1/evaluate` scores five in a row only and has no such field.
@@ -52,4 +57,5 @@ Option B.
 Every brain is refused for other games in `crates/gomoku-api/tests/contract.rs`
 and `crates/gomoku-cli/tests/play.rs`; the 8 lines and a draw are in
 `crates/gomoku-core/tests/tic_tac_toe.rs`. The parity tests name each case in
-which the smaller board changes the answer.
+which the smaller board changes the answer. The levels are checked over every
+position of the game in `crates/gomoku-brain/tests/tictactoe.rs`.

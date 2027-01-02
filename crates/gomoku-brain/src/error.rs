@@ -51,6 +51,14 @@ pub enum BrainError {
         /// Registered names, comma-separated.
         registered: String,
     },
+    /// A board of another game than the brain's.
+    #[error("{brain} does not play on a {size}x{size} board")]
+    WrongBoard {
+        /// The brain's type.
+        brain: &'static str,
+        /// The size of the board.
+        size: usize,
+    },
     /// The board has no empty cell, or the side to move is `Stone::Empty`.
     #[error("no move to choose: the board is full or the side to move is empty")]
     NoMove,

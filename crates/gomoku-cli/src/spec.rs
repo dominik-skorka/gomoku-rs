@@ -829,7 +829,7 @@ mod tests {
         let table = brains("[brains.fast]\ntype = \"minimax\"\ndepth = 1\n");
         assert_eq!(
             available_names(&table).join(", "),
-            "alphabeta, alphabeta_basic, fast, keyboard, mcts, minimax, negamax, random, threat"
+            "alphabeta, alphabeta_basic, fast, keyboard, mcts, minimax, negamax, random, threat, tictactoe"
         );
     }
 }

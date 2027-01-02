@@ -158,6 +158,7 @@ fn a_worker_that_cannot_start_reports_an_error_and_exits() {
         &["--brain", "minimax", "--overrides", r#"{"dept": 1}"#],
         &["--brain", "minimax", "--overrides", "[1]"],
         &["--brain", "minimax", "--size", "3"],
+        &["--brain", "tictactoe"],
     ] {
         let mut worker = Worker::start(&dir, args);
         let reply = worker.read();

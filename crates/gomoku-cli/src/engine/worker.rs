@@ -58,6 +58,14 @@ enum WorkerError {
     /// The name is a keyboard alias.
     #[error("{} is not a brain", py_repr(.0))]
     NotABrain(String),
+    /// The brain is for another game than five in a row on this board.
+    #[error("{} does not play five in a row on a {size}x{size} board", py_repr(.name))]
+    WrongGame {
+        /// The name given.
+        name: String,
+        /// The board size.
+        size: usize,
+    },
     /// The brain with its overrides is invalid.
     #[error(transparent)]
     Resolve(#[from] ResolveError),
@@ -180,8 +188,8 @@ pub fn run(options: &WorkerOptions) -> io::Result<()> {
 
 /// The size must be one for five in a row, the only game of `match` and
 /// `review`.
-fn check_size(size: usize) -> Result<(), ConfigError> {
-    GameConfig::new(size, GameConfig::default().win_length()).map(|_| ())
+fn game(size: usize) -> Result<GameConfig, ConfigError> {
+    GameConfig::new(size, GameConfig::default().win_length())
 }
 
 fn write_line(out: &mut impl Write, reply: &impl Serialize) -> io::Result<()> {
@@ -197,7 +205,7 @@ fn json<T: Serialize>(reply: &T) -> Result<Json, WorkerError> {
 impl Worker {
     fn start(options: &WorkerOptions) -> Result<Self, WorkerError> {
         let Some(name) = &options.brain else {
-            check_size(options.size)?;
+            game(options.size)?;
             return Ok(Self {
                 size: options.size,
                 brain: None,
@@ -233,7 +241,7 @@ impl BrainWorker {
             Some(path) => Settings::from_file(path),
             None => Settings::load(),
         }?;
-        check_size(options.size)?;
+        let game = game(options.size)?;
         let base_overrides = match &options.overrides {
             Some(text) => {
                 let map: Map<String, Json> =
@@ -262,6 +270,12 @@ impl BrainWorker {
             brains: HashMap::new(),
         };
         worker.base = worker.resolve(&[])?;
+        if !worker.base.plays(game) {
+            return Err(WorkerError::WrongGame {
+                name: worker.name,
+                size: worker.size,
+            });
+        }
         Ok(worker)
     }
 

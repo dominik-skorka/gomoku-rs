@@ -75,6 +75,7 @@ mod threat;
 pub mod threat_detect;
 pub mod threat_search;
 pub mod threat_space;
+mod tictactoe;
 pub mod zobrist;
 
 pub use alphabeta::{AlphaBetaBrain, DefencePolicy, MIDGAME_RADIUS, emergency_move};
@@ -98,6 +99,7 @@ pub use threat::{
     ThreatAttack, ThreatBrain, ThreatDefence, ThreatForks, ThreatSearchKind, ThreatSettings,
     ThreatSpaces,
 };
+pub use tictactoe::{TicTacToeBrain, TicTacToeSettings, TicTacToeStrength};
 
 /// Returns the version of this crate.
 ///

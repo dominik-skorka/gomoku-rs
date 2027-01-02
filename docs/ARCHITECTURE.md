@@ -23,7 +23,7 @@ flowchart TD
 | Crate | Responsibility | Python counterpart |
 |---|---|---|
 | `crates/gomoku-core` | `Board`, rules and win detection, `Game` loop, `Settings` from `gomoku.toml`, `GameRecorder` and recordings | `packages/gomoku` |
-| `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only), `alphabeta` (search core, #18), `threat` (#32); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
+| `crates/gomoku-brain` | `random`, `minimax`, `negamax`, `alphabeta_basic` (Rust only), `alphabeta` (search core, #18), `threat` (#32), `tictactoe` (Rust only, #179); the `Evaluator` and `MoveGenerator` traits and their implementations; brain aliases | `packages/gomoku-brain` |
 | `crates/gomoku-cli` | `gomoku play`, `gomoku playback`, `gomoku match` (#45), `gomoku review` (#47); the engine worker for `match` and `review` (`gomoku engine`, #44) | `packages/gomoku-cli` |
 | `crates/gomoku-api` | `POST /v1/move`, `GET /healthz` (#76); `GET /v1/brains`, `GET /v1/brains/{name}/settings` (#77); `POST /v1/evaluate`, versions, OpenAPI, rate limits, CORS (#78); `POST /v1/brains/{name}/settings` (#130) | `packages/gomoku-fastapi` |
 
@@ -44,8 +44,8 @@ the main search, with the shipped alias, the alias as it was before #82
 ## Interfaces
 
 `BrainSpec::plays` says which games a brain plays; the REST API and `gomoku play`
-ask it before they start one. Boards start at 3x3, and every brain so far plays
-five in a row only, so from 5x5 ([ADR 0009](adr/0009-tic-tac-toe.md)).
+ask it before they start one. Boards start at 3x3, `tictactoe`
+plays three in a row on 3x3, and every other brain five in a row only, so from 5x5 ([ADR 0009](adr/0009-tic-tac-toe.md)).
 
 The traits mirror the protocols of Python's `gomoku/interfaces.py`. A brain
 is a `Player`, as in Python; the searches depend only on `Evaluator` and
@@ -299,6 +299,7 @@ field may sit elsewhere: `alphabeta_settings.rs` groups related settings
 | `search_budget::{SearchBudget, SearchTimeout, Clock, monotonic_clock}` | brain | Deadline on an injected clock; `expired()` and `checkpoint()` never read it without a limit, `checkpoint()` returns `Err(SearchTimeout)` once it has passed or the search was cancelled; `child(seconds)` a shorter deadline within it; `shortened(seconds)` an earlier one without a read; `remaining()` the seconds left; `deadline()` | `gomoku_brain.search_budget` |
 | `SearchOutcome` | brain | `search()` result of negamax, `alphabeta_basic` and `alphabeta`: move, score, positions searched, decision path (`alphabeta` only) | none |
 | `DecisionPath`, `Choice`, `Decide` (trait) | brain | Which stage chose a move, with Python's `decision_path` names; `Decide: Player` adds `decide(&Board, Stone) -> Choice` (move and path), `None` by default, a path from `alphabeta` and `threat` (see "Decision paths"), and `decide_unless_cancelled`, which another thread can stop (#164) | `MoveDiagnostics.decision_path` |
+| `TicTacToeBrain` | brain | Rust only (`tictactoe`): searches tic-tac-toe to its end for every move; its strength decides how much of that it uses; seeded `SplitMix64` among equally good moves | none |
 | `RandomBrain` | brain | Seeded `SplitMix64` | `gomoku_brain.random` |
 | `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`, `Threat`); `build(seed)` gives a `Box<dyn Decide>`, usable as a `Player`. Settings of `alphabeta` features not ported yet (also in the `threat` fallback) are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |
 | `PlayerSpec`, `Resolved` | cli | `NAME[,KEY=VALUE...]` on the command line; `keyboard` | `gomoku_cli.brain_spec` |

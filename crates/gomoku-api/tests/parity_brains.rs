@@ -92,6 +92,11 @@ async fn replies_match_python() {
             assert_eq!((status, &actual["code"]), (404, &json!("unknown_brain")));
             continue;
         }
+        if path == "/v1/brains" {
+            // Python has no such brain (`contract.rs`).
+            let brains = actual["brains"].as_array_mut().unwrap();
+            assert_eq!(brains.pop().unwrap()["name"], "tictactoe");
+        }
         let (expected_status, expected) = expected(case, newer);
         assert_eq!(status, expected_status, "{path}, {cap}");
         if status != 200 {

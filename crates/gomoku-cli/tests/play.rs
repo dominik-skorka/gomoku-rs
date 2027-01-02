@@ -755,6 +755,21 @@ fn a_brain_plays_only_five_in_a_row() {
 }
 
 #[test]
+fn tictactoe_plays_itself_to_a_draw_and_no_other_game() {
+    let dir = scratch_dir("tictactoe-brain");
+    config(&dir, "[game]\nboard_size = 3\nwin_length = 3\n");
+    let args = ["--black", "tictactoe", "--white", "tictactoe,strength=hard"];
+    let output = play(&dir, &args, "");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("Draw"), "{}", stdout(&output));
+    assert_usage_error(
+        &["--black", "keyboard", "--white", "tictactoe"],
+        "",
+        "--white tictactoe: does not play 5 in a row on a 15x15 board",
+    );
+}
+
+#[test]
 fn two_people_play_tic_tac_toe_and_see_it_again() {
     let dir = scratch_dir("tic-tac-toe");
     config(&dir, "[game]\nboard_size = 3\nwin_length = 3\n");

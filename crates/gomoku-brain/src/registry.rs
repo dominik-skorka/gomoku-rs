@@ -24,15 +24,17 @@ use crate::search::{SEARCH_WIN_LENGTH, SearchSettings, TimedSearchSettings};
 use crate::settings::NoSettings;
 use crate::settings_table::{read, to_json};
 use crate::threat::{ThreatBrain, ThreatSettings};
+use crate::tictactoe::{TicTacToeBrain, TicTacToeSettings};
 
 /// Brain types this crate provides.
-pub const AVAILABLE_TYPES: [&str; 6] = [
+pub const AVAILABLE_TYPES: [&str; 7] = [
     "alphabeta",
     "alphabeta_basic",
     "minimax",
     "negamax",
     "random",
     "threat",
+    "tictactoe",
 ];
 
 /// Python brain types planned for later phases.
@@ -56,6 +58,8 @@ pub enum BrainSpec {
     Random,
     /// `threat` with its settings.
     Threat(ThreatSettings),
+    /// `tictactoe` (Rust only) with its settings.
+    TicTacToe(TicTacToeSettings),
 }
 
 impl BrainSpec {
@@ -69,12 +73,13 @@ impl BrainSpec {
             Self::Negamax(_) => "negamax",
             Self::Random => "random",
             Self::Threat(_) => "threat",
+            Self::TicTacToe(_) => "tictactoe",
         }
     }
 
-    /// Whether the brain plays the game `config`. Every brain so far looks for
-    /// five in a row, whatever the game's rules say, so it plays no other game
-    /// and none on a board below 5x5.
+    /// Whether the brain plays the game `config`. Every brain but
+    /// `tictactoe` looks for five in a row, whatever the game's rules say, so
+    /// it plays no other game and none on a board below 5x5.
     ///
     /// # Examples
     ///
@@ -82,6 +87,9 @@ impl BrainSpec {
     /// use gomoku_brain::BrainSpec;
     /// use gomoku_core::GameConfig;
     ///
+    /// let tictactoe = BrainSpec::TicTacToe(Default::default());
+    /// assert!(tictactoe.plays(GameConfig::new(3, 3)?));
+    /// assert!(!tictactoe.plays(GameConfig::default()));
     /// assert!(BrainSpec::Random.plays(GameConfig::default()));
     /// assert!(!BrainSpec::Random.plays(GameConfig::new(3, 3)?));
     /// # Ok::<(), gomoku_core::ConfigError>(())
@@ -95,6 +103,7 @@ impl BrainSpec {
             | Self::Negamax(_)
             | Self::Random
             | Self::Threat(_) => config.win_length() == SEARCH_WIN_LENGTH,
+            Self::TicTacToe(_) => TicTacToeBrain::plays(config),
         }
     }
 
@@ -118,10 +127,11 @@ impl BrainSpec {
             Self::Minimax(settings) | Self::Negamax(settings) => to_json(settings),
             Self::Random => to_json(&NoSettings),
             Self::Threat(settings) => to_json(settings),
+            Self::TicTacToe(settings) => to_json(settings),
         }
     }
 
-    /// The brain. `seed` fixes the choices of a `random` brain; the
+    /// The brain. `seed` fixes the choices of `random` and `tictactoe`; the
     /// searches are deterministic and ignore it.
     #[must_use]
     pub fn build(&self, seed: Option<u64>) -> Box<dyn Decide> {
@@ -132,6 +142,10 @@ impl BrainSpec {
             Self::Negamax(settings) => Box::new(NegamaxBrain::new(settings)),
             Self::Random => Box::new(seed.map_or_else(RandomBrain::new, RandomBrain::with_seed)),
             Self::Threat(settings) => Box::new(ThreatBrain::new(settings)),
+            Self::TicTacToe(settings) => Box::new(match seed {
+                Some(seed) => TicTacToeBrain::with_seed(settings, seed),
+                None => TicTacToeBrain::new(settings),
+            }),
         }
     }
 }
@@ -211,6 +225,7 @@ pub fn resolve_spec(name: &str, brains: &Table) -> Result<BrainSpec, BrainError>
         "negamax" => read(&prefix, &settings).map(BrainSpec::Negamax),
         "random" => read(&prefix, &settings).map(|NoSettings| BrainSpec::Random),
         "threat" => read(&prefix, &settings).map(BrainSpec::Threat),
+        "tictactoe" => read(&prefix, &settings).map(BrainSpec::TicTacToe),
         planned if PLANNED_TYPES.contains(&planned) => {
             Err(BrainError::NotYetAvailable(planned.to_owned()))
         }

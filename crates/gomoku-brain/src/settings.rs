@@ -16,6 +16,7 @@ use crate::strategies::{EvaluatorName, MoveGeneratorName};
 use crate::threat::{
     ThreatAttack, ThreatDefence, ThreatForks, ThreatSearchKind, ThreatSettings, ThreatSpaces,
 };
+use crate::tictactoe::{TicTacToeSettings, TicTacToeStrength};
 
 /// Python's text without its last sentence, which is about Python's threads.
 const PROBE_THREADS: &str = "Threads that check candidate moves in parallel for the \
@@ -47,6 +48,17 @@ impl Settings for SearchSettings {
         Field::<Self>::name("evaluator", |s| &mut s.evaluator).describe(EVALUATOR),
         Field::<Self>::name("move_generator", |s| &mut s.move_generator).describe(MOVE_GENERATOR),
     ];
+}
+
+/// The settings of `tictactoe`, which Python does not have.
+impl Settings for TicTacToeSettings {
+    const TITLE: &'static str = "TicTacToeBrainSettings";
+    const DESCRIPTION: &'static str = "Settings for the tictactoe brain.";
+    const FIELDS: &'static [Field<Self>] = &[Field::<Self>::name("strength", |s| &mut s.strength)
+        .describe(
+            "How well it plays: 'easy' at random, 'medium' wins or blocks if it can, \
+             'hard' never loses.",
+        )];
 }
 
 /// The settings of two brains: [`settings_schema`] adds the brain's name
@@ -275,6 +287,26 @@ impl Named for ThreatSearchKind {
     }
 }
 
+impl Named for TicTacToeStrength {
+    fn get(&self) -> &'static str {
+        self.name()
+    }
+
+    fn set(
+        &mut self,
+        name: &str,
+        invalid: &dyn Fn(&'static str) -> BrainError,
+    ) -> Result<(), BrainError> {
+        *self =
+            Self::from_name(name).ok_or_else(|| invalid("expected 'easy', 'medium' or 'hard'"))?;
+        Ok(())
+    }
+
+    fn schema(&self) -> NameSchema {
+        NameSchema::Pattern("^(easy|medium|hard)$")
+    }
+}
+
 impl Named for EvaluatorName {
     fn get(&self) -> &'static str {
         self.name()
@@ -341,6 +373,7 @@ pub fn settings_schema(brain_type: &str) -> Option<Json> {
         "negamax" => timed("Negamax"),
         "random" => of::<NoSettings>(),
         "threat" => of::<ThreatSettings>(),
+        "tictactoe" => of::<TicTacToeSettings>(),
         _ => return None,
     })
 }
@@ -366,6 +399,7 @@ pub fn setting_names(brain_type: &str, path: &[&str]) -> Option<Vec<&'static str
         "minimax" | "negamax" => names::<TimedSearchSettings>(path),
         "random" => names::<NoSettings>(path),
         "threat" => names::<ThreatSettings>(path),
+        "tictactoe" => names::<TicTacToeSettings>(path),
         _ => None,
     }
 }

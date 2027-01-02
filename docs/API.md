@@ -25,7 +25,7 @@ curl -s http://127.0.0.1:8000/v1/move -H 'Content-Type: application/json' -d '{
 
 | Endpoint | Request | Reply |
 |---|---|---|
-| `POST /v1/move` | `board` (`size` 3-25, default 15; `grid` of rows with 0 empty, 1 black, 2 white; no grid is an empty board), `side_to_move` (1 or 2), `brain` (a brain type or an alias), optional `win_length` (stones in a row that win, default 5; the brain must play that game, and today all play five in a row), optional `brain_overrides` | 200 with `move`, `brain` (its type), `settings` (every setting the move was played with, after `brain_overrides` and the time cap, except those only the server may choose; the `fallback` of a `threat` brain is always complete) and `engine` (as below); 404 for an unknown brain; 422 for an invalid request |
+| `POST /v1/move` | `board` (`size` 3-25, default 15; `grid` of rows with 0 empty, 1 black, 2 white; no grid is an empty board), `side_to_move` (1 or 2), `brain` (a brain type or an alias), optional `win_length` (stones in a row that win, default 5; the brain must play that game, `tictactoe` plays 3 on a board of size 3, the others 5), optional `brain_overrides` | 200 with `move`, `brain` (its type), `settings` (every setting the move was played with, after `brain_overrides` and the time cap, except those only the server may choose; the `fallback` of a `threat` brain is always complete) and `engine` (as below); 404 for an unknown brain; 422 for an invalid request |
 | `GET /v1/brains` | | 200 with `brains`: the brain types, each with `name` and `settings_schema`, the JSON Schema of its settings (limits, defaults, descriptions), from which a client can build a form |
 | `GET /v1/brains/{name}/settings` | `name`: a brain type or an alias | 200 with `name`, `type`, `settings` (what a move without `brain_overrides` plays with, `gomoku.toml` and the time cap included) and `engine` (`name` `gomoku-rs`, `version` and `revision`, the commit the server was built from or `unknown`); 404 for an unknown brain; 422 for an invalid alias |
 | `POST /v1/brains/{name}/settings` | `name` as above and optional `brain_overrides` | The question whether a move with these settings, for example those of a saved game, is possible; nothing is searched or stored. 200 with the reply of `GET`, where `settings` are those a move would report; 404 for an unknown brain; 422 when a setting is not valid here, with its dotted path in `fields` (only the first one that is unknown or out of range), or for an invalid request or alias |
@@ -45,7 +45,7 @@ with the content type `application/problem+json`:
   "status": 404,
   "detail": "unknown brain \"nobody\"",
   "code": "unknown_brain",
-  "available": ["alphabeta", "minimax", "negamax", "random", "threat"]
+  "available": ["alphabeta", "minimax", "negamax", "random", "threat", "tictactoe"]
 }
 ```
 
