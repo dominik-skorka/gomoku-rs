@@ -40,6 +40,7 @@ pub fn problem(status: u64, reply: &Value) -> Value {
 /// Takes Python's objection to a 4x4 board out of its `reply` to `body`: here
 /// the board may be from 3x3. Whether it did; then the list of problems may be
 /// empty.
+#[allow(dead_code, reason = "parity_brains.rs sends no board")]
 pub fn allow_small_board(body: &Value, reply: &mut Value) -> bool {
     let size_is_four = body["board"]["size"] == 4;
     let issues = reply.get_mut("detail").and_then(Value::as_array_mut);
