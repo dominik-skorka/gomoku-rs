@@ -44,7 +44,8 @@ the main search, with the shipped alias, the alias as it was before #82
 ## Interfaces
 
 `BrainSpec::plays` says which games a brain plays; the REST API and `gomoku play`
-ask it before they start one ([ADR 0009](adr/0009-tic-tac-toe.md)).
+ask it before they start one. Boards start at 3x3, and every brain so far plays
+five in a row only, so from 5x5 ([ADR 0009](adr/0009-tic-tac-toe.md)).
 
 The traits mirror the protocols of Python's `gomoku/interfaces.py`. A brain
 is a `Player`, as in Python; the searches depend only on `Evaluator` and

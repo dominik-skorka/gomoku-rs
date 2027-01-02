@@ -33,11 +33,12 @@
 
 [game]
 # Board dimensions (NxN grid).
-# Default: 15 | Valid range: 5–25
+# Default: 15 | Valid range: 3–25
 board_size = 15
 
 # Number of consecutive stones needed to win.
-# Default: 5 | Valid range: 3–board_size
+# Default: 5 | Valid range: 3–board_size. The brains play only 5; any other
+# value is for games of two people ("keyboard").
 win_length = 5
 
 # -----------------------------------------------------------------------------

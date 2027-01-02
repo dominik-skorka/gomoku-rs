@@ -706,6 +706,17 @@ mod tests {
     }
 
     #[test]
+    fn the_smallest_board_is_accepted() {
+        let read = |size: usize| {
+            Settings::from_toml_str(&format!("[game]\nboard_size = {size}\nwin_length = 3\n"))
+                .map(|settings| settings.game.board_size)
+        };
+        assert_eq!(read(MIN_BOARD_SIZE).unwrap(), MIN_BOARD_SIZE);
+        let err = read(MIN_BOARD_SIZE - 1).unwrap_err();
+        assert_eq!(err.field(), Some("game.board_size"));
+    }
+
+    #[test]
     fn walk_up_finds_parent_config() {
         let dir = scratch_dir("walk");
         fs::write(dir.join(CONFIG_FILENAME), "").unwrap();
