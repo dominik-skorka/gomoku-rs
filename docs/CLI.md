@@ -63,12 +63,12 @@ gomoku play --black random --white random --seed 42
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--black SPEC`, `--white SPEC` | `keyboard`, `random` | `NAME[,KEY=VALUE...]`: `keyboard`, a brain (`random`, `minimax`, `negamax`, `alphabeta_basic`, `alphabeta`, `threat`) or a `[brains.<alias>]` from `gomoku.toml`; values are TOML values or plain words |
-| `--board-size N` | `[game] board_size` (15) | 3-25. The stones in a row that win are `[game] win_length` of `gomoku.toml` (5); the brains play only five in a row, two `keyboard` players any game |
+| `--black SPEC`, `--white SPEC` | `keyboard`, `random` | `NAME[,KEY=VALUE...]`: `keyboard`, a brain (`random`, `minimax`, `negamax`, `alphabeta_basic`, `alphabeta`, `threat`, `tictactoe`) or a `[brains.<alias>]` from `gomoku.toml`; values are TOML values or plain words |
+| `--board-size N` | `[game] board_size` (15) | 3-25. The stones in a row that win are `[game] win_length` of `gomoku.toml` (5); `tictactoe` plays three in a row on 3x3, the other brains five in a row, two `keyboard` players any game |
 | `--config PATH` | `gomoku.toml` found from the current directory (in the repository: the root [`gomoku.toml`](../gomoku.toml)), or `GOMOKU_CONFIG` | Settings file |
 | `--record` / `--no-record` | `[recording] enabled` (off) | Write a JSON recording and its `.md5sum` |
 | `--record-dir DIR` | `[recording] directory` (`recordings`) | Where recordings go |
-| `--seed N` | fresh randomness | Seeds random players (Black `N`, White `N + 1`) |
+| `--seed N` | fresh randomness | Seeds the players that choose at random, `random` and `tictactoe` (Black `N`, White `N + 1`) |
 
 Type moves as a column letter and a row number, e.g. `H8` or `h8`.
 
@@ -79,6 +79,7 @@ Type moves as a column letter and a row number, e.g. `H8` or `h8`.
 | `random` | none; `--seed` repeats a game |
 | `minimax`, `negamax` | `depth` (1-10, default 3), `evaluator` (`pattern`, `pattern_open3`), `move_generator` (`radius`), `time_limit_s` |
 | `alphabeta_basic` | As `negamax`, without `time_limit_s` |
+| `tictactoe` | `strength` (`easy`, `medium`, `hard`; default `hard`); `--seed` repeats a game. Only for `[game] board_size = 3` and `win_length = 3`, and not for `match` and `review` |
 | `alphabeta` | Every setting of Python's `AlphaBetaBrainSettings` with Python's ranges (default `depth` 4), including the VCF and PNS settings `vcf_depth`, `qs_vcf_depth`, `selective_pns_nodes`, `vcf_breaker_pns_nodes`, `vcf_breaker_time_s` and `defence_policy` |
 | `threat` | Every setting of Python's `ThreatBrainSettings` with its nested tables `threats.own`, `threats.opponent`, `threats.defence`, `threats.forks` and `fallback` |
 

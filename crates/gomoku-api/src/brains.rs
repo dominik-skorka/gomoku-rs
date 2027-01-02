@@ -350,7 +350,8 @@ fn cap_time(mut spec: BrainSpec, cap: f64) -> BrainSpec {
             settings.time_limit_s = capped(settings.time_limit_s);
         }
         // `alphabeta_basic` has no time limit; the API does not offer it.
-        BrainSpec::AlphaBetaBasic(_) | BrainSpec::Random => {}
+        // The others take no time.
+        BrainSpec::AlphaBetaBasic(_) | BrainSpec::Random | BrainSpec::TicTacToe(_) => {}
     }
     spec
 }
@@ -470,7 +471,7 @@ mod tests {
 
     #[test]
     fn every_brain_that_searches_gets_the_cap() {
-        for (name, _) in schemas().filter(|(name, _)| *name != "random") {
+        for (name, _) in schemas().filter(|(name, _)| !["random", "tictactoe"].contains(name)) {
             let settings = selected(name, &json!({}), "", 5.0).unwrap().settings_json();
             assert_eq!(settings.get("time_limit_s"), Some(&json!(5.0)), "{name}");
         }
@@ -576,7 +577,14 @@ mod tests {
         let toml = "[plain]\ntype = \"alphabeta_basic\"\n[tree]\ntype = \"mcts\"\n\
                     [minimax]\ntype = \"mcts\"\n[mcts]\ntype = \"negamax\"\n";
         for name in ["alphabeta_basic", "plain", "tree", "minimax"] {
-            let expected = ["alphabeta", "mcts", "negamax", "random", "threat"];
+            let expected = [
+                "alphabeta",
+                "mcts",
+                "negamax",
+                "random",
+                "threat",
+                "tictactoe",
+            ];
             assert_eq!(
                 selected(name, &json!({}), toml, 5.0),
                 Err(ApiError::UnknownBrain {

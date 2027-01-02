@@ -15,9 +15,12 @@ pub fn problem(status: u64, reply: &Value) -> Value {
         }
         Value::Object(detail) => {
             if let Some(names) = detail.get("available") {
-                // mcts is not ported.
+                // mcts is not ported, and Python has no tictactoe.
                 let names = names.as_array().unwrap().iter();
-                let names: Vec<_> = names.filter(|name| *name != "mcts").collect();
+                let names = names.filter_map(Value::as_str);
+                let mut names: Vec<_> = names.filter(|name| *name != "mcts").collect();
+                names.push("tictactoe");
+                names.sort_unstable();
                 problem.insert("available".to_owned(), json!(names));
             }
             if let Some(settings) = detail.get("server_only") {

@@ -317,6 +317,43 @@ async fn a_brain_plays_only_its_game() {
 }
 
 #[tokio::test]
+async fn tictactoe_is_listed_and_plays_its_own_game_only() {
+    let document = document().await;
+    let app = app("");
+    let (_, listed) = call(&app, &document, "GET", "/v1/brains", &json!(null)).await;
+    let brains = listed["brains"].as_array().unwrap();
+    let brain = brains.iter().find(|brain| brain["name"] == "tictactoe");
+    let strength = &brain.unwrap()["settings_schema"]["properties"]["strength"];
+    assert_eq!(strength["default"], "hard");
+    assert_eq!(strength["pattern"], "^(easy|medium|hard)$");
+
+    for strength in ["easy", "medium", "hard"] {
+        let mut body = game_of("tictactoe", 3, 3);
+        body["brain_overrides"] = json!({"strength": strength});
+        // Black has two in the first row, and White's only good move is there.
+        body["board"]["grid"] = json!([[1, 1, 0], [0, 2, 0], [0, 0, 0]]);
+        body["side_to_move"] = json!(2);
+        let (status, reply) = call(&app, &document, "POST", "/v1/move", &body).await;
+        assert_eq!(status, 200, "{strength}: {reply}");
+        assert_eq!(reply["settings"], json!({"strength": strength}));
+        if strength != "easy" {
+            assert_eq!(reply["move"]["position"], "C1", "{strength}");
+        }
+    }
+    for (size, win_length) in [(4, 3), (5, 3), (15, 5)] {
+        let body = game_of("tictactoe", size, win_length);
+        let (status, reply) = call(&app, &document, "POST", "/v1/move", &body).await;
+        let code = reply["code"].as_str();
+        assert_eq!((status, code), (422, Some("unsupported_game")), "{size}");
+    }
+    let mut body = game_of("tictactoe", 3, 3);
+    body["brain_overrides"] = json!({"strength": "expert"});
+    let (status, reply) = call(&app, &document, "POST", "/v1/move", &body).await;
+    assert_eq!(status, 422);
+    assert_eq!(reply["code"], "invalid_brain_overrides");
+}
+
+#[tokio::test]
 async fn replies_are_as_described() {
     let document = document().await;
     let app = app(CONFIG);

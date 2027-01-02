@@ -15,7 +15,7 @@
 # (brain engine) and optional setting overrides; an alias shadows the brain
 # type of the same name, so inside this repository `--black threat` means
 # [brains.threat] below. Brain types: keyboard, random, minimax, negamax,
-# alphabeta_basic (Rust only), alphabeta, threat.
+# alphabeta_basic (Rust only), alphabeta, threat, tictactoe (Rust only).
 #
 # The aliases and their values are copied from the Python reference
 # implementation's gomoku.toml (dominik-skorka/gomoku at 22e8a0f), except
@@ -37,8 +37,9 @@
 board_size = 15
 
 # Number of consecutive stones needed to win.
-# Default: 5 | Valid range: 3–board_size. The brains play only 5; any other
-# value is for games of two people ("keyboard").
+# Default: 5 | Valid range: 3–board_size. The brain tictactoe plays 3 on a
+# board of 3, the other brains only 5; any other game is for two people
+# ("keyboard").
 win_length = 5
 
 # -----------------------------------------------------------------------------
@@ -46,7 +47,8 @@ win_length = 5
 # -----------------------------------------------------------------------------
 [brains.minimax]
 # Brain engine to use.
-# Valid values: "random", "minimax", "negamax", "alphabeta_basic", "alphabeta", "threat"
+# Valid values: "random", "minimax", "negamax", "alphabeta_basic", "alphabeta", "threat",
+#               "tictactoe" (only 3x3)
 type = "minimax"
 
 # Search depth in plies (half-moves).

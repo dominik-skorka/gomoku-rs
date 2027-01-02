@@ -41,6 +41,7 @@ To play in the browser, run the whole website with
 | `alphabeta_basic` | The moves of `negamax`, with fewer positions searched (Rust only) |
 | `alphabeta` | Deeper search with pruning, move ordering and a search for forced wins |
 | `threat` | Looks for forced wins of both sides first, otherwise plays `alphabeta` |
+| `tictactoe` | Tic-tac-toe, three in a row on 3x3, at three levels; the best one never loses (Rust only) |
 
 ## Usage
 

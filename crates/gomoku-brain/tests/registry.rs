@@ -268,7 +268,7 @@ fn malformed_aliases_and_unknown_names() {
     ));
     assert_eq!(
         err("nobody", &table("[b]\ntype = \"random\"\n")).to_string(),
-        "unknown brain \"nobody\"; available: alphabeta, alphabeta_basic, b, mcts, minimax, negamax, random, threat"
+        "unknown brain \"nobody\"; available: alphabeta, alphabeta_basic, b, mcts, minimax, negamax, random, threat, tictactoe"
     );
     assert_eq!(
         err("mcts", &Table::new()),
