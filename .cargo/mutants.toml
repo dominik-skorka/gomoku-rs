@@ -13,6 +13,8 @@ exclude_re = [
     'replace SearchState::map_for .* with None$',
     # Only the side that has just moved can have won, so this branch never runs.
     'negamax\.rs:\d+:64: delete - in NegamaxBrain<E, G>::negamax$',
+    # The bits joined there never overlap: a cell has one stone or is free.
+    'tictactoe\.rs:.* replace \| with \^ in ',
     # A check for debug builds that itself only fails when other code is wrong.
     'replace SearchState::debug_check_map with \(\)$',
 ]
