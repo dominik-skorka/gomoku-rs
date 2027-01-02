@@ -673,7 +673,7 @@ fn player_spec_errors_are_usage_errors() {
     assert_usage_error(
         &["--black", "foo"],
         aliases,
-        "invalid value for '--black': Unknown provider 'foo'. Available: alphabeta, alphabeta_basic, fast, keyboard, mcts, minimax, negamax, random, threat",
+        "invalid value for '--black': Unknown provider 'foo'. Available: alphabeta, alphabeta_basic, fast, keyboard, mcts, minimax, negamax, random, threat, tictactoe",
     );
     assert_usage_error(
         &["--white", "fast,dept=2"],

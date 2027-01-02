@@ -301,7 +301,7 @@ field may sit elsewhere: `alphabeta_settings.rs` groups related settings
 | `DecisionPath`, `Choice`, `Decide` (trait) | brain | Which stage chose a move, with Python's `decision_path` names; `Decide: Player` adds `decide(&Board, Stone) -> Choice` (move and path), `None` by default, a path from `alphabeta` and `threat` (see "Decision paths"), and `decide_unless_cancelled`, which another thread can stop (#164) | `MoveDiagnostics.decision_path` |
 | `TicTacToeBrain` | brain | Rust only (`tictactoe`): searches tic-tac-toe to its end for every move; its strength decides how much of that it uses; seeded `SplitMix64` among equally good moves | none |
 | `RandomBrain` | brain | Seeded `SplitMix64` | `gomoku_brain.random` |
-| `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`, `Threat`); `build(seed)` gives a `Box<dyn Decide>`, usable as a `Player`. Settings of `alphabeta` features not ported yet (also in the `threat` fallback) are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |
+| `BrainSpec`, `resolve_spec`, `NOT_PORTED` | brain | A brain name or `[brains.<alias>]` to a validated brain (`AlphaBeta`, `AlphaBetaBasic`, `Minimax`, `Negamax`, `Random`, `Threat`, `TicTacToe`); `build(seed)` gives a `Box<dyn Decide>`, usable as a `Player`. Settings of `alphabeta` features not ported yet (also in the `threat` fallback) are rejected with `NOT_PORTED` | `gomoku_brain.resolve_brain` |
 | `PlayerSpec`, `Resolved` | cli | `NAME[,KEY=VALUE...]` on the command line; `keyboard` | `gomoku_cli.brain_spec` |
 | `KeyboardPlayer` | cli | Human `Player` reading `H8` | `gomoku_cli.keyboard` |
 

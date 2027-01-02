@@ -35,6 +35,8 @@
 //!   defence loop that probes candidate replies for the opponent's forced
 //!   win, and the choice among the breakers of the opponent's VCF,
 //! - [`RandomBrain`]: a seeded random candidate,
+//! - [`TicTacToeBrain`] (`tictactoe`, Rust only): three in a row on 3x3, with
+//!   [`TicTacToeSettings`],
 //! - [`resolve_brain`]: brains by name or `[brains.<alias>]` table,
 //! - [`BrainSpec::settings_json`], [`settings_schema`]: a brain's settings as
 //!   JSON and their JSON Schema, for recordings and the REST API.

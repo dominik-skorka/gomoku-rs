@@ -143,6 +143,20 @@ fn easy_plays_every_cell_and_a_seed_repeats_its_choices() {
     assert_eq!(choices(5).iter().collect::<HashSet<_>>().len(), 9);
 }
 
+/// Also where a win or a block is at hand, which the better levels take.
+#[test]
+fn easy_plays_any_free_cell_with_a_win_at_hand() {
+    let board = [0, 1].iter().fold(Board::new(3).unwrap(), |board, &col| {
+        board.place_stone(Move::new(0, col), Stone::Black).unwrap()
+    });
+    let mut brain = brain(TicTacToeStrength::Easy, 7);
+    let chosen: HashSet<_> = (0..200)
+        .map(|_| brain.choose(&board, Stone::Black).unwrap())
+        .map(|mv| (mv.row, mv.col))
+        .collect();
+    assert_eq!(chosen.len(), 7);
+}
+
 #[test]
 fn the_seed_of_the_spec_reaches_the_brain() {
     let brains = "[x]\ntype = \"tictactoe\"\nstrength = \"easy\"\n"
