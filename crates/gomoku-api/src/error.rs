@@ -84,6 +84,16 @@ pub enum ApiError {
     /// The board has no empty cell.
     #[error("no legal moves available")]
     BoardFull,
+    /// The brain, or the static score, is not made for this game.
+    #[error("{player} does not play {win_length} in a row on a {size}x{size} board")]
+    UnsupportedGame {
+        /// Who was to play.
+        player: String,
+        /// The side of the board.
+        size: usize,
+        /// The stones in a row that win.
+        win_length: usize,
+    },
     /// No brain has this name.
     #[error("unknown brain {name:?}")]
     UnknownBrain {
@@ -149,6 +159,7 @@ impl ApiError {
             Self::BodyTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "body_too_large"),
             Self::InvalidSideToMove => (INVALID, "invalid_side_to_move"),
             Self::BoardFull => (INVALID, "board_full"),
+            Self::UnsupportedGame { .. } => (INVALID, "unsupported_game"),
             Self::UnknownBrain { .. } => (StatusCode::NOT_FOUND, "unknown_brain"),
             Self::BrainResolution(_) => (INVALID, "brain_resolution_failed"),
             Self::InvalidOverrides { .. } | Self::ServerOnly(_) => {

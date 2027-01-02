@@ -56,6 +56,28 @@ fn parse_player(
     Ok(spec)
 }
 
+/// A brain that is not made for this game would play on without seeing a win.
+fn check_game(
+    resolved: Resolved,
+    spec: &PlayerSpec,
+    option: &'static str,
+    config: GameConfig,
+) -> Result<(), CliError> {
+    match resolved {
+        Resolved::Brain(brain) if !brain.plays(config) => {
+            let (size, length) = (config.board_size(), config.win_length());
+            let name = &spec.name;
+            Err(CliError::Usage {
+                option,
+                message: format!(
+                    "{option} {name}: does not play {length} in a row on a {size}x{size} board"
+                ),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
 fn build_player(
     resolved: Resolved,
     seed: Option<u64>,
@@ -163,6 +185,9 @@ pub fn run(options: &PlayOptions) -> Result<(), CliError> {
     };
     let black_resolved = resolve(&black_spec, "--black")?;
     let white_resolved = resolve(&white_spec, "--white")?;
+
+    check_game(black_resolved, &black_spec, "--black", config)?;
+    check_game(white_resolved, &white_spec, "--white", config)?;
 
     let style = Style::new(io::stdout().is_terminal());
     let input: Rc<RefCell<dyn BufRead>> = Rc::new(RefCell::new(io::stdin().lock()));

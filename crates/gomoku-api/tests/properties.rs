@@ -59,7 +59,7 @@ fn object(
 
 /// A board, sometimes a full one.
 fn grid() -> impl Strategy<Value = Vec<Vec<u8>>> {
-    prop_oneof![5..=15_usize, 5..=25_usize].prop_flat_map(|size| {
+    prop_oneof![4 => 5..=15_usize, 4 => 5..=25_usize, 1 => 3..=4_usize].prop_flat_map(|size| {
         let cell = prop_oneof![4 => Just(0), 1 => 1..=2_u8];
         let full = vec(vec(1..=2_u8, size), size);
         prop_oneof![19 => vec(vec(cell, size), size), 1 => full]
@@ -122,6 +122,7 @@ fn damage() -> impl Strategy<Value = Damage> {
         "/side_to_move",
         "/brain",
         "/brain_overrides",
+        "/win_length",
         "/board/size",
         "/board/grid",
     ];
@@ -187,6 +188,7 @@ fn body() -> impl Strategy<Value = Value> {
                 "side_to_move": side,
                 "brain": brain,
                 "brain_overrides": overrides,
+                "win_length": if grid.len() < 5 { 3 } else { 5 },
             });
             if let Some(damage) = damage {
                 damage.apply(&mut body);

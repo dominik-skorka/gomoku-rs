@@ -36,7 +36,7 @@ const OTHER_PYTHON_TABLES: [&str; 2] = ["evaluation", "bitboard"];
 /// `[game]`: board geometry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameSettings {
-    /// Board side (5-25), default 15.
+    /// Board side (3-25), default 15.
     pub board_size: usize,
     /// Stones in a row to win (at least 3), default 5. Not checked against
     /// `board_size` here, as in Python; [`GameSettings::config`] checks it.
@@ -703,6 +703,17 @@ mod tests {
         assert_eq!(read(MIN_WIN_LENGTH).unwrap(), MIN_WIN_LENGTH);
         let err = read(MIN_WIN_LENGTH - 1).unwrap_err();
         assert_eq!(err.field(), Some("game.win_length"));
+    }
+
+    #[test]
+    fn the_smallest_board_is_accepted() {
+        let read = |size: usize| {
+            Settings::from_toml_str(&format!("[game]\nboard_size = {size}\nwin_length = 3\n"))
+                .map(|settings| settings.game.board_size)
+        };
+        assert_eq!(read(MIN_BOARD_SIZE).unwrap(), MIN_BOARD_SIZE);
+        let err = read(MIN_BOARD_SIZE - 1).unwrap_err();
+        assert_eq!(err.field(), Some("game.board_size"));
     }
 
     #[test]

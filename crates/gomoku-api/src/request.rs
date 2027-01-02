@@ -7,7 +7,7 @@
 //! first problem, so the fields are read by hand from the parsed JSON.
 
 use gomoku_core::settings::lax_usize;
-use gomoku_core::{Board, MAX_BOARD_SIZE, MIN_BOARD_SIZE, Move, Stone};
+use gomoku_core::{Board, MAX_BOARD_SIZE, MIN_BOARD_SIZE, MIN_WIN_LENGTH, Move, Stone};
 use serde_json::{Map, Value, json};
 
 use crate::error::{ApiError, InvalidField};
@@ -15,14 +15,25 @@ use crate::error::{ApiError, InvalidField};
 /// Python's default for `board.size`.
 const DEFAULT_SIZE: usize = 15;
 
+/// The stones in a row that win, unless a request says otherwise.
+pub const DEFAULT_WIN_LENGTH: usize = 5;
+
 /// The top-level fields of a move request; any other is an error.
-const FIELDS: [&str; 4] = ["board", "side_to_move", "brain", "brain_overrides"];
+const FIELDS: [&str; 5] = [
+    "board",
+    "win_length",
+    "side_to_move",
+    "brain",
+    "brain_overrides",
+];
 
 /// A valid request for a move.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MoveRequest {
     /// The position. It has at least one empty cell.
     pub board: Board,
+    /// Stones in a row that win, 3-25; it may exceed the board.
+    pub win_length: usize,
     /// Black or White.
     pub side_to_move: Stone,
     /// A brain type or an alias of `gomoku.toml`, not looked up yet.
@@ -40,6 +51,7 @@ impl MoveRequest {
     fn from_fields(mut fields: Map<String, Value>) -> Result<Self, ApiError> {
         let mut issues = Issues::default();
         let (board, side) = issues.position(&fields);
+        let win_length = issues.win_length(&fields);
         let brain = issues.required(&fields, "brain").and_then(|value| {
             let name = value.as_str();
             if name.is_none() {
@@ -51,8 +63,8 @@ impl MoveRequest {
         issues.unknown_fields(&fields, &FIELDS);
 
         // A field that could not be read has left an issue.
-        let (Some(board), Some(side_to_move), Some(brain), true) =
-            (board, side, brain, issues.0.is_empty())
+        let (Some(board), Some(win_length), Some(side_to_move), Some(brain), true) =
+            (board, win_length, side, brain, issues.0.is_empty())
         else {
             return Err(ApiError::InvalidBody(issues.0));
         };
@@ -64,6 +76,7 @@ impl MoveRequest {
         }
         Ok(Self {
             board,
+            win_length,
             side_to_move,
             brain,
             overrides,
@@ -162,6 +175,16 @@ impl Issues {
         (board, side)
     }
 
+    /// The field `win_length`; `None` when it left an issue.
+    fn win_length(&mut self, fields: &Map<String, Value>) -> Option<usize> {
+        let Some(value) = fields.get("win_length") else {
+            return Some(DEFAULT_WIN_LENGTH);
+        };
+        bounded(value, MIN_WIN_LENGTH, MAX_BOARD_SIZE)
+            .map_err(|(kind, msg)| self.add(kind, &["win_length".into()], &msg))
+            .ok()
+    }
+
     /// The field `brain_overrides`, taken out of `fields`; empty when it is
     /// absent, null or left an issue.
     fn overrides(&mut self, fields: &mut Map<String, Value>) -> Map<String, Value> {
@@ -226,10 +249,12 @@ fn is_json(content_type: &str) -> bool {
 /// The board of the request; `None` when an issue was added. Keys other
 /// than `size` and `grid` are ignored, as in Python.
 fn read_board(board: &Map<String, Value>, issues: &mut Issues) -> Option<Board> {
-    let size = match board.get("size").map_or(Ok(DEFAULT_SIZE), board_size) {
+    let size = match board.get("size").map_or(Ok(DEFAULT_SIZE), |value| {
+        bounded(value, MIN_BOARD_SIZE, MAX_BOARD_SIZE)
+    }) {
         Ok(size) => Some(size),
         Err((kind, msg)) => {
-            issues.add(kind, &["board".into(), "size".into()], msg);
+            issues.add(kind, &["board".into(), "size".into()], &msg);
             None
         }
     };
@@ -258,16 +283,16 @@ fn read_board(board: &Map<String, Value>, issues: &mut Issues) -> Option<Board> 
         })
 }
 
-/// `board.size`, or pydantic's error type and a message.
-fn board_size(value: &Value) -> Result<usize, (&'static str, &'static str)> {
-    const TOO_SMALL: (&str, &str) = ("greater_than_equal", "must be at least 5");
-    match lax_int(value)? {
-        LaxInt::Negative => Err(TOO_SMALL),
-        LaxInt::NonNegative(size) if size < MIN_BOARD_SIZE => Err(TOO_SMALL),
-        LaxInt::NonNegative(size) if size > MAX_BOARD_SIZE => {
-            Err(("less_than_equal", "must be at most 25"))
+/// An integer from `min` to `max`, or pydantic's error type and a message.
+fn bounded(value: &Value, min: usize, max: usize) -> Result<usize, (&'static str, String)> {
+    let too_small = || ("greater_than_equal", format!("must be at least {min}"));
+    match lax_int(value).map_err(|(kind, msg)| (kind, msg.to_owned()))? {
+        LaxInt::Negative => Err(too_small()),
+        LaxInt::NonNegative(number) if number < min => Err(too_small()),
+        LaxInt::NonNegative(number) if number > max => {
+            Err(("less_than_equal", format!("must be at most {max}")))
         }
-        LaxInt::NonNegative(size) => Ok(size),
+        LaxInt::NonNegative(number) => Ok(number),
     }
 }
 

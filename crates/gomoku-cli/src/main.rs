@@ -286,7 +286,7 @@ struct PlayArgs {
     #[arg(long, value_name = "SPEC", default_value = "random")]
     white: String,
     /// Board size (NxN) [default: from config].
-    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(5..=25))]
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(3..=25))]
     board_size: Option<u8>,
     /// Path to gomoku.toml config file.
     #[arg(long, value_name = "PATH", value_parser = existing_file)]

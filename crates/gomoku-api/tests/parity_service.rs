@@ -153,7 +153,9 @@ async fn replies_match_python() {
                 continue;
             }
             if reply.status >= 400 {
-                let expected = common::problem(reply.status.into(), &case["reply"]);
+                let mut python = case["reply"].clone();
+                common::allow_small_board(&case["body"], &mut python);
+                let expected = common::problem(reply.status.into(), &python);
                 let actual = common::without_texts(reply.body, &case["reply"]);
                 assert_eq!(actual, expected, "{context}");
                 continue;

@@ -165,7 +165,7 @@ fn empty_stone_cannot_be_placed() {
         board.place_stone(Move::new(0, 0), Stone::Empty),
         Err(MoveError::EmptyStone)
     );
-    assert!(Board::new(4).is_err());
+    assert!(Board::new(2).is_err());
     assert!(Board::new(26).is_err());
 }
 

@@ -73,6 +73,14 @@ fn expected(case: &Value) -> (u64, Value) {
     if let Some(Value::Array(issues)) = reply.get_mut("detail") {
         issues.retain(|issue| issue["loc"][1] != "diagnostics");
     }
+    if common::allow_small_board(&case["body"], &mut reply) && reply["detail"] == json!([]) {
+        if case["body"]["board"].get("grid").is_none() {
+            return (422, json!({"status": 422, "code": "unsupported_game"}));
+        }
+        // The grid of this case is 9x9, which Python does not look at.
+        let loc = ["body", "board", "grid"];
+        reply = json!({"detail": [{"loc": loc, "type": "grid_shape"}]});
+    }
     if status == 200 {
         reply
             .as_object_mut()

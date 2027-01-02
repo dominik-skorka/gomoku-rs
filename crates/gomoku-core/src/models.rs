@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::error::ConfigError;
 
-/// Smallest supported board side.
-pub const MIN_BOARD_SIZE: usize = 5;
+/// Smallest supported board side: tic-tac-toe. Python's is 5.
+pub const MIN_BOARD_SIZE: usize = 3;
 /// Largest supported board side.
 pub const MAX_BOARD_SIZE: usize = 25;
 /// Shortest supported winning line.
@@ -191,7 +191,7 @@ impl GameConfig {
     ///
     /// # Errors
     ///
-    /// [`ConfigError`] when `board_size` is outside 5-25, `win_length` is
+    /// [`ConfigError`] when `board_size` is outside 3-25, `win_length` is
     /// below 3, or `win_length` exceeds `board_size`.
     pub fn new(board_size: usize, win_length: usize) -> Result<Self, ConfigError> {
         if !(MIN_BOARD_SIZE..=MAX_BOARD_SIZE).contains(&board_size) {

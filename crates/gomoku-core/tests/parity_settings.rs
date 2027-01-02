@@ -14,7 +14,10 @@ fn settings_match_python() {
     for case in fixture["cases"].as_array().expect("cases") {
         let name = case["name"].as_str().expect("name");
         let parsed = Settings::from_toml_str(case["toml"].as_str().expect("toml"));
-        if let Some(field) = case.get("error_field") {
+        if name == "board_size below range" {
+            // 4x4 is a board in Rust (docs/PARITY.md).
+            assert_eq!(parsed.expect(name).game.board_size, 4);
+        } else if let Some(field) = case.get("error_field") {
             let error = parsed.expect_err(name);
             assert_eq!(error.field(), field.as_str(), "{name}: {error}");
         } else {
