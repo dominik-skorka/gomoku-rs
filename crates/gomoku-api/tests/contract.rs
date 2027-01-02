@@ -272,6 +272,50 @@ fn move_of(brain: &str, overrides: &Value) -> Value {
     json!({"board": {"size": 5}, "side_to_move": 1, "brain": brain, "brain_overrides": overrides})
 }
 
+fn game_of(brain: &str, size: usize, win_length: usize) -> Value {
+    let mut body = move_of(brain, &json!({}));
+    body["board"]["size"] = json!(size);
+    body["win_length"] = json!(win_length);
+    body
+}
+
+/// Whatever the board: each brain would look for five in a row.
+#[tokio::test]
+async fn a_brain_plays_only_its_game() {
+    let document = document().await;
+    let app = app("[brains.minimax]\ntype = \"minimax\"\ndepth = 1\n\
+                   [brains.negamax]\ntype = \"negamax\"\ndepth = 1\n\
+                   [api]\nrate_limit_compute = \"\"\nmax_time_limit_s = 0.2\n");
+    for brain in ["alphabeta", "minimax", "negamax", "random", "threat"] {
+        for (size, win_length, plays) in [
+            (3, 3, false),
+            (4, 4, false),
+            (4, 5, false),
+            (5, 4, false),
+            (9, 6, false),
+            (5, 5, true),
+        ] {
+            let body = game_of(brain, size, win_length);
+            let (status, reply) = call(&app, &document, "POST", "/v1/move", &body).await;
+            let game = format!("{brain}, {win_length} on {size}: {reply}");
+            assert_eq!(status, if plays { 200 } else { 422 }, "{game}");
+            if !plays {
+                assert_eq!(reply["code"], "unsupported_game", "{game}");
+            }
+        }
+    }
+    let (_, reply) = call(
+        &app,
+        &document,
+        "POST",
+        "/v1/move",
+        &game_of("random", 3, 3),
+    )
+    .await;
+    let detail = "brain \"random\" does not play 3 in a row on a 3x3 board";
+    assert_eq!(reply["detail"], detail);
+}
+
 #[tokio::test]
 async fn replies_are_as_described() {
     let document = document().await;
@@ -335,6 +379,8 @@ fn invalid() -> Vec<Refusal> {
     let empty_side = json!({"board": {}, "side_to_move": 0});
     let mut full = move_of("random", &json!({}));
     full["board"]["grid"] = json!(vec![vec![1; 5]; 5]);
+    let tic_tac_toe = game_of("random", 3, 3);
+    let tiny = json!({"board": {"size": 4}, "side_to_move": 1});
     let broken = move_of("broken", &json!({}));
     let deep = move_of("alphabeta", &json!({"depth": 99}));
     let book = json!({"brain_overrides": {"opening_book": "x"}});
@@ -355,6 +401,8 @@ fn invalid() -> Vec<Refusal> {
             "invalid_side_to_move",
         ),
         ("POST", "/v1/move", full, 422, "board_full"),
+        ("POST", "/v1/move", tic_tac_toe, 422, "unsupported_game"),
+        ("POST", "/v1/evaluate", tiny, 422, "unsupported_game"),
         ("GET", BROKEN, json!(null), 422, "brain_resolution_failed"),
         ("POST", BROKEN, json!({}), 422, "brain_resolution_failed"),
         ("POST", "/v1/move", broken, 422, "brain_resolution_failed"),
@@ -481,7 +529,8 @@ async fn requests_are_as_described() {
             body.as_object_mut().unwrap().remove(name);
             cases.push((path, body, false));
         }
-        for (size, valid) in [(4, false), (5, true), (25, true), (26, false)] {
+        // 3 and 4 are boards, but not for these brains: see `unsupported_game`.
+        for (size, valid) in [(2, false), (5, true), (25, true), (26, false)] {
             cases.push((path, with(body, "board", json!({"size": size})), valid));
         }
         for (cell, valid) in [(0, true), (1, true), (2, true), (3, false), (-1, false)] {
@@ -494,8 +543,13 @@ async fn requests_are_as_described() {
             cases.push((path, with(body, "side_to_move", json!(side)), valid));
         }
     }
+    for length in [json!(2), json!(26), json!(null), json!(4.5)] {
+        cases.push(("/v1/move", with(&request, "win_length", length), false));
+    }
     // With every field that the server takes.
     let whole = with(&request, "brain_overrides", json!({}));
+    let whole = with(&whole, "win_length", json!(5));
+    cases.push(("/v1/move", whole.clone(), true));
     for (path, body) in [
         ("/v1/move", &whole),
         ("/v1/evaluate", &position),

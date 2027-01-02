@@ -36,7 +36,7 @@ const OTHER_PYTHON_TABLES: [&str; 2] = ["evaluation", "bitboard"];
 /// `[game]`: board geometry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameSettings {
-    /// Board side (5-25), default 15.
+    /// Board side (3-25), default 15.
     pub board_size: usize,
     /// Stones in a row to win (at least 3), default 5. Not checked against
     /// `board_size` here, as in Python; [`GameSettings::config`] checks it.

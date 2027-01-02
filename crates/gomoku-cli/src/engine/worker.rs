@@ -20,7 +20,7 @@ use gomoku_brain::search_budget::{SearchBudget, monotonic_clock};
 use gomoku_brain::threat_space::ThreatSpace;
 use gomoku_brain::{BrainSpec, Choice, Decide, SearchState};
 use gomoku_core::settings::Settings;
-use gomoku_core::{Board, Move, Stone};
+use gomoku_core::{Board, ConfigError, GameConfig, Move, Stone};
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
 use toml::Value;
@@ -40,7 +40,7 @@ enum WorkerError {
     Settings(#[from] gomoku_core::settings::SettingsError),
     /// The board size is invalid.
     #[error(transparent)]
-    Board(#[from] gomoku_core::ConfigError),
+    Board(#[from] ConfigError),
     /// `--overrides` is not a JSON object.
     #[error("--overrides is not a JSON object: {0}")]
     OverridesNotObject(#[source] serde_json::Error),
@@ -178,6 +178,12 @@ pub fn run(options: &WorkerOptions) -> io::Result<()> {
     Ok(())
 }
 
+/// The size must be one for five in a row, the only game of `match` and
+/// `review`.
+fn check_size(size: usize) -> Result<(), ConfigError> {
+    GameConfig::new(size, GameConfig::default().win_length()).map(|_| ())
+}
+
 fn write_line(out: &mut impl Write, reply: &impl Serialize) -> io::Result<()> {
     let text = serde_json::to_string(reply).map_err(io::Error::other)?;
     writeln!(out, "{text}")?;
@@ -191,7 +197,7 @@ fn json<T: Serialize>(reply: &T) -> Result<Json, WorkerError> {
 impl Worker {
     fn start(options: &WorkerOptions) -> Result<Self, WorkerError> {
         let Some(name) = &options.brain else {
-            Board::new(options.size)?;
+            check_size(options.size)?;
             return Ok(Self {
                 size: options.size,
                 brain: None,
@@ -227,7 +233,7 @@ impl BrainWorker {
             Some(path) => Settings::from_file(path),
             None => Settings::load(),
         }?;
-        Board::new(options.size)?;
+        check_size(options.size)?;
         let base_overrides = match &options.overrides {
             Some(text) => {
                 let map: Map<String, Json> =

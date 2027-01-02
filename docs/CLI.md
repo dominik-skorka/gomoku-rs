@@ -64,7 +64,7 @@ gomoku play --black random --white random --seed 42
 | Option | Default | Meaning |
 |---|---|---|
 | `--black SPEC`, `--white SPEC` | `keyboard`, `random` | `NAME[,KEY=VALUE...]`: `keyboard`, a brain (`random`, `minimax`, `negamax`, `alphabeta_basic`, `alphabeta`, `threat`) or a `[brains.<alias>]` from `gomoku.toml`; values are TOML values or plain words |
-| `--board-size N` | `[game] board_size` (15) | 5-25 |
+| `--board-size N` | `[game] board_size` (15) | 3-25. The stones in a row that win are `[game] win_length` of `gomoku.toml` (5); the brains play only five in a row, two `keyboard` players any game |
 | `--config PATH` | `gomoku.toml` found from the current directory (in the repository: the root [`gomoku.toml`](../gomoku.toml)), or `GOMOKU_CONFIG` | Settings file |
 | `--record` / `--no-record` | `[recording] enabled` (off) | Write a JSON recording and its `.md5sum` |
 | `--record-dir DIR` | `[recording] directory` (`recordings`) | Where recordings go |

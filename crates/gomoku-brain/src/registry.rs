@@ -8,6 +8,7 @@
 //! known, so that their aliases give a clear error and never stop the
 //! file from loading.
 
+use gomoku_core::GameConfig;
 use serde_json::{Map, Value as Json};
 use toml::Table;
 
@@ -19,7 +20,7 @@ use crate::error::BrainError;
 use crate::minimax::MinimaxBrain;
 use crate::negamax::NegamaxBrain;
 use crate::random::RandomBrain;
-use crate::search::{SearchSettings, TimedSearchSettings};
+use crate::search::{SEARCH_WIN_LENGTH, SearchSettings, TimedSearchSettings};
 use crate::settings::NoSettings;
 use crate::settings_table::{read, to_json};
 use crate::threat::{ThreatBrain, ThreatSettings};
@@ -68,6 +69,32 @@ impl BrainSpec {
             Self::Negamax(_) => "negamax",
             Self::Random => "random",
             Self::Threat(_) => "threat",
+        }
+    }
+
+    /// Whether the brain plays the game `config`. Every brain so far looks for
+    /// five in a row, whatever the game's rules say, so it plays no other game
+    /// and none on a board below 5x5.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use gomoku_brain::BrainSpec;
+    /// use gomoku_core::GameConfig;
+    ///
+    /// assert!(BrainSpec::Random.plays(GameConfig::default()));
+    /// assert!(!BrainSpec::Random.plays(GameConfig::new(3, 3)?));
+    /// # Ok::<(), gomoku_core::ConfigError>(())
+    /// ```
+    #[must_use]
+    pub fn plays(&self, config: GameConfig) -> bool {
+        match self {
+            Self::AlphaBeta(_)
+            | Self::AlphaBetaBasic(_)
+            | Self::Minimax(_)
+            | Self::Negamax(_)
+            | Self::Random
+            | Self::Threat(_) => config.win_length() == SEARCH_WIN_LENGTH,
         }
     }
 

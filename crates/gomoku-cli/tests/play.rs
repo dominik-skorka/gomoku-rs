@@ -733,9 +733,52 @@ fn player_spec_errors_are_usage_errors() {
 }
 
 #[test]
+fn a_brain_plays_only_five_in_a_row() {
+    for brain in [
+        "random",
+        "minimax",
+        "negamax",
+        "alphabeta_basic",
+        "alphabeta",
+        "threat",
+    ] {
+        for (size, length) in [(3, 3), (9, 4)] {
+            assert_usage_error(
+                &["--black", "keyboard", "--white", brain],
+                &format!("[game]\nboard_size = {size}\nwin_length = {length}\n"),
+                &format!(
+                    "--white {brain}: does not play {length} in a row on a {size}x{size} board"
+                ),
+            );
+        }
+    }
+}
+
+#[test]
+fn two_people_play_tic_tac_toe_and_see_it_again() {
+    let dir = scratch_dir("tic-tac-toe");
+    config(&dir, "[game]\nboard_size = 3\nwin_length = 3\n");
+    let args = ["--black", "keyboard", "--white", "keyboard", "--record"];
+    let output = play(&dir, &args, "A1\nB1\nB2\nC1\nC3\n");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("Winning line: A1, B2, C3"));
+
+    let shown = Command::new(env!("CARGO_BIN_EXE_gomoku"))
+        .arg("playback")
+        .arg(recording(&dir.join("recordings")))
+        .args(["--from-move", "5"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("the binary runs");
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    assert!(stdout(&shown).contains("Gomoku 3x3"));
+    assert!(stdout(&shown).contains("Black wins after 5 moves!"));
+}
+
+#[test]
 fn board_size_out_of_range_is_a_usage_error() {
     let dir = scratch_dir("board-size");
-    for size in ["4", "26", "x"] {
+    for size in ["2", "26", "x"] {
         let output = play(&dir, &["--board-size", size], "");
         assert_eq!(output.status.code(), Some(2), "{size}");
         assert!(

@@ -37,6 +37,20 @@ pub fn problem(status: u64, reply: &Value) -> Value {
     problem.into()
 }
 
+/// Takes Python's objection to a 4x4 board out of its `reply` to `body`: here
+/// the board may be from 3x3. Whether it did; then the list of problems may be
+/// empty.
+pub fn allow_small_board(body: &Value, reply: &mut Value) -> bool {
+    let size_is_four = body["board"]["size"] == 4;
+    let issues = reply.get_mut("detail").and_then(Value::as_array_mut);
+    let Some(issues) = issues.filter(|_| size_is_four) else {
+        return false;
+    };
+    let before = issues.len();
+    issues.retain(|issue| issue["loc"] != json!(["body", "board", "size"]));
+    issues.len() < before
+}
+
 /// pydantic's `type` and `loc`, whose first item is `body`.
 fn invalid_field(issue: &Value) -> Value {
     let code = &issue["type"];

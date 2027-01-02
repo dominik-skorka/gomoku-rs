@@ -43,6 +43,9 @@ the main search, with the shipped alias, the alias as it was before #82
 
 ## Interfaces
 
+`BrainSpec::plays` says which games a brain plays; the REST API and `gomoku play`
+ask it before they start one ([ADR 0009](adr/0009-tic-tac-toe.md)).
+
 The traits mirror the protocols of Python's `gomoku/interfaces.py`. A brain
 is a `Player`, as in Python; the searches depend only on `Evaluator` and
 `MoveGenerator`, as generic parameters ([ADR 0005](adr/0005-strategy-traits.md)).
@@ -664,3 +667,4 @@ no files of failing seeds.
 - [ADR 0006](adr/0006-search-board.md): `BoardView` / `SearchBoard` traits, `SearchState`, Zobrist keys and the transposition table.
 - [ADR 0007](adr/0007-incremental-threats.md): the pattern map that keeps the threats of a search up to date.
 - [ADR 0008](adr/0008-rest-api.md): the REST API server and how it runs searches.
+- [ADR 0009](adr/0009-tic-tac-toe.md): tic-tac-toe, and which brain plays which game.

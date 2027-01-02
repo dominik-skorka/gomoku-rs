@@ -20,7 +20,7 @@ impl Board {
     ///
     /// # Errors
     ///
-    /// [`ConfigError::BoardSize`] when `size` is outside 5-25.
+    /// [`ConfigError::BoardSize`] when `size` is outside 3-25.
     pub fn new(size: usize) -> Result<Self, ConfigError> {
         if !(MIN_BOARD_SIZE..=MAX_BOARD_SIZE).contains(&size) {
             return Err(ConfigError::BoardSize(size));

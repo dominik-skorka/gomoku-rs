@@ -25,11 +25,11 @@ curl -s http://127.0.0.1:8000/v1/move -H 'Content-Type: application/json' -d '{
 
 | Endpoint | Request | Reply |
 |---|---|---|
-| `POST /v1/move` | `board` (`size` 5-25, default 15; `grid` of rows with 0 empty, 1 black, 2 white; no grid is an empty board), `side_to_move` (1 or 2), `brain` (a brain type or an alias), optional `brain_overrides` | 200 with `move`, `brain` (its type), `settings` (every setting the move was played with, after `brain_overrides` and the time cap, except those only the server may choose; the `fallback` of a `threat` brain is always complete) and `engine` (as below); 404 for an unknown brain; 422 for an invalid request |
+| `POST /v1/move` | `board` (`size` 3-25, default 15; `grid` of rows with 0 empty, 1 black, 2 white; no grid is an empty board), `side_to_move` (1 or 2), `brain` (a brain type or an alias), optional `win_length` (stones in a row that win, default 5; the brain must play that game, and today all play five in a row), optional `brain_overrides` | 200 with `move`, `brain` (its type), `settings` (every setting the move was played with, after `brain_overrides` and the time cap, except those only the server may choose; the `fallback` of a `threat` brain is always complete) and `engine` (as below); 404 for an unknown brain; 422 for an invalid request |
 | `GET /v1/brains` | | 200 with `brains`: the brain types, each with `name` and `settings_schema`, the JSON Schema of its settings (limits, defaults, descriptions), from which a client can build a form |
 | `GET /v1/brains/{name}/settings` | `name`: a brain type or an alias | 200 with `name`, `type`, `settings` (what a move without `brain_overrides` plays with, `gomoku.toml` and the time cap included) and `engine` (`name` `gomoku-rs`, `version` and `revision`, the commit the server was built from or `unknown`); 404 for an unknown brain; 422 for an invalid alias |
 | `POST /v1/brains/{name}/settings` | `name` as above and optional `brain_overrides` | The question whether a move with these settings, for example those of a saved game, is possible; nothing is searched or stored. 200 with the reply of `GET`, where `settings` are those a move would report; 404 for an unknown brain; 422 when a setting is not valid here, with its dotted path in `fields` (only the first one that is unknown or out of range), or for an invalid request or alias |
-| `POST /v1/evaluate` | `board` and `side_to_move` as for a move | 200 with `score`, the static score of the position for that side (no search); 422 for an invalid request |
+| `POST /v1/evaluate` | `board` (from 5x5) and `side_to_move` as for a move | 200 with `score`, the static score of the position for that side in five in a row (no search); 422 for an invalid request |
 | `GET /v1` and `GET /versions` | | The API version with its path, status and release date; the list of versions |
 | `GET /v1/openapi.json` | | The OpenAPI document of these `/v1` endpoints |
 | `GET /healthz` | | `{"status": "ok"}` |
@@ -61,6 +61,7 @@ A program decides by `code`; `detail` is for a person, and its text may change.
 | 422 | `invalid_body` | The body is not JSON, or a field is missing, unknown or has a wrong value | `errors`: every problem with `pointer` (where, as a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901#section-6), e.g. `#/board/size`; `#` is the whole body), `code` and `detail` |
 | 422 | `invalid_side_to_move` | `side_to_move` is 0 | |
 | 422 | `board_full` | There is no empty cell | |
+| 422 | `unsupported_game` | The brain does not play `win_length` in a row on a board of this size, or the board to evaluate is smaller than 5x5 | |
 | 422 | `invalid_brain_overrides` | A setting is unknown, out of range or the server's own | `fields`: the settings as dotted paths; of unknown ones and of ones out of range only the first |
 | 422 | `brain_resolution_failed` | The alias in the server's `gomoku.toml` is invalid | |
 | 429 | `rate_limit_exceeded` | More requests than the server allows | Header `Retry-After` in seconds |

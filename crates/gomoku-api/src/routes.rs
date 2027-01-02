@@ -14,8 +14,8 @@ use axum::routing::{MethodRouter, get, post};
 use axum::{Json, Router, middleware};
 use gomoku_brain::Choice;
 use gomoku_brain::evaluate::{PatternWeights, evaluate};
-use gomoku_core::Move;
 use gomoku_core::settings::{Settings, SettingsError};
+use gomoku_core::{GameConfig, Move};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -23,7 +23,7 @@ use crate::error::ApiError;
 use crate::places::Places;
 use crate::proxies::TrustedProxies;
 use crate::rate_limit::{self, Client, Limit, RateLimiter};
-use crate::request::{EvaluateRequest, MoveRequest, SettingsRequest};
+use crate::request::{DEFAULT_WIN_LENGTH, EvaluateRequest, MoveRequest, SettingsRequest};
 use crate::{brains, cors, request_id, versions};
 
 /// Largest request body in bytes. A full 25x25 board, indented, takes
@@ -286,6 +286,15 @@ async fn evaluate_board(
 ) -> Result<Json<EvaluateReply>, ApiError> {
     let body = body.map_err(|_| ApiError::BodyTooLarge)?;
     let request = EvaluateRequest::parse(content_type(&headers), &body)?;
+    let size = request.board.size();
+    // The patterns are those of five in a row.
+    if GameConfig::new(size, DEFAULT_WIN_LENGTH).is_err() {
+        return Err(ApiError::UnsupportedGame {
+            player: "the evaluation".to_owned(),
+            size,
+            win_length: DEFAULT_WIN_LENGTH,
+        });
+    }
     let weights = PatternWeights::default();
     let score = evaluate(&request.board, request.side_to_move, &weights);
     // Far below 2^53, so exact.
@@ -324,6 +333,15 @@ async fn choose_move(
         &state.settings.brains,
         state.settings.api.max_time_limit_s,
     )?;
+
+    let (size, win_length) = (request.board.size(), request.win_length);
+    if !GameConfig::new(size, win_length).is_ok_and(|game| spec.plays(game)) {
+        return Err(ApiError::UnsupportedGame {
+            player: format!("brain {:?}", request.brain),
+            size,
+            win_length,
+        });
+    }
 
     let time_limit_s = state.settings.api.max_time_limit_s;
     let place = state.searches.take(client, time_limit_s).await?;
