@@ -2,6 +2,31 @@
 
 What changes for users of the engines, the CLI and the REST API, newest version first. A version has a section `## X.Y.Z - YYYY-MM-DD`, written by the pull request that releases it; its text becomes the text of the [GitHub Release](https://github.com/dominik-skorka/gomoku-rs/releases). Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.4.0 - 2027-01-02
+
+New:
+
+- Tic-tac-toe, three in a row on a 3x3 board: the brain `tictactoe` with the setting `strength`, `easy` (a random cell), `medium` (wins or blocks if it can) or `hard` (never loses; the default). It plays over the API and in `gomoku play`, and nothing but this game; `gomoku match` and `gomoku review` refuse it ([#181](https://github.com/dominik-skorka/gomoku-rs/pull/181)).
+- `POST /v1/move` takes `win_length`, 5 by default. Boards start at 3x3 instead of 5x5, in the API, `gomoku play`, `gomoku.toml` and recordings ([#180](https://github.com/dominik-skorka/gomoku-rs/pull/180)).
+- `[api] max_searches_per_client` limits how many searches of one client run at once: by default half of the places for searches, at least one. Its further requests wait, and after the time limit and one second are answered with 429 `server_busy`, so one client no longer keeps the others waiting ([#175](https://github.com/dominik-skorka/gomoku-rs/pull/175)).
+
+Changes of the REST API that a client may notice:
+
+- `GET /v1/brains` also lists `tictactoe`, which plays no gomoku.
+- A brain that is asked for a game it is not made for is answered with 422 and the new code `unsupported_game`. `POST /v1/evaluate` uses this code too for a board below 5x5; before, it was `invalid_body` ([#180](https://github.com/dominik-skorka/gomoku-rs/pull/180)).
+
+Changed:
+
+- `gomoku play` with a `win_length` that the brain does not play ends with an error. Before, the brain played on and looked for five in a row ([#180](https://github.com/dominik-skorka/gomoku-rs/pull/180)).
+
+Fixed:
+
+- A search stops when its client closes the connection. Before, it ran to its end and kept its place ([#175](https://github.com/dominik-skorka/gomoku-rs/pull/175)).
+
+The other engines play as in 0.3.0.
+
+Internal: rules for contributors ([#173](https://github.com/dominik-skorka/gomoku-rs/pull/173), [#174](https://github.com/dominik-skorka/gomoku-rs/pull/174)).
+
 ## 0.3.0 - 2026-12-31
 
 Incompatible changes of the REST API. `v1` is now a contract of its own and no longer a copy of the Python server's; until the first official release it may still change ([#168](https://github.com/dominik-skorka/gomoku-rs/pull/168)):
